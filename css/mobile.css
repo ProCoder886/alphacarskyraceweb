@@ -1,0 +1,287 @@
+/* ===========================================================================
+   ALPHA AIRCRAFT RACE 3D — mobile.css
+   Touch controls and landscape-first layout tuning.
+   Gameplay is landscape only; portrait is gated by the orientation overlay.
+   ======================================================================== */
+
+.mobile-controls {
+  position: absolute; inset: 0; z-index: 25;
+  display: none;
+  pointer-events: none;
+  padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  user-select: none; -webkit-user-select: none;
+}
+body.touch-mode .mobile-controls.enabled { display: block; }
+
+/* ---- flight stick -------------------------------------------------------- */
+/* Bank buttons sit directly above the stick, in the same thumb arc.
+   Anchored to the same left/bottom origin as .stick-base (128 px wide, sitting
+   on a 16 px inset) so they stay centred over it at every viewport size. */
+.touch-roll {
+  position: absolute; z-index: 2;
+  left: calc(max(16px, env(safe-area-inset-left)) + 64px);
+  bottom: calc(max(12px, env(safe-area-inset-bottom)) + 128px + 12px);
+  transform: translateX(-50%);
+  display: flex; gap: 14px; pointer-events: auto;
+}
+.tbtn-roll {
+  width: 54px; height: 54px;
+  border-color: rgba(93, 255, 156, 0.5);
+  background: radial-gradient(circle at 40% 34%, rgba(93, 255, 156, 0.18), rgba(8, 26, 18, 0.6));
+}
+.tbtn-roll svg { width: 26px; height: 26px; }
+
+.stick-zone {
+  position: absolute; left: 0; bottom: 0;
+  width: 42%; height: 62%;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex; align-items: flex-end; justify-content: flex-start;
+  padding: 0 0 max(12px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+}
+.stick-base {
+  position: relative; width: 128px; height: 128px; border-radius: 50%;
+  border: 1.5px solid rgba(200, 235, 255, 0.28);
+  background:
+    radial-gradient(circle at 50% 50%, rgba(57, 245, 255, 0.10), transparent 62%),
+    rgba(6, 12, 19, 0.34);
+  box-shadow: inset 0 0 26px rgba(57, 245, 255, 0.12);
+  transition: opacity var(--t-fast), transform var(--t-fast);
+  opacity: 0.62;
+}
+.stick-base::before, .stick-base::after { content: ""; position: absolute; background: rgba(200, 235, 255, 0.16); }
+.stick-base::before { left: 12%; right: 12%; top: 50%; height: 1px; }
+.stick-base::after { top: 12%; bottom: 12%; left: 50%; width: 1px; }
+.stick-zone.engaged .stick-base { opacity: 1; }
+.stick-knob {
+  position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px;
+  border-radius: 50%;
+  border: 1px solid rgba(220, 250, 255, 0.6);
+  background: radial-gradient(circle at 38% 34%, rgba(150, 245, 255, 0.55), rgba(12, 46, 60, 0.85));
+  box-shadow: 0 0 20px rgba(57, 245, 255, 0.45);
+  will-change: transform;
+}
+.stick-hint { position: absolute; left: 78px; bottom: 6px; font-size: 0.58rem; letter-spacing: 0.28em; color: rgba(200, 235, 255, 0.4); }
+
+/* ---- right cluster ------------------------------------------------------- */
+.touch-right {
+  position: absolute; right: max(14px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; align-items: flex-end; gap: 10px;
+  pointer-events: none;
+}
+.touch-powers { display: flex; gap: 7px; pointer-events: auto; }
+.touch-primary { display: flex; gap: 10px; align-items: flex-end; pointer-events: auto; }
+
+.tbtn {
+  pointer-events: auto; touch-action: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1.5px solid rgba(200, 235, 255, 0.30);
+  border-radius: 50%;
+  background: rgba(8, 16, 25, 0.5);
+  color: rgba(225, 248, 255, 0.9);
+  font-size: 0.62rem; font-weight: 700; letter-spacing: 0.10em;
+  transition: transform 90ms var(--ease), background 90ms, border-color 90ms, box-shadow 90ms;
+  -webkit-tap-highlight-color: transparent;
+  cursor: pointer;
+}
+.tbtn:active, .tbtn.held { transform: scale(0.93); background: rgba(24, 88, 106, 0.75); border-color: var(--accent); box-shadow: 0 0 20px rgba(57, 245, 255, 0.5); }
+
+.tbtn-boost { width: 96px; height: 96px; font-size: 0.72rem; letter-spacing: 0.16em; border-color: rgba(57, 245, 255, 0.5); background: radial-gradient(circle at 40% 34%, rgba(57, 245, 255, 0.22), rgba(8, 26, 34, 0.6)); }
+.tbtn-brake { width: 62px; height: 62px; border-color: rgba(255, 182, 72, 0.42); }
+.tbtn-small { width: 44px; height: 44px; font-size: 0.56rem; letter-spacing: 0.06em; }
+.touch-topright {
+  position: absolute; top: max(10px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right));
+  display: flex; gap: 8px; pointer-events: auto;
+}
+
+/* ---- weapons -------------------------------------------------------------
+   Hidden unless the run is a combat mode, so racing keeps its uncluttered
+   thumb layout.
+
+   Two rows, because arming and firing are different jobs done at different
+   rates. The top row is a pair of small toggles that step through the gun belt
+   and the missile rack; the bottom row is the two big round triggers. The
+   triggers never move and never change meaning, so the firing thumb learns one
+   position and stays there while the other thumb re-arms.
+   ------------------------------------------------------------------------ */
+.touch-weapons { display: none; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: auto; }
+body.combat-mode .touch-weapons { display: flex; }
+
+.touch-arm { display: flex; gap: 8px; pointer-events: auto; }
+.tbtn-arm {
+  width: 58px; height: 58px; flex-direction: column; gap: 1px; padding: 0 3px;
+  border-color: rgba(200, 235, 255, 0.34);
+  background: radial-gradient(circle at 40% 32%, rgba(57, 245, 255, 0.12), rgba(8, 18, 26, 0.62));
+}
+.arm-label { font-size: 0.42rem; letter-spacing: 0.14em; color: rgba(205, 238, 255, 0.6); }
+/* The armed weapon's short code. Clipped rather than wrapped: a two-line label
+   inside a 58 px circle is unreadable at arm's length anyway. */
+.arm-name {
+  font-family: var(--font-num); font-size: 0.5rem; letter-spacing: 0.04em;
+  color: #eafdff; max-width: 100%; overflow: hidden; white-space: nowrap;
+}
+#touch-arm-gun { border-color: rgba(255, 240, 168, 0.46); background: radial-gradient(circle at 40% 32%, rgba(255, 220, 120, 0.14), rgba(28, 24, 8, 0.62)); }
+#touch-arm-gun .arm-label { color: rgba(255, 232, 160, 0.7); }
+#touch-arm-msl { border-color: rgba(255, 154, 74, 0.46); background: radial-gradient(circle at 40% 32%, rgba(255, 154, 74, 0.14), rgba(30, 16, 8, 0.62)); }
+#touch-arm-msl .arm-label { color: rgba(255, 196, 140, 0.75); }
+
+.touch-fire { display: flex; gap: 10px; pointer-events: auto; }
+.tbtn-fire { width: 74px; height: 74px; }
+.tbtn-fire svg { width: 30px; height: 30px; }
+.tbtn-fire-gun {
+  border-color: rgba(255, 240, 168, 0.6); color: #ffeaa8;
+  background: radial-gradient(circle at 40% 34%, rgba(255, 220, 120, 0.24), rgba(30, 24, 8, 0.66));
+}
+.tbtn-fire-msl {
+  border-color: rgba(255, 122, 42, 0.62); color: #ffc79a;
+  background: radial-gradient(circle at 40% 34%, rgba(255, 122, 42, 0.24), rgba(34, 14, 6, 0.66));
+}
+.tbtn-fire-gun:active, .tbtn-fire-gun.held { background: rgba(150, 116, 24, 0.8); border-color: #ffe08a; box-shadow: 0 0 22px rgba(255, 220, 120, 0.6); }
+.tbtn-fire-msl:active, .tbtn-fire-msl.held { background: rgba(148, 60, 16, 0.82); border-color: #ff9a4a; box-shadow: 0 0 22px rgba(255, 122, 42, 0.6); }
+
+/* Powers as small circles: they are a glanceable cooldown ring, not a label to
+   be read, so a disc with the key number and a sweep is enough. */
+.touch-power {
+  position: relative; width: 44px; height: 44px; overflow: hidden;
+  border-radius: 50%;
+  flex-direction: column; gap: 0;
+}
+.touch-power .tp-num { font-family: var(--font-num); font-size: 0.56rem; color: #dff3ff; line-height: 1; }
+.touch-power .tp-name { font-size: 0.36rem; letter-spacing: 0.04em; max-width: 90%; overflow: hidden; white-space: nowrap; color: rgba(205, 238, 255, 0.62); }
+.touch-power .tp-cd { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.62); height: 0%; }
+.touch-power.ready { border-color: rgba(57, 245, 255, 0.6); }
+.touch-power.active { border-color: var(--lime); background: rgba(30, 62, 24, 0.6); }
+
+/* ---- portrait gate -------------------------------------------------------
+   Gameplay is landscape only. On a touch device in portrait the overlay is
+   the whole screen: there is no half-usable portrait layout to fall back to,
+   and pretending otherwise just produces a broken one.
+   ------------------------------------------------------------------------ */
+@media (orientation: portrait) {
+  body.touch-mode .orientation-overlay { display: flex; }
+  body.touch-mode #game-canvas { filter: blur(6px) saturate(0.5); }
+}
+.orientation-overlay .btn { margin-top: 18px; }
+
+/* ---- small landscape phones ---------------------------------------------
+   A 390px-tall viewport has to carry the same layout as a desktop, so every
+   fixed size shrinks together and the menu switches to a compact two-column
+   frame rather than reflowing into something unrecognisable.
+   ------------------------------------------------------------------------ */
+@media (max-height: 460px) {
+  .stick-base { width: 96px; height: 96px; }
+  .stick-knob { width: 40px; height: 40px; margin: -20px 0 0 -20px; }
+  .tbtn-boost { width: 70px; height: 70px; font-size: 0.6rem; }
+  .tbtn-brake { width: 46px; height: 46px; }
+  .tbtn-roll { width: 44px; height: 44px; }
+  .tbtn-roll svg { width: 21px; height: 21px; }
+  .touch-roll {
+    gap: 10px;
+    left: calc(max(16px, env(safe-area-inset-left)) + 48px);
+    bottom: calc(max(12px, env(safe-area-inset-bottom)) + 96px + 9px);
+  }
+  .tbtn-arm { width: 46px; height: 46px; }
+  .arm-label { font-size: 0.36rem; letter-spacing: 0.1em; }
+  .arm-name { font-size: 0.42rem; }
+  .tbtn-fire { width: 58px; height: 58px; }
+  .tbtn-fire svg { width: 24px; height: 24px; }
+  .touch-fire { gap: 8px; }
+  .tbtn-small { width: 38px; height: 38px; }
+  .touch-power { width: 36px; height: 36px; }
+  .touch-power .tp-num { font-size: 0.5rem; }
+  .touch-power .tp-name { display: none; }
+  .stick-hint { display: none; }
+
+  /* The root font-size already scaled the layout; these are the few places
+     that use fixed pixels or that still crowd at phone width. */
+  .menu-body { grid-template-columns: minmax(112px, 20vw) minmax(0, 1fr); }
+  .nav-item .nav-ico { display: none; }
+  .hangar { grid-template-columns: minmax(150px, 34%) minmax(0, 1fr); }
+  .launch-btn small { display: none; }
+  .stat-grid, .ach-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+}
+
+/* ---- ultrawide ----------------------------------------------------------- */
+@media (min-aspect-ratio: 21/9) {
+  .hud-tl, .hud-bl { left: max(4vw, 30px); }
+  .hud-tr, .hud-br { right: max(4vw, 30px); }
+  .gauge-left { left: 26%; } .gauge-right { right: 26%; }
+  .readout-left { left: calc(26% - 92px); } .readout-right { right: calc(26% - 92px); }
+}
+
+/* ---- tall / square displays ---------------------------------------------- */
+@media (max-aspect-ratio: 4/3) {
+  .gauge-left { left: 8%; } .gauge-right { right: 8%; }
+  .readout-left { left: calc(8% - 72px); } .readout-right { right: calc(8% - 72px); }
+}
+
+/* ---- when the on-screen controls are up, keep the HUD out of their way --- */
+body.touch-mode .hud-bl { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 128px); }
+body.touch-mode .hud-bc { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 4px); width: min(280px, 34%); }
+/* The bottom-right instrument stack has to get out of the thumb column's way.
+   On a landscape phone the touch cluster owns the right-hand edge from top to
+   bottom, so the stack shifts left into the gap between the stick and the
+   buttons rather than trying to share the same column.
+
+   The offset is the width of the widest row in .touch-right — the two 74 px
+   fire buttons plus their 10 px gap, plus the cluster's own right inset and a
+   14 px breathing gap. Boost + brake comes to 168 px, so the fire row at 158 px
+   is not the widest; the number is kept at the boost row's width. */
+body.touch-mode .hud-br {
+  right: calc(max(18px, env(safe-area-inset-right)) + 182px);
+  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 8px);
+  align-items: flex-end;
+}
+/* The touch rack already carries the powers as tappable cells, so the desktop
+   keyboard rack is pure duplication on a phone — and it is what was landing on
+   top of the altitude readout and the camera chip. */
+body.touch-mode #power-rack { display: none; }
+/* CAM already has a dedicated button top-right on touch. */
+body.touch-mode .cam-chip { display: none; }
+/* Pinch zooms the camera on touch; the +/− rack is desktop-only clutter. */
+body.touch-mode .zoom-rack { display: none; }
+/* The right-hand gauge and its readout move inboard so the touch cluster,
+   which owns the right edge, is not sitting on top of the altimeter. */
+body.touch-mode .gauge-right { right: 33%; }
+body.touch-mode .readout-right { right: calc(33% - 78px); }
+
+/* On a short viewport the four-row right cluster reaches nearly to the top, so
+   the instrument stack has nowhere to sit beside it — it drops to a single
+   line under the compass instead of stacking. */
+@media (max-height: 460px) {
+  body.touch-mode .hud-br { right: calc(max(18px, env(safe-area-inset-right)) + 156px); }
+  body.touch-mode .hud-bl { bottom: calc(max(14px, env(safe-area-inset-bottom)) + 100px); }
+  body.touch-mode .radar-wrap { width: 108px; height: 108px; }
+  body.touch-mode .alt-tape { height: 92px; }
+  body.touch-mode .hud-bc { width: min(230px, 30%); }
+}
+
+/* ---------------------------------------------------------------------------
+ * PANEL DIALS ON TOUCH
+ * The HUD's root font size scales with viewport height, which on a phone in
+ * landscape puts the dials at about 34 px — under every platform's minimum
+ * touch target. These are the two controls on the HUD a thumb has to be able
+ * to hit mid-flight, so they get a fixed size in pixels rather than one that
+ * follows the type scale.
+ * ------------------------------------------------------------------------ */
+/* The HUD sits ABOVE the touch cluster on a phone, not below it.
+ *
+ * `#mobile-controls` is z-25 and `.hud` is z-20, and the virtual stick claims
+ * the bottom-left 42% x 62% of the screen as an invisible touch region — which
+ * reaches up far enough to swallow the bottom half of the flight dial. `.hud`
+ * is `pointer-events: none`, so raising it only changes which element wins a
+ * tap on the handful of HUD controls that opt back in: these two dials and the
+ * hide button. Everything else on the HUD still lets the touch through. */
+body.touch-mode .hud { z-index: 26; }
+body.touch-mode .panel-dial { width: 52px; height: 52px; margin-top: 8px; }
+body.touch-mode .dial-chevron { width: 20px; height: 20px; }
+body.touch-mode .dial-label { font-size: 6.5px; letter-spacing: 0.10em; }
+body.touch-mode .hud-bc .panel-dial { margin: 0 auto 8px; }
+@media (max-height: 380px) {
+  body.touch-mode .panel-dial { width: 44px; height: 44px; }
+  body.touch-mode .dial-chevron { width: 17px; height: 17px; }
+  body.touch-mode .dial-label { font-size: 6px; }
+}
+/* The control legend is a keyboard reference. A pilot on a phone can still
+   open it — a phone can have a keyboard — but it is scaled to fit. */
+body.touch-mode .hud-controls { max-width: 74vw; padding: 5px; gap: 4px; }

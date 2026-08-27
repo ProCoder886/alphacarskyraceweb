@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#05080d" />
+<meta name="description" content="Alpha Aircraft Race 3D — a procedurally generated high-speed aerial racing game running entirely in the browser." />
+<meta name="color-scheme" content="dark" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<title>ALPHA AIRCRAFT RACE 3D</title>
+
+<link rel="stylesheet" href="css/main.css" />
+<link rel="stylesheet" href="css/animations.css" />
+<link rel="stylesheet" href="css/menu.css" />
+<link rel="stylesheet" href="css/hud.css" />
+<link rel="stylesheet" href="css/mobile.css" />
+
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='12' fill='%23070b12'/><path d='M32 8 L38 30 L58 36 L38 38 L34 56 L30 38 L6 36 L26 30 Z' fill='%2339f5ff'/></svg>" />
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three/build/three.module.min.js",
+    "three/addons/": "./vendor/three/addons/"
+  }
+}
+</script>
+</head>
+<!-- Both reference panels start closed. The classes are on the markup rather
+     than only applied by script, so the legend and the weapons block never
+     flash on for a frame before the saved preference is read. -->
+<body class="app-booting panel-flight-off panel-combat-off">
+
+<!-- ═══════════════════════════════ RENDER SURFACE ═══════════════════════ -->
+<div id="viewport">
+  <canvas id="game-canvas"></canvas>
+  <div id="vignette-overlay" aria-hidden="true"></div>
+</div>
+
+<!-- ═══════════════════════════════ LOADING ══════════════════════════════ -->
+<section id="loading-screen" class="screen active" role="status" aria-live="polite">
+  <div class="load-bg" aria-hidden="true">
+    <div class="load-grid"></div>
+    <div class="load-glow"></div>
+  </div>
+  <div class="load-inner">
+    <div class="load-mark" aria-hidden="true">
+      <svg viewBox="0 0 220 120" class="load-jet">
+        <path class="jet-body" d="M110 8 L124 62 L188 82 L124 88 L116 116 L110 96 L104 116 L96 88 L32 82 L96 62 Z" />
+        <path class="jet-glow" d="M104 96 L110 118 L116 96 Z" />
+      </svg>
+    </div>
+    <h1 class="load-title">ALPHA<span>AIRCRAFT RACE</span><em>3D</em></h1>
+    <div class="load-venue" id="load-venue">Preparing flight systems</div>
+    <div class="load-bar-wrap">
+      <div class="load-bar"><div class="load-bar-fill" id="load-bar-fill"></div></div>
+      <div class="load-bar-meta">
+        <span id="load-stage">Booting flight systems</span>
+        <span id="load-percent">0%</span>
+      </div>
+    </div>
+    <div class="load-tip" id="load-tip"></div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════ ONBOARDING ═══════════════════════════ -->
+<section id="onboarding" class="screen" aria-label="Getting started">
+  <div class="ob-frame">
+    <div class="ob-slides" id="ob-slides"><!-- built by ui.js --></div>
+    <div class="ob-footer">
+      <div class="ob-dots" id="ob-dots"></div>
+      <div class="ob-actions">
+        <button class="btn btn-ghost" id="ob-skip" type="button">Skip</button>
+        <button class="btn btn-primary" id="ob-next" type="button">Next</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════ MAIN MENU ════════════════════════════ -->
+<section id="main-menu" class="screen" aria-label="Main menu">
+  <div class="menu-topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"></div>
+      <div class="brand-text">ALPHA <b>AIRCRAFT RACE</b> <em>3D</em></div>
+    </div>
+    <div class="topbar-right">
+      <div class="credit-chip" title="Credits earned">
+        <span class="chip-icon" aria-hidden="true">◈</span>
+        <span id="credit-value">0</span>
+      </div>
+      <button class="icon-btn" id="btn-fullscreen" type="button" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen">⛶</button>
+      <button class="icon-btn" id="btn-mute" type="button" title="Mute audio" aria-label="Mute audio">♪</button>
+    </div>
+  </div>
+
+  <div class="menu-body">
+    <nav class="menu-nav" id="menu-nav" aria-label="Menu sections"></nav>
+    <div class="menu-panel scroll-area" id="menu-panel"><!-- built by ui.js --></div>
+  </div>
+
+  <div class="menu-footer">
+    <div class="loadout" id="loadout-summary"></div>
+    <button class="btn btn-launch" id="btn-launch" type="button">
+      <span class="launch-label">LAUNCH</span>
+      <span class="launch-sub" id="launch-sub">Endless Flight · Elite · Random</span>
+    </button>
+  </div>
+</section>
+
+<!-- ═══════════════════════ STORY MISSION BRIEFING ═══════════════════════
+     Shown before every Story mission launches. A mission is half an hour long
+     and has five phases in a fixed order, so walking into one without knowing
+     what it wants is not a challenge, it is a waste of half an hour. -->
+<section id="mission-brief" class="screen" aria-label="Mission briefing">
+  <div class="brief-shell">
+    <header class="brief-head">
+      <div class="brief-act"><span id="brief-act">ACT I · THE DELTA</span></div>
+      <div class="brief-title">
+        <span class="brief-no" id="brief-no">01</span>
+        <h2 id="brief-name">FIRST LIGHT</h2>
+      </div>
+      <p class="brief-tagline" id="brief-tagline"></p>
+    </header>
+    <div class="brief-body scroll-area">
+      <div class="brief-cols">
+        <div class="brief-col">
+          <h3>SITUATION</h3>
+          <p id="brief-situation"></p>
+          <h3>INTELLIGENCE</h3>
+          <p id="brief-intel"></p>
+          <h3>ORDERS</h3>
+          <p class="brief-orders" id="brief-orders"></p>
+        </div>
+        <div class="brief-col">
+          <h3>MISSION PHASES</h3>
+          <ol class="brief-phases" id="brief-phases"></ol>
+          <div class="brief-facts" id="brief-facts"></div>
+        </div>
+      </div>
+    </div>
+    <footer class="brief-foot">
+      <button class="btn btn-ghost" id="brief-back" type="button">Back to hangar</button>
+      <button class="btn btn-primary btn-launch" id="brief-launch" type="button">
+        <span class="launch-label">LAUNCH MISSION</span>
+        <span class="launch-sub" id="brief-sub"></span>
+      </button>
+    </footer>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════ HUD ══════════════════════════════════ -->
+<div id="hud" class="hud" aria-hidden="true">
+
+  <!-- top left: position + score -->
+  <div class="hud-tl">
+    <div class="hud-position">
+      <div class="hud-label">POSITION</div>
+      <div class="hud-position-value"><span id="hud-pos">1</span><em id="hud-grid">/ 8</em></div>
+    </div>
+    <div class="hud-score-block">
+      <div class="hud-score" id="hud-score">0</div>
+      <div class="hud-combo" id="hud-combo">x1.0</div>
+    </div>
+    <div class="hud-run-stats">
+      <span><i>DIST</i><b id="hud-distance">0.00 km</b></span>
+      <span><i>CP</i><b id="hud-checkpoints">0</b></span>
+    </div>
+    <!-- The full control legend. Hidden by default on every device — it is a
+         reference, not an instrument, and it was covering a third of the sky.
+         The dial beside it is the way back. -->
+    <button class="panel-dial tone-green" id="dial-flight" type="button"
+            aria-expanded="false" aria-controls="hud-controls"
+            title="Show or hide the full control legend">
+      <svg class="dial-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      <span class="dial-label">CONTROLS</span>
+    </button>
+    <div class="hud-controls" id="hud-controls" aria-hidden="true"></div>
+  </div>
+
+  <!-- top centre: compass + the hostile count -->
+  <div class="hud-compass">
+    <div class="compass-strip" id="compass-strip"><div class="compass-tape" id="compass-tape"></div></div>
+    <div class="compass-heading"><span id="hud-heading">000</span></div>
+    <!-- How many are still up there. Outside the weapons panel, because that
+         panel is closed by default and this is the number the whole mode is
+         about. Doubles as the settle-in countdown while hostiles hold fire. -->
+    <div class="hostile-count" id="hostile-count" aria-hidden="true">
+      <span class="hc-dot"></span>
+      <b class="hc-value" id="hostile-count-value">0</b>
+      <span class="hc-label" id="hostile-count-label">HOSTILES</span>
+      <span class="hc-hold" id="hostile-count-hold" hidden></span>
+    </div>
+  </div>
+
+  <!-- top right: timers -->
+  <div class="hud-tr">
+    <!-- One click strips every control overlay off the screen. Lives outside
+         the hidden set itself, or there would be no way back. -->
+    <button class="hud-hide-btn" id="btn-hud-hide" type="button" aria-pressed="false" aria-label="Hide controls">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><path d="M2 12s3.6-6.4 10-6.4S22 12 22 12s-3.6 6.4-10 6.4S2 12 2 12z"/><circle cx="12" cy="12" r="2.6"/></svg>
+      <span id="btn-hud-hide-text">HIDE UI</span>
+    </button>
+    <div class="hud-laptime">
+      <div class="hud-label" id="hud-timer-label">LAP TIME</div>
+      <div class="hud-timer-value" id="hud-timer">00:00.000</div>
+    </div>
+    <div class="hud-panel-small">
+      <div class="row"><span>BEST LAP</span><b id="hud-best" class="good">--:--.---</b></div>
+      <div class="row"><span>PENALTY</span><b id="hud-penalty" class="bad">00:00.000</b></div>
+    </div>
+    <!-- what you are trying to do, and what ends the run -->
+    <div class="hud-brief" id="hud-brief" aria-hidden="true"></div>
+  </div>
+
+  <!-- centre: gauges + checkpoint marker -->
+  <div class="hud-centre">
+    <svg class="gauge gauge-left" viewBox="0 0 120 300" aria-hidden="true">
+      <path class="gauge-track" d="M96 22 A 150 150 0 0 0 96 278" />
+      <path class="gauge-fill" id="spd-arc" d="M96 22 A 150 150 0 0 0 96 278" />
+      <g id="spd-ticks" class="gauge-ticks"></g>
+    </svg>
+    <div class="gauge-readout readout-left">
+      <div class="readout-label">SPD</div>
+      <div class="readout-value" id="hud-speed">0</div>
+      <div class="readout-unit">km/h</div>
+      <div class="mach-readout" id="hud-mach-block">
+        <span class="mach-label">MACH</span>
+        <b class="mach-value" id="hud-mach">0.0</b>
+      </div>
+    </div>
+
+    <svg class="gauge gauge-right" viewBox="0 0 120 300" aria-hidden="true">
+      <path class="gauge-track" d="M24 22 A 150 150 0 0 1 24 278" />
+      <path class="gauge-fill" id="alt-arc" d="M24 22 A 150 150 0 0 1 24 278" />
+      <g id="alt-ticks" class="gauge-ticks"></g>
+    </svg>
+    <div class="gauge-readout readout-right">
+      <div class="readout-label">ALT</div>
+      <div class="readout-value" id="hud-altitude">0</div>
+      <div class="readout-unit">m</div>
+    </div>
+
+    <div class="reticle" aria-hidden="true">
+      <span class="reticle-dot"></span>
+      <span class="reticle-wing left"></span>
+      <span class="reticle-wing right"></span>
+    </div>
+
+    <div class="cp-marker" id="cp-marker" aria-hidden="true">
+      <div class="cp-ring"></div>
+      <div class="cp-label" id="cp-label">CHECKPOINT</div>
+      <div class="cp-distance" id="cp-distance">0.0 KM</div>
+    </div>
+    <div class="cp-offscreen" id="cp-offscreen" aria-hidden="true"></div>
+    <!-- Target lock range, on its own under the reticle. The weapon panel can
+         be closed; the distance to the thing you are about to shoot is not
+         something to go looking for in a menu, so it lives here instead. -->
+    <div class="lock-range" id="lock-range" aria-hidden="true">
+      <span class="lr-tag">LOCK</span>
+      <b class="lr-value" id="lock-range-value">--.-</b>
+      <span class="lr-unit">km</span>
+    </div>
+    <!-- combat: target boxes, lock reticle and per-enemy speed labels -->
+    <div class="target-layer" id="target-layer" aria-hidden="true"></div>
+  </div>
+
+
+  <!-- bottom left: radar -->
+  <div class="hud-bl">
+    <div class="radar-wrap">
+      <!-- The compass letters are drawn INTO the canvas by ui.js, not laid
+           around it: the radar is heading-up, so N/E/S/W ride round the rim as
+           you turn, and a label drawn by the same code as the plot cannot
+           drift out of step with it. -->
+      <canvas id="radar" width="280" height="280"></canvas>
+    </div>
+    <div class="alt-tape" id="alt-tape" aria-hidden="true"><div class="alt-tape-fill" id="alt-tape-fill"></div><span class="alt-tape-mark" id="alt-tape-mark"></span></div>
+  </div>
+
+  <!-- bottom right: powers + damage -->
+  <div class="hud-br">
+    <div class="zoom-rack" id="zoom-rack" title="Camera zoom">
+      <button class="zoom-btn" id="zoom-out" type="button" aria-label="Zoom out">−</button>
+      <span class="zoom-value" id="zoom-value">100%</span>
+      <button class="zoom-btn" id="zoom-in" type="button" aria-label="Zoom in">+</button>
+    </div>
+    <div class="cam-chip" id="cam-chip" title="Press C to change camera">
+      <span class="cam-key">C</span><span class="cam-name" id="cam-name">Chase</span>
+    </div>
+    <div class="power-rack" id="power-rack"></div>
+    <div class="status-stack">
+      <div class="status-row">
+        <span class="status-key">BOOST</span>
+        <div class="bar boost"><div class="bar-fill" id="boost-fill"></div></div>
+      </div>
+      <div class="status-row">
+        <span class="status-key">HULL</span>
+        <div class="bar hull"><div class="bar-fill" id="hull-fill"></div></div>
+        <b class="status-num" id="hull-pct">100%</b>
+      </div>
+    </div>
+  </div>
+
+  <!-- bottom centre: combat strip, objective + event feed -->
+  <div class="hud-bc">
+    <!-- Same deal as the control legend: the weapon and objective block is
+         closed by default and this dial opens it. -->
+    <button class="panel-dial tone-blue" id="dial-combat" type="button"
+            aria-expanded="false" aria-controls="hud-combat"
+            title="Show or hide the weapons and objective panel">
+      <svg class="dial-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      <span class="dial-label">WEAPONS</span>
+    </button>
+    <!-- combat status: selected weapon, lock state, wave -->
+    <div class="hud-combat" id="hud-combat" aria-hidden="true">
+      <div class="lock-strip" id="lock-strip">
+        <span class="lock-icon" id="lock-icon"></span>
+        <span class="lock-text" id="lock-text">NO TARGET</span>
+      </div>
+      <div class="weapon-strip">
+        <span class="wpn-name" id="wpn-name">MISSILE</span>
+        <span class="wpn-ammo" title="Unlimited ammunition">∞ AMMO</span>
+        <div class="wpn-reload"><i id="wpn-reload-fill"></i></div>
+      </div>
+      <!-- Guns: left mouse fires, NUM 8 steps through the belt. -->
+      <div class="gun-rack" id="gun-rack" title="Left mouse fires · NUM 8 changes gun"></div>
+      <!-- Missiles: right mouse launches, NUM 9 steps through them. -->
+      <div class="wpn-rack" id="wpn-rack" title="Right mouse launches · NUM 9 changes missile"></div>
+      <div class="combat-tally">
+        <span><i>WAVE</i><b id="cbt-wave">1</b></span>
+        <span><i>KILLS</i><b id="cbt-kills">0</b></span>
+        <span><i>HOSTILES</i><b id="cbt-hostiles">0</b></span>
+      </div>
+    </div>
+    <div class="objective-card" id="objective-card">
+      <div class="obj-head"><span class="obj-tag" id="obj-tag">OBJECTIVE</span><span class="obj-mode" id="obj-mode"></span></div>
+      <div class="obj-text" id="obj-text">—</div>
+      <div class="obj-bar"><div class="obj-bar-fill" id="obj-bar-fill"></div></div>
+      <!-- Story phases carry a line of how-to. It survives the objective card
+           being closed, because a hint you cannot see is not a hint. -->
+      <div class="obj-hint" id="obj-hint" aria-hidden="true"></div>
+    </div>
+    <!-- Phase banner: which phase of the mission is live, always on screen. -->
+    <div class="story-strip" id="story-strip" aria-hidden="true">
+      <span class="story-mission" id="story-mission"></span>
+      <span class="story-phase" id="story-phase"></span>
+      <div class="story-pips" id="story-pips"></div>
+    </div>
+  </div>
+
+  <div class="notif-stack" id="notif-stack" aria-live="polite"></div>
+  <div class="event-banner" id="event-banner"></div>
+  <div class="countdown" id="countdown"></div>
+  <div class="overheat-strip" id="overheat-strip" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+      <path d="M10 3.2c2.6 2.6 1 4.6.2 6.3-1 2.1.3 3.9 1.8 3.9 1.9 0 3-1.7 2.6-3.6 2 1.5 3.4 3.6 3.4 6.1a6 6 0 0 1-12 0c0-4.6 3-6.6 4-12.7z"/>
+    </svg>
+    <span id="overheat-text"></span>
+    <i class="heat-bar"><b id="heat-fill"></b></i>
+  </div>
+  <div class="hazard-strip" id="hazard-strip" aria-hidden="true">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+      <path d="M12 3.5L22 20H2z"/><path d="M12 9.5v5"/><circle cx="12" cy="17.2" r="0.9" fill="currentColor" stroke="none"/>
+    </svg>
+    <span id="hazard-text"></span>
+  </div>
+  <div class="warn-strip" id="warn-strip"></div>
+  <div class="damage-vignette" id="damage-vignette" aria-hidden="true"></div>
+</div>
+
+<!-- ═══════════════════════════════ MOBILE CONTROLS ══════════════════════ -->
+<div id="mobile-controls" class="mobile-controls" aria-hidden="true">
+  <div class="stick-zone" id="stick-zone">
+    <div class="stick-base" id="stick-base"><div class="stick-knob" id="stick-knob"></div></div>
+    <div class="stick-hint">TURN</div>
+  </div>
+  <!-- Manual bank, directly above the stick and outside its drag zone so a
+       press on an arrow is never read as a stick input. -->
+  <div class="touch-roll" id="touch-roll">
+    <button class="tbtn tbtn-roll" data-touch="rollLeft" type="button" aria-label="Roll left">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12a7 7 0 1 0-2.4 5.3"/><path d="M4.6 7.4v4.4h4.4"/></svg>
+    </button>
+    <button class="tbtn tbtn-roll" data-touch="rollRight" type="button" aria-label="Roll right">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12a7 7 0 1 1 2.4 5.3"/><path d="M19.4 7.4v4.4H15"/></svg>
+    </button>
+  </div>
+  <div class="touch-right">
+    <div class="touch-powers" id="touch-powers"></div>
+    <!-- Weapons, shown only in the combat modes.
+         Two toggles pick what is armed, two round fire buttons shoot it. The
+         toggles cycle within their family, so one thumb selects and the other
+         fires without ever leaving the right-hand cluster. -->
+    <div class="touch-weapons" id="touch-weapons">
+      <div class="touch-arm">
+        <button class="tbtn tbtn-arm" data-touch="cycleGun" id="touch-arm-gun" type="button" aria-label="Toggle guns">
+          <span class="arm-label">GUNS</span>
+          <span class="arm-name" id="touch-gun-name">—</span>
+        </button>
+        <button class="tbtn tbtn-arm" data-touch="cycleWeapon" id="touch-arm-msl" type="button" aria-label="Toggle missiles">
+          <span class="arm-label">MSL</span>
+          <span class="arm-name" id="touch-msl-name">—</span>
+        </button>
+      </div>
+      <div class="touch-fire">
+        <button class="tbtn tbtn-fire tbtn-fire-gun" data-touch="gun" type="button" aria-label="Fire guns">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/></svg>
+        </button>
+        <button class="tbtn tbtn-fire tbtn-fire-msl" data-touch="heavy" type="button" aria-label="Launch missile">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2.2c2.6 2.7 3.9 6 3.9 9.6L12 21l-3.9-9.2c0-3.6 1.3-6.9 3.9-9.6z"/><path d="M8.1 13.4 5 16.6l1.4 3.1M15.9 13.4 19 16.6l-1.4 3.1"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="touch-primary">
+      <button class="tbtn tbtn-brake" data-touch="brake" type="button">BRK</button>
+      <button class="tbtn tbtn-boost" data-touch="boost" type="button">BOOST</button>
+    </div>
+  </div>
+  <div class="touch-topright">
+    <button class="tbtn tbtn-small" data-touch="camera" id="touch-camera" type="button" aria-label="Change camera">CAM</button>
+    <button class="tbtn tbtn-small" data-touch="pause" id="touch-pause" type="button" aria-label="Pause">❚❚</button>
+  </div>
+</div>
+
+<!-- ═══════════════════════════════ PAUSE ════════════════════════════════ -->
+<section id="pause-menu" class="screen overlay" aria-label="Paused">
+  <div class="pause-card">
+    <header class="pause-head">
+      <h2>PAUSED</h2>
+      <div class="pause-context" id="pause-context"></div>
+    </header>
+    <div class="pause-stats" id="pause-stats"></div>
+    <div class="pause-actions">
+      <button class="btn btn-primary" data-pause="resume" type="button">Resume</button>
+      <button class="btn" data-pause="restart" type="button">Restart</button>
+      <button class="btn" data-pause="settings" type="button">Settings</button>
+      <button class="btn" data-pause="controls" type="button">Controls</button>
+      <button class="btn btn-danger" data-pause="menu" type="button">Main Menu</button>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════ OVERLAY PANEL ════════════════════════ -->
+<section id="overlay-panel" class="screen overlay" aria-label="Panel">
+  <div class="overlay-card">
+    <header class="overlay-head">
+      <h2 id="overlay-title">Settings</h2>
+      <button class="icon-btn" id="overlay-close" type="button" aria-label="Close">✕</button>
+    </header>
+    <div class="overlay-body scroll-area" id="overlay-body"></div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════ RESULTS ══════════════════════════════ -->
+<section id="results-screen" class="screen" aria-label="Run results">
+  <div class="results-card">
+    <div class="results-head">
+      <div class="results-verdict" id="results-verdict">RUN COMPLETE</div>
+      <div class="results-reason" id="results-reason"></div>
+    </div>
+    <div class="results-grid" id="results-grid"></div>
+    <div class="results-objectives" id="results-objectives"></div>
+    <div class="results-rewards" id="results-rewards"></div>
+    <div class="results-actions">
+      <button class="btn btn-primary" data-result="retry" type="button">Retry</button>
+      <button class="btn" data-result="newseed" type="button">New Route</button>
+      <button class="btn" data-result="mode" type="button">Change Mode</button>
+      <button class="btn" data-result="location" type="button">Change Location</button>
+      <button class="btn btn-ghost" data-result="menu" type="button">Main Menu</button>
+    </div>
+  </div>
+</section>
+
+<!-- ═══════════════════════════════ MISC OVERLAYS ════════════════════════ -->
+<div id="orientation-overlay" class="orientation-overlay" aria-hidden="true">
+  <div class="orient-inner">
+    <div class="orient-icon" aria-hidden="true">▭</div>
+    <h3>ROTATE YOUR DEVICE</h3>
+    <p>Alpha Aircraft Race 3D is played in landscape. Turn your device sideways to continue.</p>
+    <button class="btn btn-primary" id="orient-fullscreen" type="button">Enter fullscreen</button>
+  </div>
+</div>
+
+<div id="debug-overlay" class="debug-overlay" aria-hidden="true"></div>
+
+<div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+<noscript>
+  <div class="noscript-note">
+    <h2>ALPHA AIRCRAFT RACE 3D</h2>
+    <p>This game requires JavaScript and WebGL. Please enable JavaScript to play.</p>
+  </div>
+</noscript>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
