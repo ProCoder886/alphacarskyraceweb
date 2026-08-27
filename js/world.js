@@ -1,16 +1,18 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — world.js
+ * ALPHA SKY CAR RACE 3D — world.js
  * ---------------------------------------------------------------------------
- * The procedural aerial world.
+ * The procedural world: a suspended rollercoaster road, and the land it hangs
+ * over.
  *
  *   TerrainField — analytic heightfield (a pure function of x,z + seed) so the
- *                  route generator, the mesh builder and the AI all agree on
+ *                  road generator, the mesh builder and the AI all agree on
  *                  where the ground is without sharing state.
- *   RacePath     — the seeded spline route, grown segment by segment from the
- *                  modular segment table, guaranteed flyable.
- *   TerrainMesh  — geo-clipmap tiles around the player (4 LOD rings).
- *   WorldChunk   — one streamed slice of route content: checkpoints, rings,
- *                  obstacles, clouds, landmarks, colliders.
+ *   RacePath     — the seeded track spline, grown segment by segment from the
+ *                  coaster segment table, guaranteed driveable.
+ *   CoasterRoad  — the deck, curbs, guard rails and support pylons.
+ *   TerrainMesh  — geo-clipmap tiles around the car (4 LOD rings).
+ *   WorldChunk   — one streamed slice of track content: checkpoints, boost
+ *                  gates, track furniture, clouds, landmarks, colliders.
  *   World        — orchestration, streaming, weather, events, queries.
  */
 
@@ -264,11 +266,39 @@ export class TerrainField {
 }
 
 /* ===========================================================================
- * RACE PATH
+/* ===========================================================================
+ * THE COASTER ROAD — path generation
  * ------------------------------------------------------------------------
  * Grown lazily: `ensure(distance)` extends the node list by whole segments.
- * Every node carries its own corridor radius, roll and risk so downstream
- * systems (content placement, AI, HUD) never need to re-derive them.
+ * Every node carries its own deck half-width, bank angle and risk so
+ * downstream systems (content placement, the road mesh, AI, HUD) never need to
+ * re-derive them.
+ *
+ * WHAT MAKES IT A ROLLERCOASTER RATHER THAN A ROAD
+ *
+ * Three things, and all three are in `_buildSegment`:
+ *
+ *   BANK. A corner is not a flat corner. The deck rolls into its own turn by
+ *   an angle proportional to how hard it is turning and to the segment's own
+ *   `bank` weight, which is what lets a hairpin be taken at a speed a flat one
+ *   never could — and what makes the horizon tip over when you enter it.
+ *
+ *   ROLL. `seg.roll` is measured in FULL ROTATIONS. A corkscrew rolls the deck
+ *   all the way over and back; a barrel roll goes round once and stays the
+ *   right way up on the exit. The car is bound to the deck rather than to
+ *   gravity, so an inversion needs no special case anywhere in the physics —
+ *   the road turns upside down and the car goes with it.
+ *
+ *   LOOPS. `seg.roll` on a `loop` segment builds a genuine vertical circle: an
+ *   upward circular excursion off the baseline, laid out so its arc length is
+ *   exactly the segment length. The frame rotates with it, so at the top of a
+ *   loop the deck is inverted and the car is looking back down at the road it
+ *   arrived on. Because the excursion only ever goes UP, a loop can never be
+ *   generated into the ground.
+ *
+ * `snake` reverses the turn direction partway through, which is what turns a
+ * sweeper into a chicane or a set of esses without a second segment type.
+ * `humps` oscillates the gradient for camelbacks — the airtime crests.
  * ======================================================================== */
 
 export class RacePath {
@@ -278,6 +308,8 @@ export class RacePath {
     this.terrain = terrain;
     this.difficulty = difficulty;
     this.biome = terrain.biome;
+    /** Per-venue road rules: how high it is slung, how hard it turns, how wide. */
+    this.coaster = this.biome?.coaster || {};
     this.nodes = [];
     this.segments = [];
     this.spacing = WORLD.pathNodeSpacing;
@@ -292,61 +324,94 @@ export class RacePath {
       heading: this.rng.float(0, TAU),
       pitch: 0,
       roll: 0,
-      radius: WORLD.corridorRadius,
-      agl: 700,
+      radius: WORLD.corridorRadius * (this.coaster.width || 1),
+      agl: this._defaultAGL(),
     };
     const startH = terrain.surface(0, 0);
-    this.cursor.pos.set(0, startH + 700, 0);
+    this.cursor.pos.set(0, startH + this.cursor.agl, 0);
     this._pushNode(this.cursor, SEGMENTS_BY_ID.straight, 0);
     this.extendSegments(4);
   }
 
-  _pushNode(cur, seg, risk) {
+  /** Mid-point of the venue's slung height, used for the opening node. */
+  _defaultAGL() {
+    const h = this.coaster.height || [520, 1150];
+    return (h[0] + h[1]) * 0.5;
+  }
+
+  /**
+   * Append one node from the cursor.
+   *
+   * `frame` optionally overrides the tangent/up derived from heading/pitch —
+   * that is how the loop builder hands in a frame that has been rotated past
+   * vertical, which heading/pitch cannot represent.
+   */
+  _pushNode(cur, seg, risk, frame = null) {
     const prev = this.nodes[this.nodes.length - 1];
-    const tangent = new THREE.Vector3(
-      Math.cos(cur.pitch) * Math.sin(cur.heading),
-      Math.sin(cur.pitch),
-      Math.cos(cur.pitch) * Math.cos(cur.heading),
-    ).normalize();
-    // Up/right derived from the tangent and the accumulated roll.
-    // right = tangent × worldUp (horizontal component), so that
-    // up = right × tangent comes out pointing *up*. Getting this sign wrong
-    // inverts the whole route frame and spawns everything upside down.
-    const right = _v1.set(-tangent.z, 0, tangent.x).normalize();
-    if (!isFinite(right.x) || right.lengthSq() < 1e-6) right.set(1, 0, 0);
-    const up = _v2.crossVectors(right, tangent).normalize();
-    if (up.y < 0) up.negate();      // belt and braces near-vertical tangents
+    let tangent, up, right;
+    if (frame) {
+      tangent = frame.tangent.clone().normalize();
+      up = frame.up.clone().normalize();
+      right = new THREE.Vector3().crossVectors(tangent, up).normalize();
+      // Re-orthogonalise: a long chain of small rotations drifts.
+      up.crossVectors(right, tangent).normalize();
+    } else {
+      tangent = new THREE.Vector3(
+        Math.cos(cur.pitch) * Math.sin(cur.heading),
+        Math.sin(cur.pitch),
+        Math.cos(cur.pitch) * Math.cos(cur.heading),
+      ).normalize();
+      /* right = tangent × worldUp (horizontal component), so that
+       * up = right × tangent comes out pointing *up*. Getting this sign wrong
+       * inverts the whole road frame and builds everything upside down. */
+      const flat = _v1.set(-tangent.z, 0, tangent.x);
+      if (!isFinite(flat.x) || flat.lengthSq() < 1e-6) flat.set(1, 0, 0);
+      right = flat.clone().normalize();
+      up = _v2.crossVectors(right, tangent).clone().normalize();
+      if (up.y < 0) up.negate();      // belt and braces near-vertical tangents
+    }
+    // Bank: roll the frame about the direction of travel. This is the deck
+    // leaning into its own corner, and on a corkscrew it is the whole trick.
     const cr = Math.cos(cur.roll), sr = Math.sin(cur.roll);
-    const rRight = new THREE.Vector3().copy(right).multiplyScalar(cr).addScaledVector(up, sr).normalize();
-    const rUp = new THREE.Vector3().copy(up).multiplyScalar(cr).addScaledVector(right, -sr).normalize();
+    const rRight = right.clone().multiplyScalar(cr).addScaledVector(up, sr).normalize();
+    const rUp = up.clone().multiplyScalar(cr).addScaledVector(right, -sr).normalize();
 
     const node = {
       pos: cur.pos.clone(),
       tangent,
       right: rRight,
       up: rUp,
+      /** The UNBANKED frame, which is what the pylons hang from. */
+      flatRight: right.clone(),
+      flatUp: up.clone(),
       radius: cur.radius,
       roll: cur.roll,
+      bank: cur.roll,
       dist: prev ? prev.dist + prev.pos.distanceTo(cur.pos) : 0,
       seg,
       risk,
       index: this.nodes.length,
       terrainY: this.terrain.surface(cur.pos.x, cur.pos.z),
+      /** Set by the loop builder so the road mesh knows not to hang a pylon. */
+      inverted: Math.abs(Math.cos(cur.roll)) < 0.35 || !!(frame && frame.inLoop),
+      inLoop: !!(frame && frame.inLoop),
     };
     this.nodes.push(node);
     return node;
   }
 
-  /** Choose the next segment type, weighted by difficulty, biome and variety. */
+  /** Choose the next segment type, weighted by difficulty, venue and variety. */
   _pickSegment() {
     const c = this.complexity;
     const biome = this.biome;
+    const co = this.coaster;
     const pool = SEGMENTS.filter((s) => {
-      if (s.risk > 0.6 + c * 0.9) return false;                  // too spicy for this difficulty
-      if (s.urban && (biome.props.buildings < 0.4)) return false; // no city corridors over forest
+      if (s.risk > 0.6 + c * 0.95) return false;                 // too spicy for this difficulty
+      if (s.urban && (biome.props.buildings < 0.4)) return false; // no city weave over farmland
       if (s.islands && biome.ceiling) return false;
-      if (s.tunnel && c < 0.35) return false;
+      if (s.tunnel && c < 0.30) return false;
       if (s.shortcut && c < 0.5) return false;
+      if (s.invert && (co.loops ?? 0.6) <= 0.05) return false;
       return true;
     });
     const recent = this.repeatGuard;
@@ -357,9 +422,15 @@ export class RacePath {
       w *= lerp(1.4, 0.55, c) ** (s.risk);                        // risk gated by difficulty
       w *= lerp(0.5, 1.5, clamp01(s.risk * 0.8 + 0.2)) ** (c * 1.4);
       if (s.urban) w *= 0.6 + biome.props.buildings;
-      if (s.storm && (biome.id === 'storm' || biome.id === 'fortress')) w *= 2.4;
+      if (s.invert || s.roll) w *= 0.55 + (co.loops ?? 0.6) * 1.6;
+      if (s.storm && biome.id === 'village') w *= 2.2;
       if (s.cloudDense && biome.props.trees > 0.6) w *= 1.3;
       if (s.lowAlt && biome.relief.height < 500) w *= 1.5;
+      /* A lift hill wants to be followed by a drop, and a drop by something
+       * that uses the speed. This is the only sequencing rule in the
+       * generator and it is worth more than any amount of weighting. */
+      if (this.lastTypeId === 'climb') w *= s.drop ? 9 : 0.5;
+      if (this.lastTypeId === 'drop') w *= (s.id === 'sweeper' || s.id === 'spiral' || s.roll) ? 3.2 : 1;
       return Math.max(0.02, w);
     });
     this.lastTypeId = seg.id;
@@ -368,14 +439,23 @@ export class RacePath {
     return seg;
   }
 
-  /** Target height above ground for a given segment. */
+  /**
+   * Target height above ground for a given segment.
+   *
+   * Every number here is a fraction of the venue's own `coaster.height` band,
+   * so the Ice Mountains hang the road two kilometres over a glacier and the
+   * Forest Basin threads it through the tops of the karst, out of the same
+   * generator and the same segment table.
+   */
   _targetAGL(seg, rng) {
-    if (seg.forceLow || seg.lowAlt) return rng.float(110, 300);
-    if (seg.forceHigh) return rng.float(2100, 3600);
-    if (seg.tunnel) return rng.float(240, 520);
-    if (seg.id === 'climb') return rng.float(1200, 2400);
-    if (seg.id === 'dive') return rng.float(220, 620);
-    return rng.float(420, 1250);
+    const h = this.coaster.height || [520, 1150];
+    const lo = h[0], hi = h[1];
+    if (seg.forceLow || seg.lowAlt) return rng.float(lo * 0.42, lo * 0.80);
+    if (seg.forceHigh) return rng.float(hi * 1.05, hi * 1.45);
+    if (seg.tunnel) return rng.float(lo * 0.55, lo * 0.95);
+    if (seg.lift) return rng.float(hi * 0.95, hi * 1.35);
+    if (seg.drop) return rng.float(lo * 0.55, lo * 1.0);
+    return rng.float(lo, hi);
   }
 
   extendSegments(count = 1) {
@@ -386,25 +466,85 @@ export class RacePath {
     const seg = this._pickSegment();
     const rng = this.rng;
     const cur = this.cursor;
-    const nodes = Math.max(4, Math.round(seg.nodes * lerp(1.25, 0.85, this.complexity)));
+    const co = this.coaster;
+    const curveScale = (co.curve ?? 1) * lerp(0.82, 1.25, this.complexity);
+    const nodes = Math.max(5, Math.round(seg.nodes * lerp(1.15, 0.9, this.complexity)));
 
-    const turnMag = lerp(seg.turn[0], seg.turn[1], rng.next()) * rng.sign() * lerp(0.7, 1.15, this.complexity);
+    const turnMag = lerp(seg.turn[0], seg.turn[1], rng.next()) * rng.sign() * curveScale;
     const pitchTarget = lerp(seg.pitch[0], seg.pitch[1], rng.next());
     const radiusTarget = WORLD.corridorRadius * lerp(seg.radius[0], seg.radius[1], rng.next())
-      * lerp(1.15, 0.82, this.complexity);
-    const rollTarget = (seg.roll || 0) * rng.sign() * lerp(0.6, 1.2, rng.next());
+      * (co.width ?? 1) * lerp(1.12, 0.86, this.complexity);
     const aglTarget = this._targetAGL(seg, rng);
     const startIndex = this.nodes.length;
+    /* How hard the deck leans into its own turn. `bank` is the segment's own
+     * weight, `banking` is the venue's, and the product is multiplied by the
+     * instantaneous turn rate — so a straight never banks and a hairpin banks
+     * hard, out of one expression. */
+    const bankWeight = (seg.bank ?? 0.5) * (co.banking ?? 1);
+    const rollTurns = (seg.roll || 0) * (seg.id === 'loop' ? 0 : rng.sign());
+    const snake = seg.snake || 0;
+    const humps = seg.humps || 0;
+
+    /* ---- a genuine vertical loop ------------------------------------------
+     * Laid out as a circle whose arc length is the segment length, so the
+     * nodes stay evenly spaced and the road never stretches. The circle is in
+     * the plane of the entry tangent and the entry up, and it only ever goes
+     * UP — which is what makes it impossible to generate one into a mountain.
+     * -------------------------------------------------------------------- */
+    if (seg.id === 'loop') {
+      const arc = nodes * this.spacing;
+      const R = arc / TAU;
+      const T0 = new THREE.Vector3(
+        Math.cos(cur.pitch) * Math.sin(cur.heading),
+        Math.sin(cur.pitch),
+        Math.cos(cur.pitch) * Math.cos(cur.heading),
+      ).normalize();
+      const flat = new THREE.Vector3(-T0.z, 0, T0.x).normalize();
+      const U0 = new THREE.Vector3().crossVectors(flat, T0).normalize();
+      if (U0.y < 0) U0.negate();
+      const P0 = cur.pos.clone();
+      const frame = { tangent: new THREE.Vector3(), up: new THREE.Vector3(), inLoop: true };
+      for (let i = 1; i <= nodes; i++) {
+        const th = (i / nodes) * TAU;
+        cur.pos.copy(P0).addScaledVector(T0, R * Math.sin(th)).addScaledVector(U0, R * (1 - Math.cos(th)));
+        frame.tangent.copy(T0).multiplyScalar(Math.cos(th)).addScaledVector(U0, Math.sin(th));
+        frame.up.copy(U0).multiplyScalar(Math.cos(th)).addScaledVector(T0, -Math.sin(th));
+        cur.radius = damp(cur.radius, radiusTarget, 2.6, 4 / nodes);
+        cur.roll = damp(cur.roll, 0, 3.4, 4 / nodes);
+        this._pushNode(cur, seg, seg.risk, frame);
+      }
+      // The exit is the entry attitude: a loop returns you where it found you.
+      this.segments.push({
+        seg, startIndex, endIndex: this.nodes.length - 1,
+        startDist: this.nodes[startIndex].dist,
+        endDist: this.nodes[this.nodes.length - 1].dist,
+        shortcut: false, split: false, risk: seg.risk, loop: true,
+        rngSeed: rng.int(0, 1e9),
+      });
+      return;
+    }
 
     for (let i = 0; i < nodes; i++) {
       const f = i / (nodes - 1);
       const ease = Math.sin(f * Math.PI);          // ramp the turn in and out
+      /* Esses and chicanes: the same turn magnitude, reversed `snake` times
+       * across the segment. One extra term, and it is the difference between
+       * a road that only ever goes one way and one that changes its mind. */
+      const dir = snake ? Math.sin(f * Math.PI * (snake + 1)) : ease;
+      const turnRate = (turnMag / nodes) * dir * 2.2;
+      cur.heading += turnRate;
 
-      cur.heading += (turnMag / nodes) * ease * 2.2;
-      cur.pitch = damp(cur.pitch, pitchTarget * ease, 3.2, 1 / nodes * 4);
-      cur.pitch = clamp(cur.pitch, -0.52, 0.52);
-      cur.roll = damp(cur.roll, rollTarget * ease * TAU * 0.25, 2.4, 1 / nodes * 4);
-      cur.radius = damp(cur.radius, radiusTarget, 2.6, 1 / nodes * 4);
+      const humpPitch = humps ? Math.sin(f * Math.PI * humps * 2) * 0.34 : 0;
+      cur.pitch = damp(cur.pitch, pitchTarget * ease + humpPitch, 3.2, 4 / nodes);
+      cur.pitch = clamp(cur.pitch, -0.95, 0.95);
+
+      /* Bank follows the TURN RATE, not the segment: enter and exit flat,
+       * fully committed in the middle. Corkscrew and barrel-roll segments add
+       * their full rotations on top of it. */
+      const bankFromTurn = clamp(turnRate * 26 * bankWeight, -1.30, 1.30);
+      const rollFromSpin = rollTurns * TAU * smoothstep(f);
+      cur.roll = damp(cur.roll, bankFromTurn + rollFromSpin, 5.0, 4 / nodes);
+      cur.radius = damp(cur.radius, radiusTarget, 2.6, 4 / nodes);
       cur.radius = clamp(cur.radius, WORLD.corridorRadiusMin, WORLD.corridorRadiusMax);
 
       // Step forward along the current heading/pitch.
@@ -413,26 +553,32 @@ export class RacePath {
       cur.pos.z += Math.cos(cur.pitch) * Math.cos(cur.heading) * step;
       cur.pos.y += Math.sin(cur.pitch) * step;
 
-      // --- flyability guarantee -----------------------------------------
-      // Blend toward the target AGL and hard-clamp so the route can never be
-      // generated inside terrain or above the service ceiling.
+      /* --- the clearance guarantee -----------------------------------------
+       * Blend toward the target height above ground and hard-clamp, so the
+       * deck can never be generated inside terrain or above the service
+       * ceiling. A camelback or a drop is allowed to duck below the target —
+       * that is the point of it — but never below the hard floor. */
       const ground = this.terrain.surface(cur.pos.x, cur.pos.z);
       const desiredY = ground + aglTarget;
-      cur.pos.y = lerp(cur.pos.y, desiredY, 0.28);
-      const minY = ground + Math.max(WORLD.minAltitude * 2.2, cur.radius * 0.72);
+      cur.pos.y = lerp(cur.pos.y, desiredY, seg.drop || humps ? 0.10 : 0.26);
+      const minY = ground + Math.max(WORLD.minAltitude, cur.radius * 1.6);
       if (cur.pos.y < minY) { cur.pos.y = minY; cur.pitch = Math.max(cur.pitch, 0.02); }
       if (cur.pos.y > WORLD.softCeiling) { cur.pos.y = WORLD.softCeiling; cur.pitch = Math.min(cur.pitch, -0.01); }
-      // Also check a short distance ahead so climbing terrain is anticipated.
-      const aheadX = cur.pos.x + Math.sin(cur.heading) * step * 3;
-      const aheadZ = cur.pos.z + Math.cos(cur.heading) * step * 3;
+      // Also check ahead so climbing terrain is anticipated rather than hit.
+      const aheadX = cur.pos.x + Math.sin(cur.heading) * step * 4;
+      const aheadZ = cur.pos.z + Math.cos(cur.heading) * step * 4;
       const aheadGround = this.terrain.surface(aheadX, aheadZ);
-      if (cur.pos.y < aheadGround + cur.radius * 0.8) {
-        cur.pos.y = aheadGround + cur.radius * 0.8;
-        cur.pitch = Math.max(cur.pitch, 0.06);
+      if (cur.pos.y < aheadGround + WORLD.minAltitude) {
+        cur.pos.y = aheadGround + WORLD.minAltitude;
+        cur.pitch = Math.max(cur.pitch, 0.08);
       }
 
       this._pushNode(cur, seg, seg.risk);
     }
+    // Never leave the deck rolled at the end of a segment unless the next one
+    // asked for it: a residual bank on a straight reads as a broken road.
+    cur.roll = cur.roll % TAU;
+    if (Math.abs(cur.roll) > Math.PI) cur.roll -= Math.sign(cur.roll) * TAU;
 
     this.segments.push({
       seg, startIndex, endIndex: this.nodes.length - 1,
@@ -445,10 +591,10 @@ export class RacePath {
 
   get length() { return this.nodes.length ? this.nodes[this.nodes.length - 1].dist : 0; }
 
-  /** Grow the path so at least `distance` metres exist. */
+  /** Grow the road so at least `distance` metres exist. */
   ensure(distance) {
     let guard = 0;
-    while (this.length < distance && guard++ < 400) this._buildSegment();
+    while (this.length < distance && guard++ < 900) this._buildSegment();
   }
 
   nodeAtDistance(d) {
@@ -463,7 +609,7 @@ export class RacePath {
   }
 
   /**
-   * Interpolated frame at a distance along the route.
+   * Interpolated frame at a distance along the road.
    * A non-finite distance is clamped to the start rather than allowed to index
    * the node array with NaN — one bad number upstream must never be able to
    * take down the whole frame loop.
@@ -481,15 +627,21 @@ export class RacePath {
     out.tangent = (out.tangent || new THREE.Vector3()).lerpVectors(a.tangent, b.tangent, t).normalize();
     out.right = (out.right || new THREE.Vector3()).lerpVectors(a.right, b.right, t).normalize();
     out.up = (out.up || new THREE.Vector3()).lerpVectors(a.up, b.up, t).normalize();
+    /* Re-orthogonalise after the lerp. Between two nodes a whole turn apart —
+     * which is exactly what a corkscrew produces — the interpolated axes are
+     * no longer perpendicular, and a car built from them shears. */
+    out.right.crossVectors(out.tangent, out.up).normalize();
+    out.up.crossVectors(out.right, out.tangent).normalize();
     out.radius = lerp(a.radius, b.radius, t);
     out.risk = lerp(a.risk, b.risk, t);
+    out.bank = lerp(a.bank, b.bank, t);
     out.node = a;
     out.index = i;
     return out;
   }
 
   /**
-   * Project a world position onto the route.
+   * Project a world position onto the road.
    * `hint` is the last known node index — searching outward from it keeps this
    * O(1) for objects that move continuously along the path.
    */
@@ -524,6 +676,334 @@ export class RacePath {
       radius: n.radius,
       outside: Math.hypot(lateral, vertical) > n.radius,
       point: _v3.clone(),
+    };
+  }
+}
+
+
+/* ===========================================================================
+ * THE COASTER ROAD — geometry
+ * ------------------------------------------------------------------------
+ * The road is the game. Everything else — the terrain, the towns, the weather
+ * — is what you see while you are on it, and the one thing that must read
+ * instantly at three hundred and eighty km/h is where the deck goes and where
+ * it stops.
+ *
+ * It is built as four merged meshes per chunk and no more, because this is the
+ * geometry the camera is never not looking at:
+ *
+ *   DECK    one quad strip carrying the cross-section texture — hazard
+ *           shoulders, edge lines, lane dashes, centre stripe. The texture is
+ *           authored ACROSS the deck, so a wider road gets wider lanes rather
+ *           than a second set of markings tiled through the middle of it.
+ *   SHELL   the curbs, the side skirts and the underside box beam. This is
+ *           what gives the road thickness, and thickness is what makes it read
+ *           as a structure hanging in the air rather than a decal.
+ *   RAIL    a continuous emissive fin along both curbs. Unlit and untone-
+ *           mapped, so it crosses the bloom threshold and the road glows along
+ *           its edges from kilometres away — which is how you see the next
+ *           corner before you are in it.
+ *   PYLONS  everything holding it up: a tapered column down to the ground and
+ *           a pair of splayed struts up to the deck edges. Dropped wherever
+ *           the deck is upright and the ground is far enough below to need
+ *           one, which means a corkscrew and the top of a loop carry no
+ *           supports and the long spans carry a forest of them.
+ *
+ * NONE OF IT IS A COLLIDER. The car is bound to the deck by the driving model
+ * in player.js, so the surface it is standing on does not also need to be
+ * tested against — and not testing it is worth more than every other
+ * optimisation in this file put together.
+ * ======================================================================== */
+
+/** Where the underside of the deck sits, relative to the driving surface. */
+const DECK_CURB_H = 0.62;
+const DECK_SKIRT = 2.4;
+const DECK_BEAM = 5.2;
+const RAIL_H = 1.05;
+const RAIL_T = 0.20;
+
+/** Structural colours per deck style: [shell, pylon, footing]. */
+const ROAD_STRUCTURE = {
+  tarmac:    [0x3a4048, 0x596273, 0x4a4f57],
+  sandstone: [0x6a5540, 0x8a6f52, 0x5c4a38],
+  timber:    [0x4a3526, 0x6b4c34, 0x3a2a1e],
+  ice:       [0x7f97a8, 0xa8c4d6, 0x6a808f],
+  neonSteel: [0x1e2430, 0x2c3648, 0x161b24],
+  stone:     [0x54504a, 0x6d675e, 0x413d38],
+};
+
+/**
+ * A box between two points, `w` wide and `h` deep, as a geometry ready to be
+ * merged. Used for every strut, leg and brace under the road.
+ */
+function beamGeometry(a, b, w, h = w) {
+  const len = a.distanceTo(b);
+  if (!(len > 0.01)) return null;
+  const geo = new THREE.BoxGeometry(w, h, len);
+  _v1.subVectors(b, a);
+  _m1.lookAt(_v3.set(0, 0, 0), _v1.clone().normalize(), Math.abs(_v1.clone().normalize().y) > 0.98 ? _v2.set(0, 0, 1) : _v2.set(0, 1, 0));
+  _q1.setFromRotationMatrix(_m1);
+  geo.applyQuaternion(_q1);
+  geo.translate((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, (a.z + b.z) * 0.5);
+  return geo;
+}
+
+export class CoasterRoad {
+  constructor(world) {
+    this.world = world;
+    this.path = world.path;
+    const co = world.biome?.coaster || {};
+    this.style = co.deck || 'tarmac';
+    this.pylonStyle = co.pylon || 'lattice';
+    this.railColor = co.rail ?? 0xff3a3a;
+    const struct = ROAD_STRUCTURE[this.style] || ROAD_STRUCTURE.tarmac;
+    this.mats = {
+      deck: world.materials.roadDeck(this.style),
+      shell: world.materials.roadShell(struct[0]),
+      rail: world.materials.roadRail(this.railColor),
+      pylon: world.materials.pylon(struct[1]),
+      footing: world.materials.roadShell(struct[2]),
+    };
+    /* Cross-sections per node interval. Three is the difference between a
+     * corkscrew that reads as a helix and one that reads as a folded ribbon;
+     * past three the cost is real and the picture does not change. */
+    this.sub = 3;
+    /** Nodes between support pylons. */
+    this.pylonEvery = 4;
+  }
+
+  /**
+   * Build the road for one chunk. A generator, so the cooperative scheduler
+   * can spread a chunk's worth of deck across several frames the same way it
+   * spreads the terrain and the settlements.
+   */
+  *build(chunk, startNode, endNode, rng) {
+    const path = this.path;
+    // One node of overlap at each end so consecutive chunks meet without a seam.
+    const n0 = Math.max(0, startNode);
+    const n1 = Math.min(path.nodes.length - 1, endNode);
+    if (n1 <= n0) return;
+
+    const samples = [];
+    const s = {};
+    const d0 = path.nodes[n0].dist;
+    const d1 = path.nodes[n1].dist;
+    const steps = Math.max(2, (n1 - n0) * this.sub);
+    for (let i = 0; i <= steps; i++) {
+      const d = lerp(d0, d1, i / steps);
+      path.sample(d, s);
+      samples.push({
+        pos: s.pos.clone(), tangent: s.tangent.clone(), right: s.right.clone(),
+        up: s.up.clone(), radius: s.radius, dist: d,
+      });
+      if (i % 24 === 23) yield;
+    }
+    yield;
+
+    const deckGeo = this._strip(samples, (r) => [-r * WORLD.deckFraction, 0], (r) => [r * WORLD.deckFraction, 0], true);
+    yield;
+    const shellGeo = this._shell(samples);
+    yield;
+    const railGeo = this._rails(samples);
+    yield;
+
+    const add = (geo, mat, name) => {
+      if (!geo) return;
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.name = name;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      chunk.group.add(mesh);
+      chunk.disposables.push(geo);
+    };
+    add(deckGeo, this.mats.deck, 'road_deck');
+    add(shellGeo, this.mats.shell, 'road_shell');
+    if (railGeo) {
+      const mesh = new THREE.Mesh(railGeo, this.mats.rail);
+      mesh.name = 'road_rail';
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      chunk.group.add(mesh);
+      chunk.disposables.push(railGeo);
+    }
+    yield;
+
+    const { pylons, footings } = this._pylons(n0, n1, rng);
+    add(pylons, this.mats.pylon, 'road_pylons');
+    add(footings, this.mats.footing, 'road_footings');
+  }
+
+  /**
+   * A quad strip between two cross-section edges. `edgeA`/`edgeB` return
+   * `[lateral, vertical]` in the banked deck frame for a given half-width.
+   * With `uv` the strip gets the deck's cross-section mapping; without it a
+   * flat one, which is all the shell needs.
+   */
+  _strip(samples, edgeA, edgeB, uv = false, uRange = [0, 1]) {
+    const n = samples.length;
+    if (n < 2) return null;
+    const pos = new Float32Array(n * 2 * 3);
+    const uvs = new Float32Array(n * 2 * 2);
+    const idx = new Uint32Array((n - 1) * 6);
+    for (let i = 0; i < n; i++) {
+      const sm = samples[i];
+      const [al, av] = edgeA(sm.radius);
+      const [bl, bv] = edgeB(sm.radius);
+      const o = i * 6;
+      pos[o] = sm.pos.x + sm.right.x * al + sm.up.x * av;
+      pos[o + 1] = sm.pos.y + sm.right.y * al + sm.up.y * av;
+      pos[o + 2] = sm.pos.z + sm.right.z * al + sm.up.z * av;
+      pos[o + 3] = sm.pos.x + sm.right.x * bl + sm.up.x * bv;
+      pos[o + 4] = sm.pos.y + sm.right.y * bl + sm.up.y * bv;
+      pos[o + 5] = sm.pos.z + sm.right.z * bl + sm.up.z * bv;
+      // v runs down the road in metres so the markings never stretch, whatever
+      // the deck is doing.
+      const v = sm.dist / 26;
+      const u = i * 4;
+      uvs[u] = uRange[0]; uvs[u + 1] = v;
+      uvs[u + 2] = uRange[1]; uvs[u + 3] = v;
+    }
+    /* Winding matters here and it is easy to get backwards. Edge A is on the
+     * left of the section and edge B on the right, and the samples advance
+     * down the road, so (A, B, A') is the order whose face normal comes out
+     * pointing UP out of the deck rather than down through it — which is the
+     * difference between a road you can see from a car and one you can only
+     * see from underneath. */
+    for (let i = 0; i < n - 1; i++) {
+      const a = i * 2, k = i * 6;
+      idx[k] = a; idx[k + 1] = a + 1; idx[k + 2] = a + 2;
+      idx[k + 3] = a + 1; idx[k + 4] = a + 3; idx[k + 5] = a + 2;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  /**
+   * Curbs, side skirts and the underside box beam, as one merged mesh.
+   *
+   * The profile is walked as a polyline and each pair of consecutive points
+   * becomes a strip, which is why adding a step to the section — a deeper
+   * beam, a wider curb — is one more entry in this array and nothing else.
+   */
+  _shell(samples) {
+    const F = WORLD.deckFraction;
+    const B = 0.66;
+    const profile = [
+      (r) => [-r * F, 0], (r) => [-r, DECK_CURB_H],
+      (r) => [-r, -DECK_SKIRT], (r) => [-r * B, -DECK_BEAM],
+      (r) => [r * B, -DECK_BEAM], (r) => [r, -DECK_SKIRT],
+      (r) => [r, DECK_CURB_H], (r) => [r * F, 0],
+    ];
+    const parts = [];
+    for (let i = 0; i < profile.length - 1; i++) {
+      const g = this._strip(samples, profile[i], profile[i + 1]);
+      if (g) parts.push(g);
+    }
+    return parts.length ? mergeGeometriesSafe(parts, true) : null;
+  }
+
+  /** The glowing guard fin along both curbs. */
+  _rails(samples) {
+    const parts = [];
+    for (const side of [-1, 1]) {
+      const inner = (r) => [side * (r - RAIL_T), DECK_CURB_H];
+      const outer = (r) => [side * r, DECK_CURB_H];
+      const innerTop = (r) => [side * (r - RAIL_T), DECK_CURB_H + RAIL_H];
+      const outerTop = (r) => [side * r, DECK_CURB_H + RAIL_H];
+      for (const [a, b] of [[inner, innerTop], [outerTop, outer], [innerTop, outerTop]]) {
+        const g = this._strip(samples, a, b);
+        if (g) parts.push(g);
+      }
+    }
+    return parts.length ? mergeGeometriesSafe(parts, true) : null;
+  }
+
+  /**
+   * Support pylons.
+   *
+   * One every `pylonEvery` nodes, and only where a support could physically
+   * exist: the deck has to be roughly upright — no column from the underside
+   * of an inverted corkscrew — and the ground has to be far enough below to be
+   * worth carrying. The column is vertical in WORLD space rather than in the
+   * deck frame, because a leaning pylon on a banked corner reads as a mistake
+   * even when it is geometrically correct.
+   */
+  _pylons(n0, n1, rng) {
+    const path = this.path;
+    const terrain = this.world.terrain;
+    const cols = [], foots = [];
+    const lattice = this.pylonStyle === 'lattice' || this.pylonStyle === 'timberBent';
+    for (let n = n0; n <= n1; n += this.pylonEvery) {
+      const node = path.nodes[n];
+      if (!node || node.inLoop) continue;
+      // Upright enough to carry a column?
+      if (node.up.y < 0.55) continue;
+      const ground = terrain.surface(node.pos.x, node.pos.z);
+      const underY = node.pos.y - DECK_BEAM;
+      const height = underY - ground;
+      if (height < 14) continue;
+      const halfW = node.radius;
+
+      const top = new THREE.Vector3(node.pos.x, underY, node.pos.z);
+      const base = new THREE.Vector3(node.pos.x, ground - 3, node.pos.z);
+      const colW = clamp(2.4 + height * 0.010, 2.4, 7.5);
+
+      // The column, in two tapering stages so it does not read as a pipe.
+      const mid = base.clone().lerp(top, 0.55);
+      let g = beamGeometry(base, mid, colW * 1.55, colW * 1.55);
+      if (g) cols.push(g);
+      g = beamGeometry(mid, top, colW, colW);
+      if (g) cols.push(g);
+
+      // Splayed struts up to the deck edges: the bent that makes it a viaduct.
+      const shoulder = base.clone().lerp(top, 0.74);
+      for (const side of [-1, 1]) {
+        const edge = node.pos.clone()
+          .addScaledVector(node.right, side * halfW * 0.92)
+          .addScaledVector(node.up, -DECK_SKIRT);
+        g = beamGeometry(shoulder, edge, colW * 0.42, colW * 0.42);
+        if (g) cols.push(g);
+      }
+
+      // Lattice bracing on the tall ones. Cheap, and the difference between a
+      // support and a structure.
+      if (lattice && height > 90) {
+        const rungs = Math.min(7, Math.floor(height / 55));
+        for (let k = 1; k <= rungs; k++) {
+          const t = k / (rungs + 1);
+          const a = base.clone().lerp(top, t);
+          const bw = lerp(colW * 1.7, colW * 1.1, t);
+          for (const side of [-1, 1]) {
+            const outA = a.clone().addScaledVector(node.flatRight, side * bw);
+            const outB = base.clone().lerp(top, t + 0.7 / (rungs + 1))
+              .addScaledVector(node.flatRight, -side * bw);
+            g = beamGeometry(outA, outB, colW * 0.22, colW * 0.22);
+            if (g) cols.push(g);
+          }
+        }
+      }
+
+      // Footing: a wide plinth so the column meets the ground rather than
+      // ending at it.
+      const fw = colW * 3.1;
+      const foot = new THREE.BoxGeometry(fw, 7, fw);
+      foot.translate(base.x, ground + 1.4, base.z);
+      foots.push(foot);
+      if (rng && rng.bool(0.45)) {
+        const pad = new THREE.BoxGeometry(fw * 1.7, 2.2, fw * 1.7);
+        pad.translate(base.x, ground + 0.6, base.z);
+        foots.push(pad);
+      }
+    }
+    return {
+      pylons: cols.length ? mergeGeometriesSafe(cols, true) : null,
+      footings: foots.length ? mergeGeometriesSafe(foots, true) : null,
     };
   }
 }
@@ -1352,7 +1832,13 @@ export class World {
     this.path = new RacePath(this.seed, this.terrain, this.difficulty, { });
     this.terrainMesh = new TerrainMesh(this.scene, this.terrain, this.materials, quality);
 
-    this.nodesPerChunk = 24;
+    /* 30 nodes of 78 m is a 2.3 km chunk: about seventeen seconds of road at
+     * the top of the envelope, which is short enough that a chunk build never
+     * has to be rushed and long enough that the settlement under it is a
+     * settlement rather than a hamlet. */
+    this.nodesPerChunk = 30;
+    /** The deck itself. Built per chunk, and the reason any of this exists. */
+    this.road = new CoasterRoad(this);
     this.chunks = new Map();
     this.chunkPool = [];
     this._queued = new Set();
@@ -1382,7 +1868,7 @@ export class World {
 
   _initPropGeometries() {
     const b = this.biome;
-    const treeKind = b.id === 'jungle' ? 'palm' : (b.props.trees > 0.8 || b.id === 'ice' || b.id === 'mountain') ? 'conifer' : 'broadleaf';
+    const treeKind = b.id === 'forest' ? 'palm' : (b.props.trees > 0.8 || b.id === 'ice') ? 'conifer' : 'broadleaf';
     this._propGeos = {
       tree: makeTreeGeometry(treeKind),
       // A second, visually different tree so a forest is not one silhouette
@@ -1539,7 +2025,11 @@ export class World {
 
   /** Big aerial checkpoint gate. */
   _buildCheckpoint(node, idx, rng, kind) {
-    const R = clamp(node.radius * 0.52, 70, 220);
+    /* A hoop the ROAD passes through rather than a gate you aim at: the deck
+     * runs through its lower third, so clearing a checkpoint is a matter of
+     * being on the road when you reach it and of being in the middle of it if
+     * you want the precision bonus. */
+    const R = clamp(node.radius * 1.24, 22, 62);
     const g = new THREE.Group();
     const color = this.biome.accent;
     const energy = this.materials.energy(color, { intensity: 0.75, hexScale: 4.0 });
@@ -1617,12 +2107,12 @@ export class World {
   /** Small race ring — boost, precision or bonus. */
   _buildRing(pos, normal, up, kind, rng) {
     const spec = {
-      standard: { r: 34, color: 0x7fd6ff, score: 'ring' },
-      boost: { r: 40, color: 0x39ffb0, score: 'ringBoost' },
-      precision: { r: 20, color: 0xffcf4d, score: 'ringPrecision' },
-      risk: { r: 26, color: 0xff5a5a, score: 'ringPrecision' },
-      bonus: { r: 32, color: 0xc79bff, score: 'ringBoost' },
-    }[kind] || { r: 34, color: 0x7fd6ff, score: 'ring' };
+      standard: { r: 7.5, color: 0x7fd6ff, score: 'ring' },
+      boost: { r: 8.5, color: 0x39ffb0, score: 'ringBoost' },
+      precision: { r: 4.6, color: 0xffcf4d, score: 'ringPrecision' },
+      risk: { r: 5.6, color: 0xff5a5a, score: 'ringPrecision' },
+      bonus: { r: 7.0, color: 0xc79bff, score: 'ringBoost' },
+    }[kind] || { r: 7.5, color: 0x7fd6ff, score: 'ring' };
 
     const mat = this.materials.energy(spec.color, { intensity: 1.5, hexScale: 2.2, scroll: 1.8 });
     // One mesh per ring: the torus plus a thin inner hoop merged together.
@@ -1645,160 +2135,173 @@ export class World {
     };
   }
 
-  /** Obstacle mesh + collider. Types are picked to suit the biome. */
+  /**
+   * Track furniture. Everything here stands ON the deck at car scale — a
+   * barrier is a barrier, a cone is a cone, and the tallest thing in the table
+   * is a gantry you drive under.
+   *
+   * `soft` hazards (cones, debris, light barriers) scrub speed and paint;
+   * hard ones (concrete, pillars, wrecks) end a run that meets them square.
+   * Phase Shift passes through the soft set, which is what the power is for.
+   */
   _buildObstacle(pos, rng, node, difficultyScale) {
     const types = [
-      { id: 'slab', w: 3 },
-      { id: 'pylon', w: 2.5 },
-      { id: 'container', w: 2 },
-      { id: 'rotor', w: 2 },
-      { id: 'barrier', w: 2.5 },
-      { id: 'debris', w: 2 },
-      { id: 'island', w: 1.6 },
-      { id: 'turbine', w: this.biome.props.buildings > 0.3 ? 1.4 : 0.6 },
-      { id: 'spire', w: this.biome.props.rocks > 0.6 ? 2.2 : 0.8 },
+      { id: 'barrier', w: 3.0 },
+      { id: 'cones', w: 2.6 },
+      { id: 'wreck', w: 2.2 },
+      { id: 'field', w: 2.0 },
+      { id: 'debris', w: 2.2 },
+      { id: 'spinner', w: 1.5 },
+      { id: 'pillar', w: 1.2 },
+      { id: 'gantry', w: 1.0 },
+      { id: 'drum', w: 1.8 },
     ];
     const t = rng.weighted(types).id;
     const g = new THREE.Group();
-    let radius = 40;
+    let radius = 3;
     let soft = false;
-    const structMat = this.materials.structure(0x555c66, 0.7, 0.5);
-    const darkMat = this.materials.structure(0x2b3038, 0.5, 0.7);
+    const structMat = this.materials.structure(0x8d939c, 0.35, 0.72);
+    const darkMat = this.materials.structure(0x24282e, 0.5, 0.7);
+    const hazard = this.materials.structure(0xd8dde2, 0.2, 0.82);
     const accent = this.materials.emissiveBasic(this.biome.accent);
+    const warn = this.materials.emissiveBasic(0xff3a3a);
 
-    if (t === 'slab') {
-      const w = rng.float(90, 210), h = rng.float(40, 120), d = rng.float(10, 22);
-      const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), structMat);
-      g.add(m);
-      for (let i = 0; i < 3; i++) {
-        const strip = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, 2.5, d * 1.1), accent);
-        strip.position.y = -h / 2 + h * (i + 1) / 4;
-        g.add(strip);
-      }
-      radius = Math.max(w, h) * 0.5;
-    } else if (t === 'pylon') {
-      const h = rng.float(180, 420), r = rng.float(7, 14);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.7, r, h, 8), structMat);
-      g.add(m);
-      for (let i = 0; i < 3; i++) {
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(rng.float(60, 130), 5, 8), darkMat);
-        arm.position.y = h * (0.16 + i * 0.16);
-        arm.rotation.y = rng.float(0, TAU);
-        g.add(arm);
-      }
-      const light = new THREE.Mesh(new THREE.SphereGeometry(r * 0.9, 6, 5), this.materials.emissiveBasic(0xff3b30));
-      light.position.y = h / 2;
-      g.add(light);
-      radius = Math.max(h * 0.5, 70);
-    } else if (t === 'container') {
-      const n = rng.int(2, 6);
+    if (t === 'barrier') {
+      // A run of jersey blocks across part of the deck, with a lit top rail.
+      const n = rng.int(2, 5);
+      const bw = 3.2;
       for (let i = 0; i < n; i++) {
-        const w = rng.float(26, 46);
-        const m = new THREE.Mesh(new THREE.BoxGeometry(w, w * 0.5, w * 2.2),
-          this.materials.structure(rng.pick([0xc4552f, 0x2f6ac4, 0x3ba05a, 0xb8a13a]), 0.35, 0.7));
-        m.position.set(rng.float(-40, 40), rng.float(-30, 30), rng.float(-40, 40));
+        const b = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.94, 1.15, 0.9), hazard);
+        b.position.set((i - (n - 1) / 2) * bw, 0.58, 0);
+        g.add(b);
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.5, 0.16, 1.0), warn);
+        stripe.position.set((i - (n - 1) / 2) * bw, 1.06, 0);
+        g.add(stripe);
+      }
+      radius = n * bw * 0.5;
+    } else if (t === 'cones') {
+      const n = rng.int(5, 12);
+      for (let i = 0; i < n; i++) {
+        const c = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.9, 7), warn);
+        c.position.set(rng.float(-5, 5), 0.45, rng.float(-4, 4));
+        g.add(c);
+      }
+      radius = 6; soft = true;
+    } else if (t === 'wreck') {
+      // A burnt-out shell on the racing line. Low, dark, and easy to miss.
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.85, 4.4), darkMat);
+      body.position.y = 0.62;
+      body.rotation.y = rng.float(-0.5, 0.5);
+      g.add(body);
+      const cab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.6, 1.9), darkMat);
+      cab.position.set(0, 1.28, rng.float(-0.4, 0.4));
+      cab.rotation.y = body.rotation.y;
+      g.add(cab);
+      for (const sx of [-1, 1]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.28, 8), darkMat);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(sx * 1.0, 0.35, rng.float(1.2, 1.6));
+        g.add(wheel);
+      }
+      radius = 2.8;
+    } else if (t === 'field') {
+      // An energy curtain strung between two posts. Soft, and phase-able.
+      const w = rng.float(7, 16), h = 3.4;
+      for (const sx of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.5, h, 0.5), structMat);
+        post.position.set(sx * w * 0.5, h * 0.5, 0);
+        g.add(post);
+      }
+      const field = new THREE.Mesh(new THREE.PlaneGeometry(w, h * 0.86),
+        this.materials.energy(0xff4a2a, { intensity: 1.0, hexScale: 3, scroll: 2.4 }));
+      field.position.y = h * 0.5;
+      field.renderOrder = 3;
+      g.add(field);
+      radius = w * 0.5; soft = true;
+    } else if (t === 'debris') {
+      const n = rng.int(6, 14);
+      for (let i = 0; i < n; i++) {
+        const s = rng.float(0.4, 1.5);
+        const m = new THREE.Mesh(this._propGeos.rock, this._propMats.rock);
+        m.userData.shared = true;
+        m.scale.setScalar(s);
+        m.position.set(rng.float(-7, 7), s * 0.4, rng.float(-5, 5));
         m.rotation.set(rng.float(0, TAU), rng.float(0, TAU), rng.float(0, TAU));
         g.add(m);
       }
-      radius = 70; soft = true;
-    } else if (t === 'rotor') {
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(10, 10, 16, 10), structMat);
-      hub.rotation.x = Math.PI / 2;
+      radius = 7.5; soft = true;
+    } else if (t === 'spinner') {
+      // A boom sweeping across the deck at axle height. Timing, not braking.
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1.6, 10), structMat);
       g.add(hub);
-      const arms = rng.int(3, 5);
-      const len = rng.float(70, 160);
+      const arms = rng.int(2, 4);
+      const len = rng.float(6, 13);
       for (let i = 0; i < arms; i++) {
-        const a = new THREE.Mesh(new THREE.BoxGeometry(len, 12, 5), structMat);
+        const a = new THREE.Mesh(new THREE.BoxGeometry(len, 0.42, 0.42), hazard);
         a.position.x = len / 2;
         const pivot = new THREE.Object3D();
-        pivot.rotation.z = (i / arms) * TAU;
+        pivot.rotation.y = (i / arms) * TAU;
         pivot.add(a);
-        const tip = new THREE.Mesh(new THREE.BoxGeometry(14, 14, 7), accent);
+        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 0.6), warn);
         tip.position.x = len;
         pivot.add(tip);
         g.add(pivot);
       }
-      g.userData.spin = rng.float(0.35, 1.1) * rng.sign();
-      radius = len + 20;
-    } else if (t === 'barrier') {
-      const w = rng.float(120, 260), h = rng.float(60, 140);
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(w, 6, 6), structMat);
-      frame.position.y = h / 2; g.add(frame);
-      const frame2 = frame.clone(); frame2.position.y = -h / 2; g.add(frame2);
-      const field = new THREE.Mesh(new THREE.PlaneGeometry(w, h),
-        this.materials.energy(0xff4a2a, { intensity: 1.0, hexScale: 5, scroll: 2.4 }));
-      field.renderOrder = 3;
-      g.add(field);
-      radius = Math.max(w, h) * 0.5; soft = true;
-    } else if (t === 'debris') {
-      const n = rng.int(6, 14);
-      for (let i = 0; i < n; i++) {
-        const s = rng.float(6, 26);
-        const m = new THREE.Mesh(this._propGeos.rock, this._propMats.rock);
-        m.userData.shared = true;
-        m.scale.setScalar(s);
-        m.position.set(rng.float(-90, 90), rng.float(-60, 60), rng.float(-90, 90));
-        m.rotation.set(rng.float(0, TAU), rng.float(0, TAU), rng.float(0, TAU));
-        g.add(m);
-      }
-      radius = 100; soft = true;
-    } else if (t === 'island') {
-      const s = rng.float(60, 190);
-      const m = new THREE.Mesh(this._propGeos.rock, this._propMats.rock);
-      m.userData.shared = true;
-      m.scale.set(s, s * rng.float(0.4, 0.8), s * rng.float(0.7, 1.3));
+      g.position.y += 1.0;
+      g.userData.spin = rng.float(0.7, 2.0) * rng.sign();
+      radius = len + 0.8; soft = true;
+    } else if (t === 'pillar') {
+      // A structural column standing through the deck. Solid, and it does not
+      // move: the road was built around it and you have to as well.
+      const h = rng.float(9, 22), r = rng.float(0.8, 1.8);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.8, r, h, 9), structMat);
+      m.position.y = h * 0.5;
       g.add(m);
-      if (this.biome.props.trees > 0.4) {
-        const trees = new THREE.InstancedMesh(this._propGeos.tree, this._propMats.tree, 12);
-        trees.userData.shared = true;
-        for (let i = 0; i < 12; i++) {
-          _m1.makeTranslation(rng.float(-s * 0.6, s * 0.6), s * 0.35, rng.float(-s * 0.6, s * 0.6));
-          _m1.scale(_v1.setScalar(rng.float(1.4, 3.2)));
-          trees.setMatrixAt(i, _m1);
-        }
-        trees.instanceMatrix.needsUpdate = true;
-        g.add(trees);
-      }
-      radius = s * 0.9;
-    } else if (t === 'turbine') {
-      const h = rng.float(120, 260);
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(4, 8, h, 8), this.materials.structure(0xdde3e8, 0.3, 0.5));
-      g.add(tower);
-      const hub = new THREE.Object3D();
-      hub.position.y = h / 2;
       for (let i = 0; i < 3; i++) {
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(4, h * 0.42, 12), this.materials.structure(0xf0f4f7, 0.2, 0.5));
-        blade.position.y = h * 0.21;
-        const p = new THREE.Object3D();
-        p.rotation.z = (i / 3) * TAU;
-        p.add(blade);
-        hub.add(p);
+        const band = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.12, r * 1.12, 0.34, 10), warn);
+        band.position.y = h * (0.18 + i * 0.26);
+        g.add(band);
       }
-      hub.userData.spin = rng.float(0.6, 1.6);
-      g.add(hub);
-      g.userData.hub = hub;
-      radius = h * 0.5;
-    } else { // spire
-      const h = rng.float(200, 520), r = rng.float(20, 60);
-      const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 7), this._propMats.rock);
-      m.userData.shared = false;
-      g.add(m);
-      radius = Math.max(h * 0.45, r * 1.6);
+      radius = r * 1.5;
+    } else if (t === 'gantry') {
+      // Overhead sign truss. Not a hazard at ride height — a hazard the moment
+      // a camelback throws you at it.
+      const w = rng.float(16, 30), h = rng.float(5.5, 7.5);
+      for (const sx of [-1, 1]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.7, h, 0.7), structMat);
+        leg.position.set(sx * w * 0.5, h * 0.5, 0);
+        g.add(leg);
+      }
+      const span = new THREE.Mesh(new THREE.BoxGeometry(w, 1.1, 0.8), structMat);
+      span.position.y = h;
+      g.add(span);
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(w * 0.55, 1.5, 0.2), accent);
+      sign.position.y = h - 1.1;
+      g.add(sign);
+      radius = w * 0.5;
+      g.userData.overhead = h - 2.2;
+    } else { // drum
+      const n = rng.int(2, 5);
+      for (let i = 0; i < n; i++) {
+        const d = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.4, 10), warn);
+        d.position.set(rng.float(-5, 5), 0.7, rng.float(-3, 3));
+        g.add(d);
+      }
+      radius = 5.5; soft = true;
     }
 
     g.position.copy(pos);
     g.rotation.y = rng.float(0, TAU);
-    g.traverse((n) => { if (n.isMesh) { n.castShadow = false; n.receiveShadow = false; } });
+    g.traverse((n) => { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
 
     return {
-      object: g, pos: pos.clone(), radius: radius * 0.82, type: t, soft,
+      object: g, pos: pos.clone(), radius: Math.max(1.6, radius * 0.86), type: t, soft,
       kind: 'obstacle',
       spin: g.userData.spin || 0,
       hub: g.userData.hub || null,
-      damage: soft ? 9 : 26,
+      damage: soft ? 7 : 24,
     };
   }
-
   /** Volumetric-style cloud cluster (instanced billboard puffs). */
   _buildCloudCluster(center, rng, scale = 1) {
     const count = Math.max(6, Math.round(rng.float(16, 34) * this.quality.cloudQuality * scale));
@@ -1814,7 +2317,7 @@ export class World {
     const scl = new Float32Array(count);
     const rot = new Float32Array(count);
     const shade = new Float32Array(count);
-    const spread = rng.float(180, 460) * scale;
+    const spread = rng.float(140, 340) * scale;
     for (let i = 0; i < count; i++) {
       const a = rng.float(0, TAU), r = Math.pow(rng.next(), 0.6) * spread;
       off[i * 3] = Math.cos(a) * r;
@@ -1874,7 +2377,7 @@ export class World {
           vDist = -mv.z;
           // Soft-particle fade: a puff whose centre is nearly on the camera
           // would otherwise fill the screen with a flat white card.
-          vNear = smoothstep(max(aScale * 0.5, 150.0), max(aScale * 2.4, 560.0), camDist);
+          vNear = smoothstep(max(aScale * 1.4, 420.0), max(aScale * 3.4, 1400.0), camDist);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */`
@@ -3214,6 +3717,13 @@ export class World {
     chunk.group.position.set(0, 0, 0);
     this.scene.add(chunk.group);
 
+    /* --- the deck ----------------------------------------------------
+     * First, always, and before anything that might be placed on it. A chunk
+     * that streams in its trees before its road is a chunk the player can see
+     * the end of the world through. */
+    yield* this.road.build(chunk, chunk.startNode, chunk.endNode, rng);
+    yield;
+
     /* --- checkpoints ----------------------------------------------
      * Battle mode is a dogfight in open sky: no gates to fly, and therefore no
      * missed-gate penalties for chasing a target off the route. */
@@ -3246,16 +3756,20 @@ export class World {
       const seg = node.seg;
       const density = (seg.rings || 1) * 1.0;
       if (rng.next() > density * 0.62) continue;
-      const chain = rng.int(2, 4);
+      const chain = rng.int(2, 5);
       const lateralPhase = rng.float(0, TAU);
-      const amp = node.radius * rng.float(0.15, 0.55);
+      /* Gates weave ACROSS the deck rather than orbiting a corridor: the road
+       * is the only place the car can be, so a chain that leaves it is a chain
+       * nobody can take. The amplitude is a fraction of the driving surface
+       * and the hoops sit just above it. */
+      const amp = node.radius * WORLD.deckFraction * rng.float(0.20, 0.62);
       for (let k = 0; k < chain; k++) {
         const d = node.dist + k * (this.path.spacing / chain);
         const s = this.path.sample(d, this._sample);
-        const ph = lateralPhase + k * 0.9;
+        const ph = lateralPhase + k * 1.15;
         const pos = s.pos.clone()
-          .addScaledVector(s.right, Math.cos(ph) * amp)
-          .addScaledVector(s.up, Math.sin(ph) * amp * 0.6);
+          .addScaledVector(s.right, Math.sin(ph) * amp)
+          .addScaledVector(s.up, 5.4);
         const kind = rng.weighted([
           { id: 'standard', w: 6 }, { id: 'boost', w: 2.2 },
           { id: 'precision', w: 1.4 }, { id: 'bonus', w: 0.8 },
@@ -3270,7 +3784,7 @@ export class World {
     yield;
 
     /* --- obstacles -------------------------------------------------- */
-    // Combat needs room to manoeuvre, so the floating obstacle field thins out
+    // Combat needs room to stunt, so the floating obstacle field thins out
     // to a fraction of its racing density rather than disappearing entirely —
     // the airspace still has features to fight around.
     const obsScale = D.obstacleDensity * (this.mode?.escalates ? 1 + Math.min(1.2, index * 0.028) : 1)
@@ -3281,28 +3795,31 @@ export class World {
       const seg = node.seg;
       const count = Math.round((seg.obst || 1) * obsScale * rng.float(0.22, 0.85));
       if (count <= 0) continue;
-      // Reserve a free sector so a flyable line always exists through the node.
-      const freeAngle = rng.float(0, TAU);
+      /* Reserve a driveable line THROUGH the node. Obstacles live on the deck
+       * — that is the whole point of them on a road — so the guarantee cannot
+       * be "leave a clear sector of the corridor", it has to be "leave a lane
+       * wide enough for a car, somewhere across the width". `freeLane` is that
+       * lane, in units of half-width, and nothing is allowed to close it. */
+      const deckW = node.radius * WORLD.deckFraction;
+      const freeLane = rng.float(-0.55, 0.55) * deckW;
+      const laneClear = 7.5;
       for (let k = 0; k < count; k++) {
-        let a = rng.float(0, TAU);
-        // Push obstacles at least 62° away from the reserved corridor.
-        const delta = Math.atan2(Math.sin(a - freeAngle), Math.cos(a - freeAngle));
-        if (Math.abs(delta) < 1.08) a = freeAngle + Math.sign(delta || 1) * (1.08 + rng.float(0, 1.6));
-        // Hug the corridor wall rather than the centre line: obstacles should
-        // frame the route and threaten the edges, not sit on the ideal line.
-        const r = node.radius * rng.float(0.78, 1.5);
+        let lat = rng.float(-deckW, deckW);
+        if (Math.abs(lat - freeLane) < laneClear) {
+          lat = freeLane + Math.sign(lat - freeLane || 1) * (laneClear + rng.float(0, deckW * 0.5));
+        }
+        if (Math.abs(lat) > deckW) continue;
         const along = rng.float(0, this.path.spacing);
         const s = this.path.sample(node.dist + along, this._sample);
-        const pos = s.pos.clone()
-          .addScaledVector(s.right, Math.cos(a) * r)
-          .addScaledVector(s.up, Math.sin(a) * r);
-        // Never place an obstacle underground.
-        const ground = this.terrain.surface(pos.x, pos.z);
-        if (pos.y < ground + 30) pos.y = ground + 30 + rng.float(0, 60);
+        const pos = s.pos.clone().addScaledVector(s.right, lat).addScaledVector(s.up, 0.15);
         const obs = this._buildObstacle(pos, rng, node, obsScale);
-        // Final safety: reject anything that ended up inside the reserved line.
-        const proj = this.path.project(obs.pos, n, 4);
-        if (proj.offset < obs.radius + 55) { disposeObject(obs.object); continue; }
+        /* Orient it to the deck so a barrier stands square across the road and
+         * a wreck lies on it rather than hovering at an angle over it. */
+        _m1.lookAt(s.tangent, _v1.set(0, 0, 0), s.up);
+        obs.object.quaternion.setFromRotationMatrix(_m1);
+        obs.object.rotateY(rng.float(-0.35, 0.35));
+        // Final safety: reject anything that ended up in the reserved lane.
+        if (Math.abs(lat - freeLane) < obs.radius + 3) { disposeObject(obs.object); continue; }
         chunk.group.add(obs.object);
         chunk.addCollider(obs);
         if (obs.spin || obs.hub) chunk.animated.push(obs);
@@ -3323,14 +3840,18 @@ export class World {
       // Cloud Tunnel segment deliberately puts you inside the weather.
       const off = s.pos.clone();
       if (dense) {
-        off.addScaledVector(s.right, rng.gauss(0, s.radius * 0.9))
-          .addScaledVector(s.up, rng.gauss(0, s.radius * 0.7));
+        off.addScaledVector(s.right, rng.gauss(0, 220))
+          .addScaledVector(s.up, rng.gauss(0, 140));
       } else {
+        /* Banks to the side and, more importantly, BELOW. A cloud deck under
+         * the road is the single cheapest thing in this file and it is what
+         * sells the altitude: the ground is a long way down and there is
+         * weather in between. */
         const side = rng.sign();
-        const lateral = side * (s.radius * 2.2 + Math.abs(rng.gauss(0, 1500)));
-        const vertical = rng.bool(0.62)
-          ? s.radius * 1.9 + Math.abs(rng.gauss(0, 900))     // deck above the route
-          : -(s.radius * 1.9 + Math.abs(rng.gauss(0, 700))); // deck below it
+        const lateral = side * (700 + Math.abs(rng.gauss(0, 1500)));
+        const vertical = rng.bool(0.42)
+          ? 430 + Math.abs(rng.gauss(0, 700))      // deck above the road
+          : -(260 + Math.abs(rng.gauss(0, 520)));  // deck below it
         off.addScaledVector(s.right, lateral).addScaledVector(s.up, vertical);
       }
       const { mesh, geo } = this._buildCloudCluster(off, rng, dense ? 0.55 : 1.15);
@@ -3530,17 +4051,17 @@ export class World {
    * content and dynamic colliders (traffic), which the AI layer registers here.
    */
   /**
-   * Nearest thing the aircraft will hit if it holds this heading.
+   * Nearest thing the car will hit if it holds this line.
    *
-   * Sweeps a capsule of `clearance` metres down the flight vector and returns
-   * the closest collider it would strike, with the distance to impact. Used by
-   * the HUD collision warning, so it deliberately looks a long way ahead —
-   * at Mach 15 the airframe covers 5 km a second and a warning that only fires
-   * at 500 m is a warning that arrives after the crash.
+   * Sweeps a capsule of `clearance` metres down the direction of travel and
+   * returns the closest collider it would strike, with the distance to impact.
+   * Used by the HUD collision warning, so it deliberately looks well ahead —
+   * at 500 km/h the car covers 139 m a second, and a warning that fires at
+   * fifty metres is a warning that arrives after the crash.
    *
    * @returns {{collider:Object, distance:number}|null}
    */
-  forwardHazard(from, dir, maxDist, clearance = 90) {
+  forwardHazard(from, dir, maxDist, clearance = 6) {
     let best = null, bestT = maxDist;
     const scan = (c) => {
       _v2.subVectors(c.pos, from);

@@ -1,22 +1,22 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — ai.js
+ * ALPHA SKY CAR RACE 3D — ai.js
  * ---------------------------------------------------------------------------
- * Rival pilots, civilian traffic and the race director.
+ * Rival drivers, civilian traffic and the race director.
  *
- * Rivals fly in *path space* — (distance along, lateral offset, vertical
- * offset) — rather than free 6-DOF. That is what makes them read as competent
- * racing drivers instead of drunk autopilots: they always know where the route
- * goes, so all their intelligence goes into choosing a line, defending it,
- * avoiding obstacles and deciding when to spend boost. Their world transform
- * is reconstructed from the path frame every tick, so they can never clip
- * terrain or fly a route that does not exist.
+ * Rivals drive in *track space* — distance along the deck, offset across it,
+ * ride height above it — exactly like the player, and for the same reason.
+ * They always know where the road goes, so all their intelligence goes into
+ * choosing a line, defending it, avoiding what is on the deck and deciding
+ * when to spend the bottle. Their world transform is reconstructed from the
+ * road frame every tick, so a rival can no more leave the road than the player
+ * can — and when one is wrecked, `freeVertical` is what finally lets it.
  */
 
 import * as THREE from 'three';
-import { AircraftVisual } from './player.js';
+import { CarVisual } from './player.js';
 import { mergeGeometriesSafe } from './renderer.js';
 import {
-  AIRCRAFT, AIRCRAFT_BY_ID, PHYSICS, MACH, RNG,
+  CARS, CARS_BY_ID, PHYSICS, SPEED, WORLD, RNG,
   clamp, clamp01, lerp, damp, smoothstep, TAU,
 } from './config.js';
 
@@ -82,7 +82,7 @@ export const ARCHETYPES = [
 ];
 export const ARCHETYPES_BY_ID = Object.fromEntries(ARCHETYPES.map((a) => [a.id, a]));
 
-const PILOT_NAMES = [
+const DRIVER_NAMES = [
   'K. VOSS', 'R. AMARI', 'T. LINDQVIST', 'M. OKONKWO', 'J. RIVERA', 'S. NAKAMURA',
   'D. HALVORSEN', 'A. PETROVA', 'L. MBEKI', 'C. FONTAINE', 'N. ARSLAN', 'P. DESAI',
   'E. KOWALCZYK', 'B. TANAKA', 'V. SOLIS', 'H. ERIKSEN', 'Z. HADDAD', 'G. MORETTI',
@@ -101,7 +101,7 @@ export class AIRacer {
     this.difficulty = difficulty;
     this.index = index;
     this.rng = new RNG(`${seed}:ai:${index}`);
-    this.name = PILOT_NAMES[(index * 5 + (seed | 0)) % PILOT_NAMES.length];
+    this.name = DRIVER_NAMES[(index * 5 + (seed | 0)) % DRIVER_NAMES.length];
     this.number = 10 + ((index * 7 + 3) % 89);
 
     // Skill blends the archetype with the difficulty setting.
@@ -112,10 +112,10 @@ export class AIRacer {
     this.powerUse = D.aiPowerUse;
 
     const st = spec.stats;
-    this.topSpeed = PHYSICS.maxSpeed * lerp(0.80, 1.14, st.speed)
+    this.topSpeed = PHYSICS.maxSpeed * lerp(0.82, 1.10, st.speed)
       * archetype.speedBias * D.aiSpeed * lerp(0.94, 1.02, this.skill);
-    this.accel = PHYSICS.baseThrust * lerp(0.70, 1.30, st.accel) * archetype.speedBias;
-    this.agility = lerp(0.66, 1.32, st.handling) * archetype.agilityBias;
+    this.accel = PHYSICS.baseThrust * lerp(0.74, 1.26, st.accel) * archetype.speedBias;
+    this.agility = lerp(0.70, 1.30, st.handling) * archetype.agilityBias;
     this.maxHealth = PHYSICS.maxHealth * lerp(0.72, 1.40, st.durability);
     this.health = this.maxHealth;
 
@@ -128,9 +128,14 @@ export class AIRacer {
     this.pathDir = 1;
     this.distanceAlong = 0;
     this.lateral = 0;
-    this.vertical = 0;
+    /* Rivals are ON the deck, exactly like the player. `vertical` is a ride
+     * height rather than an altitude, and `freeVertical` is the one escape
+     * hatch — a wrecked car leaving the road sets it and falls. */
+    this.rideHeight = 0.7;
+    this.vertical = this.rideHeight;
+    this.freeVertical = false;
     this.targetLateral = 0;
-    this.targetVertical = 0;
+    this.targetVertical = this.rideHeight;
     this.lateralVel = 0;
     this.verticalVel = 0;
     this.speed = PHYSICS.cruiseSpeed * 0.8;
@@ -159,7 +164,7 @@ export class AIRacer {
     this.shieldTime = 0;
     this.turboTime = 0;
 
-    this.visual = new AircraftVisual(render, spec, 1, { trails: true });
+    this.visual = new CarVisual(render, spec, 1, { trails: true });
     this._sample = {};
     this.distanceToPlayer = 0;
     this.visible = true;
@@ -170,7 +175,7 @@ export class AIRacer {
      * has to stay drawn out there for the spread to read at all. `null` means
      * "derive it from the corridor", which is what a racer wants. */
     this.offsetCap = null;
-    this.drawRange = 9000;
+    this.drawRange = 1600;
     /* Set false by the combat director when this aircraft is over the mesh
      * budget for the frame. The aircraft still flies, shoots and paints on the
      * radar; it is simply not worth six draw calls at this distance. */
@@ -179,9 +184,10 @@ export class AIRacer {
 
   spawn(distance, lateral, vertical) {
     this.pathDir = 1;
+    this.freeVertical = false;
     this.distanceAlong = distance;
     this.lateral = this.targetLateral = lateral;
-    this.vertical = this.targetVertical = vertical;
+    this.vertical = this.targetVertical = vertical || this.rideHeight;
     this.speed = PHYSICS.cruiseSpeed * 0.85;
     this.health = this.maxHealth;
     this.alive = true;
@@ -207,7 +213,7 @@ export class AIRacer {
   _chooseLine(dt, player, timeScale) {
     const arch = this.arch;
     const path = this.world.path;
-    const look = (380 + this.speed * 1.5) * this.pathDir;
+    const look = (90 + this.speed * 1.1) * this.pathDir;
     const s = path.sample(this.distanceAlong + look, this._sample);
     const radius = s.radius;
 
@@ -217,9 +223,9 @@ export class AIRacer {
       this.lineTimer = lerp(4.5, 1.6, arch.lineWander) * this.rng.float(0.7, 1.4);
       this.lineSeed = this.rng.float(0, TAU);
     }
-    const wander = Math.sin(this.distanceAlong * 0.0016 + this.lineSeed);
+    const wander = Math.sin(this.distanceAlong * 0.006 + this.lineSeed);
     let tl = wander * radius * lerp(0.12, 0.46, arch.lineWander) * (1 - this.skill * 0.35);
-    let tv = Math.sin(this.distanceAlong * 0.0011 + this.lineSeed * 1.7) * radius * 0.18;
+    let tv = this.rideHeight;
 
     /* Station keeping. A racer has none — it flies the corridor. A combat
      * aircraft has a slot several kilometres off the centre line, and holding
@@ -235,45 +241,41 @@ export class AIRacer {
       : this.world.checkpointList.find((c) => c.node.dist > this.distanceAlong - 60);
     if (cp) {
       const d = cp.node.dist - this.distanceAlong;
-      if (d > 0 && d < 1600) {
-        const w = smoothstep(1 - d / 1600) * this.skill;
+      if (d > 0 && d < 400) {
+        const w = smoothstep(1 - d / 400) * this.skill;
         const proj = path.project(cp.pos, cp.node.index, 3);
         tl = lerp(tl, proj.lateral, w * 0.85);
-        tv = lerp(tv, proj.vertical, w * 0.85);
       }
     }
 
     // 3. Grab nearby rings when it is cheap to do so. A hostile has no interest
     //    in the race furniture — it is here for the player.
     if (!station && this.skill > 0.45) {
-      const rings = this.world.ringsNear(this.position3, 520);
+      const rings = this.world.ringsNear(this.position3, 120);
       let best = null, bestScore = -Infinity;
       for (const r of rings) {
         const proj = path.project(r.pos, this._nodeHint || 0, 8);
         const ahead = proj.along - this.distanceAlong;
-        if (ahead < 60 || ahead > 900) continue;
+        if (ahead < 14 || ahead > 220) continue;
         const cost = Math.abs(proj.lateral - tl) + Math.abs(proj.vertical - tv);
         const score = (r.kind === 'boost' ? 260 : 120) - cost;
         if (score > bestScore) { bestScore = score; best = proj; }
       }
-      if (best && bestScore > 0) {
-        tl = lerp(tl, best.lateral, 0.5 * this.skill);
-        tv = lerp(tv, best.vertical, 0.5 * this.skill);
-      }
+      if (best && bestScore > 0) tl = lerp(tl, best.lateral, 0.5 * this.skill);
     }
 
     // 4. Obstacle avoidance — sample what is in the way of the intended line.
     const predict = _v.copy(s.pos).addScaledVector(s.right, tl).addScaledVector(s.up, tv);
-    const near = this.world.queryColliders(predict, 260);
+    const near = this.world.queryColliders(predict, 34);
     for (const c of near) {
       const proj = path.project(c.pos, s.index, 6);
       const ahead = proj.along - this.distanceAlong;
-      if (ahead < -80 || ahead > look * 1.6) continue;
+      if (ahead < -14 || ahead > look * 1.6) continue;
       const dl = tl - proj.lateral, dv = tv - proj.vertical;
       const dist = Math.hypot(dl, dv);
       const clearance = c.radius + this.visual.span * 0.9;
       if (dist < clearance) {
-        const push = (clearance - dist + 30) * lerp(0.5, 1.15, this.skill);
+        const push = (clearance - dist + 3.5) * lerp(0.5, 1.15, this.skill);
         if (dist < 1) { tl += push; }
         else { tl += (dl / dist) * push; tv += (dv / dist) * push * 0.7; }
       }
@@ -284,26 +286,23 @@ export class AIRacer {
     if (!station && player && player.alive) {
       const gap = player.distanceAlong - this.distanceAlong;
       this.blockTimer -= dt;
-      if (gap < -40 && gap > -650 && this.rng.next() < arch.blockChance * 0.02) {
+      if (gap < -8 && gap > -160 && this.rng.next() < arch.blockChance * 0.02) {
         this.blockTimer = 2.4;  // player is behind and closing — cover the line
       }
       if (this.blockTimer > 0) {
         tl = lerp(tl, player.pathOffsetLateral ?? tl, 0.55 * this.aggression);
-      } else if (gap > 40 && gap < 900) {
+      } else if (gap > 8 && gap < 220) {
         // Player is ahead — take the other side and commit.
         const side = Math.sign((player.pathOffsetLateral ?? 0) || 1);
         tl = lerp(tl, -side * radius * 0.45, 0.35 * this.aggression);
       }
       // Keep clear of the player's aircraft at close quarters (unless aggressive).
       const sep = this.position3.distanceTo(player.position);
-      if (sep < 90) {
+      if (sep < 14) {
         const avoid = lerp(1.0, 0.25, this.aggression);
         _v2.subVectors(this.position3, player.position);
         const node = path.nodes[Math.min(path.nodes.length - 1, this._nodeHint || 0)];
-        if (node) {
-          tl += _v2.dot(node.right) * 0.6 * avoid;
-          tv += _v2.dot(node.up) * 0.4 * avoid;
-        }
+        if (node) tl += _v2.dot(node.right) * 0.6 * avoid;
       }
     }
 
@@ -312,23 +311,20 @@ export class AIRacer {
       for (const o of this.peers) {
         if (o === this || !o.alive) continue;
         const gap = o.distanceAlong - this.distanceAlong;
-        if (gap < -30 || gap > 260) continue;
-        const dl = this.lateral - o.lateral, dv = this.vertical - o.vertical;
-        const d = Math.hypot(dl, dv);
-        if (d < 70) {
-          const push = (70 - d) * 0.8;
-          tl += (d < 1 ? 1 : dl / d) * push;
-          tv += (d < 1 ? 0 : dv / d) * push * 0.5;
-        }
+        if (gap < -8 || gap > 30) continue;
+        const dl = this.lateral - o.lateral;
+        const d = Math.abs(dl);
+        if (d < 3.4) tl += (d < 0.2 ? 1 : dl / d) * (3.4 - d) * 0.9;
       }
     }
 
     /* Clamp. A racer is held inside the corridor with a small margin; an
      * aircraft with its own `offsetCap` — a hostile in open airspace — is held
      * inside that instead, because there is no corridor to respect in a fight. */
-    const maxOff = this.offsetCap ?? radius * 0.92;
-    const mag = Math.hypot(tl, tv);
-    if (mag > maxOff) { tl *= maxOff / mag; tv *= maxOff / mag; }
+    const maxOff = this.offsetCap ?? radius * WORLD.deckFraction * 0.94;
+    tl = clamp(tl, -maxOff, maxOff);
+    // Rivals never leave the deck under their own steam.
+    if (!this.freeVertical) tv = this.rideHeight;
     // Backstop. This class is subclassed from another module, so an archetype
     // arriving without a field it reads would otherwise turn into a NaN target
     // — and a NaN here does not throw, it silently teleports the aircraft to
@@ -349,7 +345,7 @@ export class AIRacer {
     this._chooseLine(sdt, player, timeScale);
 
     /* --- speed decision ------------------------------------------------ */
-    const curvature = this._curvatureAhead(520 + this.speed * 1.2);
+    const curvature = this._curvatureAhead(130 + this.speed * 1.1);
     // Skilled pilots carry more speed through curvature; weak ones over-slow.
     const cornerFactor = lerp(
       lerp(0.55, 0.86, this.skill),
@@ -361,7 +357,7 @@ export class AIRacer {
     let band = 1;
     if (player && player.alive) {
       const gap = player.distanceAlong - this.distanceAlong;
-      band = 1 + clamp(gap / 3000, -0.5, 0.5) * D.aiRubberband;
+      band = 1 + clamp(gap / 700, -0.5, 0.5) * D.aiRubberband;
     }
 
     this.mistakeTimer -= sdt;
@@ -370,7 +366,7 @@ export class AIRacer {
       if (this.rng.next() < this.mistakeRate) {
         // A real mistake: overshoot the line and bleed speed for a moment.
         this.mistakePenalty = this.rng.float(0.7, 2.2);
-        this.targetLateral += this.rng.gauss(0, 90);
+        this.targetLateral += this.rng.gauss(0, 12);
       }
     }
     this.mistakePenalty = Math.max(0, this.mistakePenalty - sdt);
@@ -379,7 +375,7 @@ export class AIRacer {
     // Boost usage: on straights, when behind, or when the archetype is greedy.
     const straight = 1 - clamp01(curvature * 5);
     const wantBoost = this.boost > 22
-      && (straight > 0.55 || (player && player.distanceAlong - this.distanceAlong > 260))
+      && (straight > 0.55 || (player && player.distanceAlong - this.distanceAlong > 70))
       && this.rng.next() < 0.03 + this.arch.boostGreed * 0.06;
     if (wantBoost) this.boosting = true;
     if (this.boosting) {
@@ -405,25 +401,25 @@ export class AIRacer {
     if (this.boosting) cap *= 1.22;
     if (this.turboTime > 0) cap *= 1.32;
     if (this.stunned > 0) cap *= 0.45;
-    /* The ceiling is the envelope's, not the reheat number's. Capping rivals
-     * and hostiles at `boostSpeed` while the player can reach Mach 30 means
-     * nothing on the grid can ever catch you once you are past Mach 25, which
-     * turns every pursuit into a formality. */
-    cap = clamp(cap, PHYSICS.minSpeed, MACH.maxMs);
-    // Approach the target speed at a rate set by the airframe's acceleration —
-    // heavy frames visibly take longer to wind back up out of a corner.
-    const rate = this.speed < cap ? (this.accel / 165) : 1.7;
-    this.speed = clamp(damp(this.speed, cap, rate, sdt), PHYSICS.minSpeed * 0.6, MACH.maxMs);
+    /* The ceiling is the envelope's, not the nitrous number's. Capping rivals
+     * at 445 while the player can reach 500 means nothing on the grid can ever
+     * catch you once both stages are lit, which turns every pursuit into a
+     * formality. */
+    cap = clamp(cap, PHYSICS.minSpeed, SPEED.maxMs);
+    // Approach the target speed at a rate set by the car's acceleration —
+    // heavy cars visibly take longer to wind back up out of a corner.
+    const rate = this.speed < cap ? (this.accel / 22) : 2.2;
+    this.speed = clamp(damp(this.speed, cap, rate, sdt), PHYSICS.minSpeed * 0.6, SPEED.maxMs);
 
     /* --- integrate along the route ------------------------------------- */
     this.distanceAlong += this.speed * sdt * this.pathDir;
     // Flying backwards off the start of the route is not a place; turn around.
     if (this.distanceAlong < 0) { this.distanceAlong = 0; this.pathDir = 1; }
-    path.ensure(this.distanceAlong + 3000);
+    path.ensure(this.distanceAlong + 900);
 
     // Lateral/vertical tracking with a rate limit — this is what produces
     // believable weight instead of instant sidestepping.
-    const maxRate = 140 * this.agility * lerp(0.7, 1.25, this.skill);
+    const maxRate = 26 * this.agility * lerp(0.7, 1.25, this.skill);
     const dl = this.targetLateral - this.lateral;
     const dv = this.targetVertical - this.vertical;
     this.lateralVel = damp(this.lateralVel, clamp(dl * 1.8, -maxRate, maxRate), 4.5, sdt);
@@ -431,47 +427,36 @@ export class AIRacer {
     this.lateral += this.lateralVel * sdt;
     this.vertical += this.verticalVel * sdt;
 
-    // Keep the path-space offsets bounded. Without this the terrain correction
-    // below can ratchet `vertical` upward every frame until it overflows, and
-    // an infinite offset multiplied by a zero basis component yields NaN.
+    /* Keep the track-space offsets bounded. A rival that ends up outside the
+     * rails is a rival driving on thin air, and one whose offset ratchets is a
+     * NaN two frames later. */
     const s0 = path.sample(this.distanceAlong, this._sample);
-    const offCap = this.offsetCap ?? s0.radius * 2.5;
+    const offCap = this.offsetCap ?? s0.radius + WORLD.runoff;
     this.lateral = clamp(this.lateral, -offCap, offCap);
-    this.vertical = clamp(this.vertical, -offCap, offCap * 1.6);
+    this.vertical = this.freeVertical
+      ? clamp(this.vertical, -400, 400)
+      : clamp(this.vertical, this.rideHeight - 0.1, this.rideHeight + 14);
 
     const s = s0;
     this._nodeHint = s.index;
     this.position3.copy(s.pos).addScaledVector(s.right, this.lateral).addScaledVector(s.up, this.vertical);
-
-    // Never let a rival end up inside terrain even after avoidance pushes.
-    const ground = this.world.terrainHeight(this.position3.x, this.position3.z);
-    const clearance = ground + 55;
-    if (this.position3.y < clearance) {
-      const lift = clearance - this.position3.y;
-      this.position3.y = clearance;
-      this.vertical = clamp(this.vertical + lift, -offCap, offCap * 1.6);
-      // Aim upward too, so it climbs out instead of grinding along the ground.
-      this.targetVertical = clamp(Math.max(this.targetVertical, this.vertical + 60), -offCap, offCap);
-    }
 
     /* --- orientation ---------------------------------------------------- */
     this.velocity.subVectors(this.position3, this.prevPosition).divideScalar(Math.max(1e-4, sdt));
     _v.copy(this.velocity);
     if (_v.lengthSq() < 1) _v.copy(s.tangent).multiplyScalar(this.speed * this.pathDir);
     _v.normalize();
-    // Bank into the lateral movement.
-    const bankTarget = clamp(-this.lateralVel / maxRate, -1, 1) * 0.95
-      + clamp(this._curvatureAhead(400) * 3, 0, 1) * Math.sign(-this.lateralVel) * 0.35;
-    this.bank = damp(this.bank, bankTarget, 4, sdt);
-    /* A hostile flying a named manoeuvre commands roll directly on top of the
-     * bank the line already asks for — that is what makes an aileron roll or a
-     * split-S read as a deliberate move rather than a wide sidestep. Combat
-     * sets `rollBias`; a racer never has one, so this is inert off the fight. */
+    /* Attitude follows the DECK, not the world. A rival in a corkscrew has to
+     * go round with the road exactly the way the player does, so `s.up` is the
+     * reference and the only thing added on top of it is however far the body
+     * is hung out of the direction of travel. */
+    const slide = clamp(-this.lateralVel / Math.max(6, maxRate), -1, 1);
+    this.bank = damp(this.bank, slide * 0.30, 5, sdt);
     const roll = this.bank + (this.rollBias || 0);
     _v2.copy(s.up).applyAxisAngle(_v, roll);
     _m.lookAt(_v3.set(0, 0, 0), _v, _v2);
     _q.setFromRotationMatrix(_m);
-    this.quaternion.slerp(_q, clamp01(sdt * 9));
+    this.quaternion.slerp(_q, clamp01(sdt * 11));
 
     this.pitchVis = damp(this.pitchVis, clamp(_v.y * 2, -1, 1), 4, sdt);
     this.distanceToPlayer = player ? this.position3.distanceTo(player.position) : 1e9;
@@ -482,11 +467,13 @@ export class AIRacer {
     if (show) {
       this.visual.update(sdt, {
         position: this.position3, quaternion: this.quaternion,
-        throttle: 0.85, boost: (this.boosting ? 0.8 : 0) + (this.turboTime > 0 ? 0.5 : 0),
+        throttle: 0.9, boost: (this.boosting ? 0.8 : 0) + (this.turboTime > 0 ? 0.5 : 0),
         speed01: clamp01(this.speed / PHYSICS.maxSpeed),
-        pitch: this.pitchVis, roll: -roll, yaw: 0, alive: true,
-        gLoad: 1 + Math.abs(this.lateralVel) / 60,
-        altitude: this.position3.y,
+        speed01n: clamp01(SPEED.of(this.speed) / SPEED.blurKmh),
+        steer: slide, lean: 0, drift: clamp01(Math.abs(slide) - 0.55),
+        accel: 0.5, brake: 0, lateralG: slide * 0.8,
+        airborne: false, landing: 0, alive: true,
+        gLoad: 1 + Math.abs(this.lateralVel) / 12,
         damage01: 1 - this.health / this.maxHealth,
         shield: this.shieldTime > 0, phase: false, turbo: this.turboTime > 0,
       });
@@ -507,23 +494,24 @@ export class AIRacer {
       this._wreckT = (this._wreckT || 0) - dt;
       if (this._wreckT <= 0) {
         this._wreckT = 0.05;
-        this.render.vfx.wreckTrail(this.position3, clamp(this.visual.span / 13, 0.6, 1.5));
+        this.render.vfx.wreckTrail(this.position3, clamp(this.visual.span / 2.2, 0.5, 1.3));
       }
     }
 
     const ground = this.world.terrainHeight(this.position3.x, this.position3.z);
-    if (this.position3.y <= ground + 6 && !this._impacted) {
+    if (this.position3.y <= ground + 2 && !this._impacted) {
       this._impacted = true;
       // Ground impact: a second, bigger detonation with a flat shockwave.
-      this.render.vfx.explode(this.position3, 30, 0xffb063, _v.set(0, 1, 0));
-      this.render.vfx.aircraftKill(this.position3, null, 0xff8a2a, 1.3);
+      this.render.vfx.explode(this.position3, 9, 0xffb063, _v.set(0, 1, 0));
+      this.render.vfx.carKill(this.position3, null, 0xff8a2a, 1.3);
       this.visual.setVisible(false);
     }
     if (this.visible) {
       this.visual.update(dt, {
         position: this.position3, quaternion: this.quaternion,
-        throttle: 0, boost: 0, speed01: 0, pitch: 0, roll: 0, yaw: 0, alive: false,
-        gLoad: 0, altitude: this.position3.y, damage01: 1,
+        throttle: 0, boost: 0, speed01: 0, speed01n: 0, steer: 0, lean: 0,
+        drift: 0, accel: 0, brake: 0, lateralG: 0, airborne: true, landing: 0,
+        alive: false, gLoad: 0, damage01: 1,
       });
     }
   }
@@ -542,14 +530,17 @@ export class AIRacer {
     this._impacted = false;
     this._deathAxis = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
 
-    /* The kill sequence. The wreck keeps the velocity it died with — a fighter
-     * hit at Mach 12 does not stop and fall straight down, it carries on and
-     * comes apart while it goes — plus a hard tumble it can no longer arrest. */
+    /* The kill sequence. The wreck keeps the velocity it died with — a car
+     * hit at four hundred does not stop and drop straight off the rail, it
+     * carries on and comes apart while it goes — plus a tumble it can no
+     * longer arrest. From here it is a free body: `freeVertical` lets it leave
+     * the deck, which is the only way anything ever does. */
+    this.freeVertical = true;
     this.velocity.copy(this.quaternion ? _v.set(0, 0, -1).applyQuaternion(this.quaternion) : _v.set(0, 0, -1))
       .multiplyScalar(this.speed * 0.72);
-    this.velocity.y += 12;
-    this.render.vfx.aircraftKill(this.position3, this.velocity,
-      this.livery ?? 0xffa040, clamp(this.visual.span / 13, 0.7, 1.6));
+    this.velocity.y += 4;
+    this.render.vfx.carKill(this.position3, this.velocity,
+      this.livery ?? 0xffa040, clamp(this.visual.span / 2.2, 0.7, 1.6));
     this._tumble = 3.4 + Math.random() * 4.5;
     this._wreckT = 0;
     // Rivals rejoin after a short recovery so the grid never empties out.
@@ -572,44 +563,48 @@ export class AIRacer {
  * TRAFFIC — civilian / cargo / drone aircraft sharing the airspace
  * ======================================================================== */
 
+/**
+ * Civilian traffic on the sky road.
+ *
+ * The deck is a public road, not a closed circuit. Haulers, service vans and
+ * maintenance drones use it too — slower than the field, in the outside lanes,
+ * and entirely uninterested in getting out of the way. They are what turns a
+ * long straight from a throttle-held pause into a decision, and they are the
+ * one hazard in the game that is genuinely moving.
+ */
 function buildTrafficGeometry(kind) {
   const parts = [];
-  if (kind === 'airliner') {
-    const body = new THREE.CylinderGeometry(3.2, 2.6, 44, 10);
-    body.rotateX(Math.PI / 2); parts.push(body);
-    const nose = new THREE.ConeGeometry(3.2, 9, 10);
-    nose.rotateX(-Math.PI / 2); nose.translate(0, 0, -26); parts.push(nose);
-    const wing = new THREE.BoxGeometry(46, 1.2, 9);
-    wing.translate(0, -1, 2); parts.push(wing);
-    const tail = new THREE.BoxGeometry(16, 1.0, 5);
-    tail.translate(0, 1, 19); parts.push(tail);
-    const fin = new THREE.BoxGeometry(1.0, 10, 7);
-    fin.translate(0, 6, 20); parts.push(fin);
-    for (const x of [-11, 11]) {
-      const e = new THREE.CylinderGeometry(2.4, 2.2, 9, 8);
-      e.rotateX(Math.PI / 2); e.translate(x, -3.5, 1); parts.push(e);
+  if (kind === 'hauler') {
+    // Long articulated freight rig.
+    const cab = new THREE.BoxGeometry(2.5, 2.9, 5.4);
+    cab.translate(0, 1.9, -4.6); parts.push(cab);
+    const nose = new THREE.BoxGeometry(2.3, 1.2, 1.6);
+    nose.translate(0, 0.9, -7.6); parts.push(nose);
+    const trailer = new THREE.BoxGeometry(2.6, 3.2, 12.6);
+    trailer.translate(0, 2.4, 3.2); parts.push(trailer);
+    for (const z of [-5.4, 1.2, 4.2, 7.2]) {
+      for (const x of [-1.25, 1.25]) {
+        const w = new THREE.CylinderGeometry(0.52, 0.52, 0.4, 8);
+        w.rotateZ(Math.PI / 2); w.translate(x, 0.52, z); parts.push(w);
+      }
     }
-  } else if (kind === 'cargo') {
-    const body = new THREE.BoxGeometry(9, 9, 52);
-    parts.push(body);
-    const nose = new THREE.ConeGeometry(6, 12, 6);
-    nose.rotateX(-Math.PI / 2); nose.translate(0, 0, -31); parts.push(nose);
-    const wing = new THREE.BoxGeometry(58, 2, 13);
-    wing.translate(0, 4, 0); parts.push(wing);
-    for (const x of [-16, -8, 8, 16]) {
-      const e = new THREE.CylinderGeometry(2.6, 2.4, 8, 6);
-      e.rotateX(Math.PI / 2); e.translate(x, 3, -4); parts.push(e);
+  } else if (kind === 'van') {
+    const body = new THREE.BoxGeometry(2.1, 2.2, 5.8);
+    body.translate(0, 1.5, 0); parts.push(body);
+    const cab = new THREE.BoxGeometry(2.0, 1.2, 1.9);
+    cab.translate(0, 1.9, -2.6); parts.push(cab);
+    for (const z of [-1.8, 2.0]) {
+      for (const x of [-1.0, 1.0]) {
+        const w = new THREE.CylinderGeometry(0.42, 0.42, 0.34, 8);
+        w.rotateZ(Math.PI / 2); w.translate(x, 0.42, z); parts.push(w);
+      }
     }
-    const fin = new THREE.BoxGeometry(1.4, 13, 9);
-    fin.translate(0, 10, 22); parts.push(fin);
-  } else { // drone
-    const body = new THREE.OctahedronGeometry(4.5, 0);
-    body.scale(1, 0.6, 1.6); parts.push(body);
-    for (const [x, z] of [[-7, -7], [7, -7], [-7, 7], [7, 7]]) {
-      const arm = new THREE.BoxGeometry(1.4, 0.8, 1.4);
-      arm.translate(x * 0.6, 0, z * 0.6); parts.push(arm);
-      const rotor = new THREE.CylinderGeometry(3.6, 3.6, 0.4, 8);
-      rotor.translate(x, 1.2, z); parts.push(rotor);
+  } else { // drone — maintenance quad, hovering just off the deck
+    const body = new THREE.OctahedronGeometry(0.55, 0);
+    body.scale(1, 0.6, 1.6); body.translate(0, 1.5, 0); parts.push(body);
+    for (const [x, z] of [[-0.9, -0.9], [0.9, -0.9], [-0.9, 0.9], [0.9, 0.9]]) {
+      const rotor = new THREE.CylinderGeometry(0.45, 0.45, 0.06, 8);
+      rotor.translate(x, 1.7, z); parts.push(rotor);
     }
   }
   const merged = mergeGeometriesSafe(parts);
@@ -617,7 +612,7 @@ function buildTrafficGeometry(kind) {
   return merged;
 }
 
-class TrafficAircraft {
+class TrafficCar {
   constructor(mesh, kind, radius) {
     this.mesh = mesh;
     this.kind = kind;
@@ -629,6 +624,12 @@ class TrafficAircraft {
     this.damage = 22;
     this.soft = false;
     this.type = 'traffic';
+    /* Track-space state. Traffic drives the deck like everything else, so it
+     * corners with the road instead of ploughing straight through the rail on
+     * the first bend. */
+    this.distanceAlong = 0;
+    this.lateral = 0;
+    this.speed = 0;
   }
 }
 
@@ -644,60 +645,60 @@ export class TrafficManager {
     this.spawnTimer = 2;
     this.densityScale = 1;
 
-    const night = world.isNight;
     this.geos = {
-      airliner: buildTrafficGeometry('airliner'),
-      cargo: buildTrafficGeometry('cargo'),
+      hauler: buildTrafficGeometry('hauler'),
+      van: buildTrafficGeometry('van'),
       drone: buildTrafficGeometry('drone'),
     };
     this.mats = {
-      airliner: render.materials.structure(0xe8ecef, 0.35, 0.42),
-      cargo: render.materials.structure(0x6f7a63, 0.4, 0.62),
+      hauler: render.materials.structure(0xdbe0e4, 0.35, 0.52),
+      van: render.materials.structure(0x8a9364, 0.4, 0.62),
       drone: render.materials.structure(0x2c3138, 0.75, 0.4),
     };
     this.lightMat = render.materials.emissiveBasic(0xff3b30);
 
     const cap = Math.round(16 * quality.preset.trafficDensity * difficulty.trafficDensity);
     for (let i = 0; i < cap; i++) {
-      const kind = ['airliner', 'cargo', 'drone'][i % 3];
+      const kind = ['hauler', 'van', 'drone'][i % 3];
       const g = new THREE.Group();
       const body = new THREE.Mesh(this.geos[kind], this.mats[kind]);
       g.add(body);
-      const light = new THREE.Mesh(new THREE.SphereGeometry(1.4, 5, 4), this.lightMat);
-      light.position.set(0, kind === 'drone' ? 3 : -4, 0);
+      // Rear marker light, so a hauler at the end of a straight is a hauler
+      // you saw rather than one you found.
+      const light = new THREE.Mesh(new THREE.SphereGeometry(0.22, 5, 4), this.lightMat);
+      light.position.set(0, kind === 'drone' ? 1.9 : 1.6, kind === 'hauler' ? 9.6 : 3.0);
       g.add(light);
       g.visible = false;
       render.scene.add(g);
-      this.pool.push(new TrafficAircraft(g, kind, kind === 'drone' ? 12 : kind === 'cargo' ? 34 : 28));
+      this.pool.push(new TrafficCar(g, kind, kind === 'drone' ? 1.2 : kind === 'hauler' ? 3.6 : 2.2));
     }
+    this._s = {};
   }
 
   spawn(playerDistance) {
     const t = this.pool.find((x) => !x.active);
     if (!t) return;
     const path = this.world.path;
-    const ahead = this.rng.float(2200, 6000);
-    const s = path.sample(playerDistance + ahead, {});
-    const lateral = this.rng.gauss(0, s.radius * 1.6);
-    const vertical = this.rng.gauss(0, s.radius * 0.7);
-    t.pos.copy(s.pos).addScaledVector(s.right, lateral).addScaledVector(s.up, vertical);
-    const ground = this.world.terrainHeight(t.pos.x, t.pos.z);
-    if (t.pos.y < ground + 120) t.pos.y = ground + 120 + this.rng.float(0, 300);
-
-    // Cross the corridor at an angle so it reads as other traffic, not scenery.
-    const cross = this.rng.float(0.5, 1.5) * this.rng.sign();
-    _v.copy(s.tangent).multiplyScalar(this.rng.float(-1, 0.4))
-      .addScaledVector(s.right, cross)
-      .addScaledVector(s.up, this.rng.float(-0.12, 0.12))
-      .normalize();
-    const speed = t.kind === 'drone' ? this.rng.float(12, 40) : this.rng.float(90, 175);
-    t.vel.copy(_v).multiplyScalar(speed);
-    _m.lookAt(_v3.set(0, 0, 0), _v, s.up);
-    t.mesh.quaternion.setFromRotationMatrix(_m);
+    const ahead = this.rng.float(420, 1500);
+    t.distanceAlong = playerDistance + ahead;
+    const s = path.sample(t.distanceAlong, this._s);
+    const deckW = s.radius * WORLD.deckFraction;
+    // Outside lanes. The racing line down the middle stays clear.
+    t.lateral = this.rng.sign() * this.rng.float(deckW * 0.45, deckW * 0.88);
+    t.speed = t.kind === 'drone' ? this.rng.float(8, 22) : this.rng.float(22, 46);
     t.mesh.visible = true;
     t.active = true;
-    t.life = 46;
+    t.life = 70;
+    this._place(t, s);
     this.active.push(t);
+  }
+
+  _place(t, s) {
+    const lift = t.kind === 'drone' ? 1.2 : 0;
+    t.pos.copy(s.pos).addScaledVector(s.right, t.lateral).addScaledVector(s.up, lift);
+    _m.lookAt(_v3.set(0, 0, 0), s.tangent, s.up);
+    t.mesh.quaternion.setFromRotationMatrix(_m);
+    t.vel.copy(s.tangent).multiplyScalar(t.speed);
   }
 
   update(dt, playerDistance, playerPos, timeScale = 1) {
@@ -707,18 +708,23 @@ export class TrafficManager {
       this.spawnTimer = lerp(3.2, 0.75, clamp01(density)) * this.rng.float(0.6, 1.4);
       this.spawn(playerDistance);
     }
+    const path = this.world.path;
     for (let i = this.active.length - 1; i >= 0; i--) {
       const t = this.active[i];
-      t.pos.addScaledVector(t.vel, dt * timeScale);
+      t.distanceAlong += t.speed * dt * timeScale;
       t.life -= dt;
+      const s = path.sample(t.distanceAlong, this._s);
+      this._place(t, s);
       if (t.kind === 'drone') t.mesh.rotation.y += dt * 1.4;
-      if (t.life <= 0 || t.pos.distanceToSquared(playerPos) > 4.2e7) {
+      // Retire anything the field has left well behind, or that has run on
+      // far enough ahead that nobody is going to reach it.
+      const gap = t.distanceAlong - playerDistance;
+      if (t.life <= 0 || gap < -260 || gap > 2600) {
         t.active = false; t.mesh.visible = false;
         this.active.splice(i, 1);
       }
     }
   }
-
   /** Exposed to the collision system as dynamic colliders. */
   colliders() { return this.active; }
 
@@ -769,27 +775,29 @@ export class RaceDirector {
       const pick = pool[Math.min(pool.length - 1, Math.floor(Math.abs(this.rng.gauss(0, 1.6))))];
       chosen.push(pick);
     }
-    const specs = AIRCRAFT.filter((a) => a.id !== playerSpec.id);
+    const specs = CARS.filter((a) => a.id !== playerSpec.id);
     for (let i = 0; i < count; i++) {
       const arch = chosen[i];
-      // Match airframe to personality so the grid reads correctly at a glance.
-      /* Match airframe to personality where the roster has one that fits. It
-       * is five airframes across eight archetypes, so several deliberately
+      /* Match the car to the personality where the garage has one that fits.
+       * It is five cars across eight archetypes, so several deliberately
        * share — the ones without an entry fall through to the round-robin
-       * below, which is what keeps a full grid from being one aircraft. */
+       * below, which is what keeps a full grid from being one car. */
       const wanted = {
-        speed: 'warhawk', agile: 'falcon', defensive: 'warhawk', aggressive: 'raptor',
-        technical: 'wraith', elite: 'wraith', legendary: 'omega', balanced: 'falcon',
+        speed: 'vulcan', agile: 'venom', defensive: 'vulcan', aggressive: 'phantom',
+        technical: 'venom', elite: 'phantom', legendary: 'omega', balanced: 'apex',
       }[arch.id];
-      const spec = AIRCRAFT_BY_ID[wanted] && wanted !== playerSpec.id
-        ? AIRCRAFT_BY_ID[wanted]
+      const spec = CARS_BY_ID[wanted] && wanted !== playerSpec.id
+        ? CARS_BY_ID[wanted]
         : specs[i % specs.length];
       const r = new AIRacer(this.render, this.world, spec, arch, D, i, this.world.seed);
-      const lane = i - (count - 1) / 2;
+      /* A staggered grid, two abreast down the deck. Rows are eight metres
+       * apart and the lanes are three, which is a real starting grid rather
+       * than a line of cars occupying the same metre of road. */
+      const row = Math.floor(i / 2), col = (i % 2) ? 1 : -1;
       r.spawn(
-        startDistance + this.rng.float(-40, 40) + lane * 8,
-        lane * 46 + this.rng.float(-14, 14),
-        this.rng.float(-26, 26),
+        startDistance - 10 - row * 8 + this.rng.float(-1.2, 1.2),
+        col * 3.2 + this.rng.float(-0.6, 0.6),
+        r.rideHeight,
       );
       this.racers.push(r);
     }
@@ -815,13 +823,13 @@ export class RaceDirector {
     for (const r of this.racers) {
       if (!r.alive) continue;
       // Rival vs world obstacles.
-      const near = this.world.queryColliders(r.position3, 160);
+      const near = this.world.queryColliders(r.position3, 24);
       for (const c of near) {
         const rr = c.radius + r.visual.span * 0.42;
         if (r.position3.distanceToSquared(c.pos) < rr * rr) {
           r.damage(c.soft ? 6 : 16);
           r.speed *= 0.72;
-          r.targetLateral += (r.lateral > 0 ? 1 : -1) * 80;
+          r.targetLateral += (r.lateral > 0 ? 1 : -1) * 7;
           break;
         }
       }
@@ -834,23 +842,29 @@ export class RaceDirector {
           player.collisionCooldown = 0.4;
           _v.subVectors(player.position, r.position3).normalize();
           if (!isFinite(_v.x)) _v.set(0, 1, 0);
-          player.position.addScaledVector(_v, rr - d + 2);
-          player.velocity.addScaledVector(_v, player.speed * 0.35);
+          /* Trading paint is resolved in TRACK space, because that is where
+           * both cars live: the push goes into the player's lateral velocity
+           * across the deck, not into a world-space position the next frame
+           * would overwrite anyway. */
+          const node = this.world.path.nodes[player.pathHint || 0];
+          const lat = node ? _v.dot(node.right) : Math.sign(_v.x);
+          player.lateral += lat * (rr - d + 0.3);
+          player.lateralVel += lat * player.speed * 0.22;
           if (!player.shieldActive) {
             player.applyDamage(14 * this.difficulty.damageScale, 'rival');
-            player.speed *= 0.82;
+            player.speed *= 0.86;
           }
           r.damage(10);
-          r.targetLateral -= _v.dot(this.world.path.nodes[r._nodeHint || 0]?.right || _v) * 70;
+          r.targetLateral -= lat * 6;
           this.render.vfx.sparkBurst(r.position3, _v, 22, 0xffcc66);
           this.render.rig.addShake(0.6, 24);
           this.events.push({ type: 'rivalContact', racer: r });
         }
-      } else if (d < rr + 46) {
-        // Close pass — counts as a near miss against another aircraft.
+      } else if (d < rr + 5.5) {
+        // Close pass — taking paint off a rival without touching them.
         if (!r._nearMissCooldown || r._nearMissCooldown <= 0) {
           r._nearMissCooldown = 1.2;
-          this.events.push({ type: 'nearMiss', closeness: 1 - (d - rr) / 46, racer: r });
+          this.events.push({ type: 'nearMiss', closeness: 1 - (d - rr) / 5.5, racer: r });
           this.render.rig.addShake(0.18, 30);
         }
       }

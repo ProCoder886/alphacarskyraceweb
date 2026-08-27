@@ -1,5 +1,5 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — renderer.js
+ * ALPHA CARS RACE 3D — renderer.js
  * ---------------------------------------------------------------------------
  * All presentation: WebGL context, procedural texture/material library, sky and
  * atmosphere, lighting, post-processing stack, the chase-camera rig, the
@@ -7,7 +7,7 @@
  *
  * Split into focused classes rather than one renderer god-object:
  *   TextureFactory · MaterialLibrary · SkySystem · LightingSystem · PostFX
- *   CameraRig · AircraftFactory · VFX · RenderSystem
+ *   CameraRig · CarFactory · VFX · RenderSystem
  */
 
 import * as THREE from 'three';
@@ -19,7 +19,8 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
 
 import {
-  WORLD, TIME_OF_DAY, WEATHER, clamp, clamp01, lerp, damp, smoothstep, RNG, TAU, DEG,
+  WORLD, TIME_OF_DAY, WEATHER, PHYSICS, SPEED, clamp, clamp01, lerp, damp, smoothstep,
+  RNG, hashSeed, TAU, DEG,
 } from './config.js';
 
 /* ===========================================================================
@@ -245,6 +246,28 @@ export class TextureFactory {
           ctx.fillStyle = `rgba(255,${Math.floor(rng.float(90, 180))},30,${rng.float(0.05, 0.3)})`;
           ctx.fillRect(x, y, rng.float(4, 26), rng.float(2, 6));
         }
+      } else if (style === 'venom') {
+        // A sharp diagonal flash down the flank, with a hard accent edge.
+        ctx.fillStyle = prim; ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = sec;
+        ctx.beginPath();
+        ctx.moveTo(0, H); ctx.lineTo(W * 0.42, 0); ctx.lineTo(W * 0.62, 0); ctx.lineTo(W * 0.20, H);
+        ctx.closePath(); ctx.fill();
+        ctx.fillStyle = acc;
+        ctx.beginPath();
+        ctx.moveTo(W * 0.60, 0); ctx.lineTo(W * 0.66, 0); ctx.lineTo(W * 0.24, H); ctx.lineTo(W * 0.18, H);
+        ctx.closePath(); ctx.fill();
+      } else if (style === 'omega') {
+        // Near black, with a single hot line along the shoulder.
+        ctx.fillStyle = prim; ctx.fillRect(0, 0, W, H);
+        const g = ctx.createLinearGradient(0, 0, 0, H);
+        g.addColorStop(0, 'rgba(255,255,255,0.05)');
+        g.addColorStop(0.55, 'rgba(0,0,0,0)');
+        g.addColorStop(1, 'rgba(0,0,0,0.35)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = acc; ctx.fillRect(0, H * 0.46, W, H * 0.022);
+        ctx.fillStyle = sec;
+        for (let i = 0; i < 5; i++) ctx.fillRect(W * (0.06 + i * 0.18), H * 0.50, W * 0.10, H * 0.012);
       } else if (style === 'fang') {
         ctx.fillStyle = sec; ctx.fillRect(0, 0, W, H);
         ctx.fillStyle = prim;
@@ -298,7 +321,7 @@ export class TextureFactory {
       ctx.fillText(spec.id.toUpperCase(), W * 0.72, H * 0.30);
       ctx.font = '20px Arial, sans-serif';
       ctx.fillStyle = 'rgba(255,255,255,0.4)';
-      ctx.fillText('ALPHA CIRCUIT · NO STEP', W * 0.72, H * 0.86);
+      ctx.fillText('ALPHA SKY CIRCUIT · SANCTIONED', W * 0.72, H * 0.86);
       ctx.restore();
 
       // --- weathering / grime ---------------------------------------------
@@ -540,7 +563,131 @@ export class TextureFactory {
       return this._finish(c, { repeat: 1, aniso: 4 });
     });
   }
+
+  /* ---- the coaster deck -------------------------------------------------
+   * The road surface is authored ACROSS the deck rather than along it: u runs
+   * from the left rail to the right one and v runs down the road, so one
+   * texture carries the whole cross-section — shoulder hazard stripes, solid
+   * edge lines, dashed lane dividers and the surface itself — and the road
+   * mesh only has to repeat it in v. Widening the deck therefore widens the
+   * lanes rather than tiling a second copy of the markings across it.
+   *
+   * The hazard stripes on the shoulders are not decoration. They are the one
+   * cue that tells you, at three hundred and eighty, exactly where the deck
+   * stops — and the drop off a sky road is the whole game.
+   * -------------------------------------------------------------------- */
+  roadSurface(style = 'tarmac') {
+    return this.cached(`road_${style}`, () => {
+      const W = 512, H = 512;
+      const c = this._canvas(W, H);
+      const ctx = c.getContext('2d');
+      const P = ROAD_PALETTE[style] || ROAD_PALETTE.tarmac;
+      const rng = new RNG(hashSeed(`road:${style}`));
+
+      ctx.fillStyle = P.base;
+      ctx.fillRect(0, 0, W, H);
+
+      /* Surface grain. Aggregate for tarmac, grain for timber, crystal for
+       * ice — one loop, three characters, because the difference between a
+       * road you believe and one you do not is almost entirely this. */
+      const img = ctx.getImageData(0, 0, W, H);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = (y * W + x) * 4;
+          let n = (rng.next() - 0.5) * P.grain * 255;
+          if (P.streak) n += Math.sin(y * 0.09 + Math.sin(x * 0.013) * 3) * P.streak * 255;
+          if (P.plank && y % 64 < 2) n -= 46;                 // transverse plank joints
+          img.data[i] = clamp(img.data[i] + n, 0, 255);
+          img.data[i + 1] = clamp(img.data[i + 1] + n, 0, 255);
+          img.data[i + 2] = clamp(img.data[i + 2] + n * 1.05, 0, 255);
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+
+      // Long, faint tyre polish down the racing lanes.
+      ctx.globalAlpha = 0.10;
+      ctx.fillStyle = P.polish;
+      for (const u of [0.30, 0.70]) ctx.fillRect(u * W - 26, 0, 52, H);
+      ctx.globalAlpha = 1;
+
+      // Shoulder hazard stripes — the edge of the world, in high-vis.
+      const sh = Math.round(W * 0.055);
+      for (const x0 of [0, W - sh]) {
+        ctx.fillStyle = P.shoulder;
+        ctx.fillRect(x0, 0, sh, H);
+        ctx.fillStyle = P.shoulderAlt;
+        for (let y = 0; y < H; y += 48) ctx.fillRect(x0, y, sh, 24);
+      }
+
+      // Solid edge lines just inboard of the shoulders.
+      ctx.fillStyle = P.line;
+      ctx.fillRect(sh + 3, 0, 6, H);
+      ctx.fillRect(W - sh - 9, 0, 6, H);
+
+      // Dashed lane dividers. Three lanes each way is what the deck is for.
+      for (const u of [1 / 3, 2 / 3]) {
+        const x = Math.round(u * W) - 2;
+        for (let y = 0; y < H; y += 96) ctx.fillRect(x, y, 5, 54);
+      }
+
+      // Centre line: a double stripe, in the venue's own accent.
+      ctx.fillStyle = P.centre;
+      ctx.fillRect(W / 2 - 8, 0, 5, H);
+      ctx.fillRect(W / 2 + 3, 0, 5, H);
+
+      const tex = this._finish(c, { srgb: true, aniso: 16 });
+      // u must NOT tile: it is the cross-section, and a repeat there would put
+      // a second set of edge lines through the middle of the road.
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, 1);
+      return tex;
+    });
+  }
+
+  /** Roughness companion for the deck: polished lanes, coarse shoulders. */
+  roadRough(style = 'tarmac') {
+    return this.cached(`roadRough_${style}`, () => {
+      const W = 128, H = 128;
+      const c = this._canvas(W, H);
+      const ctx = c.getContext('2d');
+      const P = ROAD_PALETTE[style] || ROAD_PALETTE.tarmac;
+      const rng = new RNG(hashSeed(`roadRough:${style}`));
+      const base = Math.round(P.rough * 255);
+      const img = ctx.createImageData(W, H);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const u = x / W;
+          // The racing lanes are polished; everything outboard of them is not.
+          const lane = Math.min(Math.abs(u - 0.30), Math.abs(u - 0.70));
+          const v = base - (lane < 0.08 ? 44 : 0) + (rng.next() - 0.5) * 34;
+          const i = (y * W + x) * 4;
+          img.data[i] = img.data[i + 1] = img.data[i + 2] = clamp(v, 0, 255);
+          img.data[i + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      const tex = this._finish(c, { aniso: 8 });
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(1, 1);
+      return tex;
+    });
+  }
 }
+
+/**
+ * Deck palettes, one per venue road style. `rough` is the base roughness the
+ * roughness map is built around — ice is glass, timber is not.
+ */
+const ROAD_PALETTE = {
+  tarmac:    { base: '#22262c', grain: 0.13, polish: '#6d7480', shoulder: '#2a2d33', shoulderAlt: '#c8202c', line: '#e8ecf0', centre: '#ff3a3a', rough: 0.78 },
+  sandstone: { base: '#6a563c', grain: 0.16, polish: '#c2a887', shoulder: '#4b3c28', shoulderAlt: '#e0631c', line: '#f0e4cf', centre: '#ff7a2a', rough: 0.84, streak: 0.012 },
+  timber:    { base: '#4a3526', grain: 0.15, polish: '#8f6f4e', shoulder: '#33241a', shoulderAlt: '#b8321f', line: '#e6d8c4', centre: '#ff3a3a', rough: 0.88, plank: 1, streak: 0.02 },
+  ice:       { base: '#9fb8c8', grain: 0.09, polish: '#e6f4ff', shoulder: '#6d8798', shoulderAlt: '#d02b3a', line: '#ffffff', centre: '#ff4d4d', rough: 0.30, streak: 0.018 },
+  neonSteel: { base: '#191d26', grain: 0.10, polish: '#4a5a72', shoulder: '#101319', shoulderAlt: '#ff1f4a', line: '#cfe4ff', centre: '#ff2f6a', rough: 0.52 },
+  stone:     { base: '#4d4a44', grain: 0.18, polish: '#8b877d', shoulder: '#35322d', shoulderAlt: '#c0392b', line: '#ded8cb', centre: '#ffb648', rough: 0.86 },
+};
 
 /* ===========================================================================
  * MATERIAL LIBRARY
@@ -563,7 +710,7 @@ export class MaterialLibrary {
     for (const m of this.tracked) { m.envMap = env; m.needsUpdate = false; }
   }
 
-  aircraftBody(spec) {
+  carBody(spec) {
     return this.cached(`body_${spec.id}`, () => {
       const { map, rough } = this.tex.livery(spec);
       return this._track(new THREE.MeshStandardMaterial({
@@ -573,7 +720,7 @@ export class MaterialLibrary {
     });
   }
 
-  aircraftGlass(spec, transmission = false) {
+  carGlass(spec, transmission = false) {
     return this.cached(`glass_${spec.id}_${transmission}`, () => {
       if (transmission) {
         return this._track(new THREE.MeshPhysicalMaterial({
@@ -589,19 +736,19 @@ export class MaterialLibrary {
     });
   }
 
-  aircraftMetal(spec) {
+  carMetal(spec) {
     return this.cached(`metal_${spec.id}`, () => this._track(new THREE.MeshStandardMaterial({
       color: 0x9aa0a8, metalness: 1.0, roughness: 0.34, envMapIntensity: 1.6,
     })));
   }
 
-  aircraftDark() {
+  carDark() {
     return this.cached('dark', () => this._track(new THREE.MeshStandardMaterial({
       color: 0x14171c, metalness: 0.5, roughness: 0.72, envMapIntensity: 0.5,
     })));
   }
 
-  aircraftEmissive(spec) {
+  carEmissive(spec) {
     return this.cached(`emis_${spec.id}`, () => new THREE.MeshBasicMaterial({
       color: spec.colors.emissive, toneMapped: false,
     }));
@@ -883,6 +1030,47 @@ export class MaterialLibrary {
 
   emissiveBasic(color) {
     return this.cached(`eb_${color}`, () => new THREE.MeshBasicMaterial({ color, toneMapped: false }));
+  }
+
+  /* ---- the coaster road -------------------------------------------------
+   * Four materials and no more, because the deck is drawn every frame from
+   * the moment the countdown ends until the run is over, and it is the one
+   * mesh the camera is never not looking at.
+   *
+   *   deck   the driving surface, with the cross-section markings on it
+   *   shell  the curbs, the side skirts and the underside box beam
+   *   rail   the guard rail, emissive, and therefore over the bloom threshold
+   *   pylon  everything below the deck holding it up
+   * -------------------------------------------------------------------- */
+  roadDeck(style) {
+    return this.cached(`deck_${style}`, () => this._track(new THREE.MeshStandardMaterial({
+      map: this.tex.roadSurface(style),
+      roughnessMap: this.tex.roadRough(style),
+      color: 0xffffff, roughness: 1.0,
+      metalness: style === 'ice' ? 0.28 : style === 'neonSteel' ? 0.42 : 0.10,
+      envMapIntensity: style === 'ice' ? 1.6 : 0.85,
+      side: THREE.DoubleSide,
+    })));
+  }
+
+  roadShell(color) {
+    return this.cached(`shell_${color}`, () => this._track(new THREE.MeshStandardMaterial({
+      color, roughness: 0.62, metalness: 0.58, envMapIntensity: 1.0,
+      side: THREE.DoubleSide,
+    })));
+  }
+
+  /** The guard rail. Unlit and untone-mapped so it survives into the bloom. */
+  roadRail(color) {
+    return this.cached(`rail_${color}`, () => new THREE.MeshBasicMaterial({
+      color, toneMapped: false, side: THREE.DoubleSide,
+    }));
+  }
+
+  pylon(color) {
+    return this.cached(`pylon_${color}`, () => this._track(new THREE.MeshStandardMaterial({
+      color, roughness: 0.74, metalness: 0.44, envMapIntensity: 0.7,
+    })));
   }
 
   cached(key, fn) { if (!this.cache.has(key)) this.cache.set(key, fn()); return this.cache.get(key); }
@@ -1489,20 +1677,20 @@ export class PostFX {
     const speed01 = clamp01(state.speed01 ?? 0);
     const boost = clamp01(state.boost ?? 0);
     const motion = state.reducedMotion ? 0.35 : 1;
-    // Blur is driven by MACH rather than by throttle position: it keeps
+    // Blur is driven by SPEED rather than by throttle position: it keeps
     // building through Mach 2, 3, 4 … and saturates at Mach 15, so speed still
     // reads as speed long after the throttle is already firewalled. The
     // shader's radial mask holds the middle of the frame crisp, so the smear
     // can be this heavy at the edges without hiding anything you need to fly.
-    const mach01 = clamp01(state.mach01 ?? speed01);
-    /* The extreme band. `mach01` saturates at the blur Mach and then has
+    const speed01n = clamp01(state.speed01n ?? speed01);
+    /* The extreme band. `speed01n` saturates at the blur Mach and then has
      * nothing left to say, which is a problem when the top of the envelope is
      * another eight Mach above it — so past Mach 23 a second channel takes
      * over and is at maximum by Mach 25. It roughly TRIPLES the smear, which
      * is what the last five Mach should look like. */
-    const hot = clamp01(state.machExtreme ?? 0);
+    const hot = clamp01(state.speedExtreme ?? 0);
     const target = this.motionBlurEnabled
-      ? (Math.pow(mach01, 1.45) * 0.125 + Math.pow(hot, 1.3) * 0.235 + boost * 0.032)
+      ? (Math.pow(speed01n, 1.45) * 0.125 + Math.pow(hot, 1.3) * 0.235 + boost * 0.032)
         * intensity * motion
       : 0;
     u.uBlur.value = damp(u.uBlur.value, target, 8, dt);
@@ -1541,7 +1729,7 @@ export class PostFX {
     // Speed lines follow Mach too — they start showing around Mach 6 and are
     // fully drawn by the time the blur saturates.
     const sl = this.motionBlurEnabled
-      ? clamp01(clamp01((mach01 - 0.35) / 0.55) * (0.5 + boost * 0.7) + hot * 0.85)
+      ? clamp01(clamp01((speed01n - 0.35) / 0.55) * (0.5 + boost * 0.7) + hot * 0.85)
         * intensity * (state.reducedMotion ? 0.3 : 1)
       : 0;
     u.uSpeedLines.value = damp(u.uSpeedLines.value, sl, 6, dt);
@@ -1605,23 +1793,28 @@ const CAM_ZOOM_MIN = 0.25;
 const CAM_ZOOM_MAX = 1.0;
 const CAM_ZOOM_STEP = 0.15;
 
-// Two views only, so a single C press is a straight toggle between them
-// rather than a walk through a list.
+/* Three views, on one key. The chase camera is the default and the one every
+ * frame of this game was tuned against; the bonnet is the fast one once you
+ * trust the chevrons; the cockpit is the one that makes an inversion at four
+ * hundred feel like something happening to you rather than to a car you are
+ * watching. Distances are in metres and the car is four and a half of them
+ * long, so these are the real numbers rather than aircraft ones scaled down. */
 const CAM_MODES = [
-  { id: 'chase', name: 'Chase', dist: 12.8, height: 3.3, look: 35, fov: 64 },
-  { id: 'fpv', name: 'First Person', dist: -3.6, height: 1.15, look: 240, fov: 82, rigid: true, hideSelf: true },
+  { id: 'chase', name: 'Chase', dist: 8.6, height: 2.9, look: 26, fov: 66 },
+  { id: 'bonnet', name: 'Bonnet', dist: -1.1, height: 1.05, look: 60, fov: 74 },
+  { id: 'cockpit', name: 'Cockpit', dist: -0.35, height: 0.72, look: 90, fov: 80, rigid: true, hideSelf: true },
 ];
 
 /**
- * Chase distance multiplier while the aircraft is held on the countdown.
+ * Chase distance multiplier while the car is held on the grid.
  *
- * The flight framing is deliberately tight — it dollies in harder as speed and
- * reheat build, because that is what sells the speed — but a stationary jet in
- * that framing fills the screen and reads as "the camera is stuck in the
- * cockpit". The pre-race view sits back far enough to see the airframe and the
- * airspace it is about to launch into, and eases forward once you are moving.
+ * The driving framing is deliberately tight — it dollies in harder as speed
+ * and nitrous build, because that is what sells the speed — but a stationary
+ * car in that framing fills the screen. The pre-race view sits back far enough
+ * to see the car and the road it is about to launch down, and eases forward
+ * once you are moving.
  */
-const CAM_COUNTDOWN_SCALE = 1.42;
+const CAM_COUNTDOWN_SCALE = 1.55;
 
 export { CAM_ZOOM_MIN, CAM_ZOOM_MAX, CAM_ZOOM_STEP, CAM_COUNTDOWN_SCALE };
 
@@ -1675,7 +1868,7 @@ export class CameraRig {
   }
   get isCockpit() { return !!this.mode.rigid; }
   /** True while the view is from inside the aircraft, which must not be drawn. */
-  get hidesAircraft() { return !!this.mode.hideSelf; }
+  get hidesCar() { return !!this.mode.hideSelf; }
 
   addShake(amount, freq = 26) {
     this.shake = Math.min(1.6, this.shake + amount * (this.reducedMotion ? 0.35 : 1));
@@ -1722,9 +1915,9 @@ export class CameraRig {
      * than the airframe shrinking away. The extreme band pulls in harder again:
      * at the top of the envelope the camera is right on the tail and the
      * world is coming at you rather than sliding by. */
-    const hot = clamp01(params.machExtreme ?? 0);
+    const hot = clamp01(params.speedExtreme ?? 0);
     const zoomTarget = 1 - speed01 * 0.17 - boost * 0.28
-      - clamp01(params.machZoom ?? 0) * 0.13 - hot * 0.16;
+      - clamp01(params.speedZoom ?? 0) * 0.13 - hot * 0.16;
     this.zoom = this.initialised
       ? damp(this.zoom, zoomTarget, zoomTarget < this.zoom ? 7.0 : 2.4, dt)
       : zoomTarget;
@@ -1742,12 +1935,12 @@ export class CameraRig {
       : m.height * (1 + speed01 * 0.10) * lerp(1, this.zoom, 0.7) * lerp(1, this.distScale, 0.6);
     this._offset.set(0, height, distance);
     // Trail slightly outside the turn so the airframe reads against the sky.
-    if (!m.rigid) this._offset.x += (params.lateral ?? 0) * -3.2;
+    if (!m.rigid) this._offset.x += (params.lateral ?? 0) * -1.1;
     this._offset.applyQuaternion(q);
 
     const desired = this._tmpA.copy(target.position).add(this._offset);
-    // Pull the camera up when diving so terrain never clips the near plane.
-    if (!m.rigid) desired.y += clamp(-(params.pitchRate ?? 0) * 8, -6, 10);
+    // Lift the camera over a crest so the deck never clips the near plane.
+    if (!m.rigid) desired.y += clamp(-(params.pitchRate ?? 0) * 3, -2, 4);
 
     const snap = !this.initialised;
     /* Lag tightens with the extreme band. A loose chase rig at Mach 30 reads
@@ -1766,7 +1959,7 @@ export class CameraRig {
     const fwd = this._tmpB.set(0, 0, -1).applyQuaternion(q);
     const lookDist = m.look * (1 + speed01 * 0.5);
     const desiredLook = this._tmpA.copy(target.position).addScaledVector(fwd, lookDist);
-    desiredLook.y += m.rigid ? 0 : 2.2;
+    desiredLook.y += m.rigid ? 0 : 1.1;
     if (snap) this.lookAt.copy(desiredLook);
     else {
       this.lookAt.x = damp(this.lookAt.x, desiredLook.x, lag * 1.4, dt);
@@ -1775,8 +1968,14 @@ export class CameraRig {
     }
 
     // --- camera banking follows the airframe roll -------------------------
+    /* Camera banking follows the CAR, and on this circuit that means it
+     * follows the deck — through a corkscrew, through a barrel roll and over
+     * the top of a loop. A rig that stays level while the road goes upside
+     * down reads as the car rotating inside a static world, which is exactly
+     * the opposite of what an inversion is supposed to feel like. The blend is
+     * therefore near-total; only Reduced Motion holds any of it back. */
     const upTarget = this._tmpB.set(0, 1, 0).applyQuaternion(q);
-    const blend = m.rigid ? 1.0 : (this.reducedMotion ? 0.35 : 0.72);
+    const blend = m.rigid ? 1.0 : (this.reducedMotion ? 0.45 : 0.94);
     this.up.lerpVectors(this._worldUp, upTarget, blend).normalize();
     // A snap is a snap: no shake carried over from whatever happened last run.
     if (snap) this.shake = 0;
@@ -1809,9 +2008,9 @@ export class CameraRig {
      * more of the world across more of the screen for the same distance
      * covered. It opens with speed, again on reheat, and again into the
      * extreme band — twenty-two degrees of it between cruise and Mach 25. */
-    const fovTarget = m.fov + speed01 * 12 + boost * 13
-      + clamp01(params.machZoom ?? 0) * 9 + hot * 13 + (params.fovBoost ?? 0);
-    const fovWanted = this.reducedMotion ? m.fov + speed01 * 4 : fovTarget;
+    const fovTarget = m.fov + speed01 * 7 + boost * 8
+      + clamp01(params.speedZoom ?? 0) * 5 + hot * 8 + (params.fovBoost ?? 0);
+    const fovWanted = this.reducedMotion ? m.fov + speed01 * 3 : fovTarget;
     this.fov = snap ? fovWanted : damp(this.fov, fovWanted, 4.5, dt);
     if (Math.abs(this.camera.fov - this.fov) > 0.01) {
       this.camera.fov = this.fov;
@@ -1907,79 +2106,6 @@ function superellipse(n, w, h, z, yOff = 0, ex = 2.4, ey = 2.4, chine = 0) {
   return pts;
 }
 
-/** Symmetric NACA-00xx half-thickness. */
-function naca(u, t) {
-  u = clamp01(u);
-  return 5 * t * (0.2969 * Math.sqrt(u) - 0.1260 * u - 0.3516 * u * u + 0.2843 * u * u * u - 0.1036 * u * u * u * u);
-}
-
-/** Closed airfoil loop in the (z,y) plane, chord running from z0 to z0+chord. */
-function airfoilLoop(chord, thickRatio, z0, y0, n = 16) {
-  const pts = [];
-  const half = Math.max(2, Math.floor(n / 2));
-  for (let i = 0; i <= half; i++) {
-    const u = i / half;
-    pts.push([0, y0 + naca(u, thickRatio) * chord, z0 + u * chord]);
-  }
-  for (let i = half - 1; i > 0; i--) {
-    const u = i / half;
-    pts.push([0, y0 - naca(u, thickRatio) * chord, z0 + u * chord]);
-  }
-  return pts;
-}
-
-/**
- * Swept/tapered lifting surface. Returns geometry in aircraft space.
- * `side` = +1 (right / up) or -1 (left / down); `vertical` rotates it into the
- * XY plane so the same builder produces fins and rudders.
- */
-function buildSurface({
-  span, rootChord, tipChord, sweep, dihedral, rootZ, rootY, side = 1,
-  thickRoot = 0.075, thickTip = 0.05, vertical = false, cant = 0, segments = 3,
-}) {
-  const sections = [];
-  for (let s = 0; s <= segments; s++) {
-    const f = s / segments;
-    const chord = lerp(rootChord, tipChord, Math.pow(f, 0.85));
-    const thick = lerp(thickRoot, thickTip, f);
-    const dist = (span) * f;
-    const z0 = rootZ + sweep * dist;
-    const loop = airfoilLoop(chord, thick, z0, 0, 14);
-    for (const p of loop) {
-      let x = dist * side;
-      let y = rootY + p[1] + dihedral * dist;
-      if (vertical) {
-        // rotate the span axis from X into Y, then apply the cant angle
-        const yy = dist;
-        const xx = p[1];
-        const c = Math.cos(cant * side), sn = Math.sin(cant * side);
-        x = (xx * c - yy * sn) * 1 + 0;
-        y = rootY + (xx * sn + yy * c);
-      }
-      p[0] = x; p[1] = y;
-    }
-    sections.push(loop);
-  }
-  return loft3(sections, { capStart: false, capEnd: true });
-}
-
-/** Re-project UVs planar so livery patterns read consistently on flat parts. */
-function planarUV(geo, uAxis = 2, vAxis = 0) {
-  geo.computeBoundingBox();
-  const bb = geo.boundingBox;
-  const min = [bb.min.x, bb.min.y, bb.min.z];
-  const size = [Math.max(1e-3, bb.max.x - bb.min.x), Math.max(1e-3, bb.max.y - bb.min.y), Math.max(1e-3, bb.max.z - bb.min.z)];
-  const pos = geo.attributes.position;
-  const uv = new Float32Array(pos.count * 2);
-  for (let i = 0; i < pos.count; i++) {
-    const p = [pos.getX(i), pos.getY(i), pos.getZ(i)];
-    uv[i * 2] = (p[uAxis] - min[uAxis]) / size[uAxis];
-    uv[i * 2 + 1] = (p[vAxis] - min[vAxis]) / size[vAxis];
-  }
-  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-  return geo;
-}
-
 /**
  * Merge geometries safely.
  *
@@ -2032,35 +2158,35 @@ export function mergeGeometriesSafe(list, disposeSources = true) {
 function mergeAll(list) { return mergeGeometriesSafe(list, true); }
 
 /* ===========================================================================
- * AIRCRAFT FACTORY
+ * CARS FACTORY
  * ------------------------------------------------------------------------
  * Nose = -Z, up = +Y, right wing = +X. Everything is generated from the
  * `shape` block in config.js so each airframe has a genuinely distinct
  * silhouette, and everything merges down to ~6 draw calls.
  * ======================================================================== */
 
-export class AircraftFactory {
+export class CarFactory {
   constructor(materials, quality) {
     this.mats = materials;
     this.quality = quality;
     this.cache = new Map();
-    /** Externally generated models (Tripo3D pipeline), keyed by aircraft id. */
+    /** Externally loaded GLB bodies, keyed by car id. */
     this.external = new Map();
   }
 
   /**
-   * Register a loaded GLB for an airframe. The model replaces the procedural
-   * hull; nozzles, afterburners, trails and control surfaces are still derived
-   * so the aircraft keeps every gameplay-visible behaviour.
+   * Register a loaded GLB for a car. The model replaces the procedural body;
+   * exhausts, plumes, tyre smoke and the collision radius are still derived,
+   * so the car keeps every gameplay-visible behaviour either way.
    *
-   * @param level 0 = hero mesh, 1 = reduced mesh used for mid/far detail.
+   * @param level 0 = hero mesh, 1 = reduced mesh used for rivals and traffic.
    */
   registerExternal(id, object3D, level = 0) {
     if (!object3D) return false;
     const box = new THREE.Box3().setFromObject(object3D);
     const size = box.getSize(new THREE.Vector3());
-    if (!isFinite(size.x) || size.length() < 1e-4) {
-      console.warn(`[Aircraft] external model "${id}" has no usable geometry — keeping procedural airframe`);
+    if (!isFinite(size.x) || size.length() < 1e-6) {
+      console.warn(`[Garage] external model "${id}" has no usable geometry — keeping procedural body`);
       return false;
     }
     const entry = this.external.get(id) || { levels: [] };
@@ -2073,40 +2199,48 @@ export class AircraftFactory {
   }
 
   /**
-   * Find the wingtips on the fitted mesh. Exactly half the span, wherever the
-   * model actually puts it — so tip vapour trails from the real tip rather than
-   * from a number borrowed off the procedural airframe.
+   * Find the rear contact patches on the fitted mesh — the widest pair of
+   * vertices in the back half, at the bottom. That is where tyre smoke comes
+   * from, and measuring it off the real geometry means it comes off the real
+   * rear wheels rather than off a number borrowed from the shape table.
    */
-  _measureWingTips(root, spec, L) {
+  _measureRear(root, L, groundY) {
     root.updateMatrixWorld(true);
-    const tip = { x: 0, y: 0, z: 0 };
+    let widest = 0;
+    let zAt = L * 0.28;
     const v = new THREE.Vector3();
     root.traverse((n) => {
       if (!n.isMesh || !n.geometry?.attributes?.position) return;
       const pos = n.geometry.attributes.position;
       const m = n.matrixWorld;
-      // A sample is plenty: the widest vertex is on a long span of wing, not a
-      // lone spike, and this keeps the pass well inside one frame.
+      // A sample is plenty: the widest vertex is on a wheel arch, not a spike.
       const step = pos.count > 40000 ? 3 : 1;
       for (let i = 0; i < pos.count; i += step) {
         v.fromBufferAttribute(pos, i).applyMatrix4(m);
-        if (v.x > tip.x) { tip.x = v.x; tip.y = v.y; tip.z = v.z; }
+        if (v.z > L * 0.08 && v.x > widest) { widest = v.x; zAt = v.z; }
       }
     });
-    if (tip.x < 1e-3) {
-      const r = new THREE.Vector3(spec.shape.wingSpan * 0.48, 0, L * 0.1);
-      return { span: spec.shape.wingSpan, wingTips: [r, r.clone().setX(-r.x)] };
-    }
-    const r = new THREE.Vector3(tip.x * 0.985, tip.y, tip.z);
-    return { span: tip.x * 2, wingTips: [r, r.clone().setX(-r.x)] };
+    const half = widest > 0.05 ? widest * 0.86 : L * 0.21;
+    const y = groundY + 0.16;
+    return [
+      new THREE.Vector3(half, y, zAt * 0.9),
+      new THREE.Vector3(-half, y, zAt * 0.9),
+    ];
   }
 
   /**
-   * Fit an external model into the airframe's canonical frame (nose = -Z, up =
-   * +Y, right wing = +X) using the solved transform on `spec.model`. Note the
-   * `true` on setFromObject: the cheap form expands by each mesh's *unrotated*
-   * bounding-box corners, which for a rotated airframe over-reports the height
-   * by 2-3x and would scale every model wrong.
+   * Fit an external model into the car's canonical frame (nose = -Z, roof =
+   * +Y, right = +X) using the transform on `spec.model`, then scale it to the
+   * car's real length in metres.
+   *
+   * The origin ends up at the CENTRE of the body, and `groundOffset` reports
+   * how far below that the tyres are. The driving model lifts the car by
+   * exactly that much off the deck, which is what makes the tyres touch the
+   * road rather than hover over it or sink through it.
+   *
+   * Note the `true` on setFromObject: the cheap form expands by each mesh's
+   * *unrotated* bounding-box corners, which for a rotated body over-reports
+   * the height and would scale every model wrong.
    */
   _buildExternal(spec, entry, detail = 2) {
     // Prefer the hero mesh up close and the reduced one further out, but take
@@ -2115,7 +2249,7 @@ export class AircraftFactory {
       || entry.levels[0] || entry.levels[1];
     const cfg = spec.model || {};
     const group = new THREE.Group();
-    group.name = `aircraft_${spec.id}_ext`;
+    group.name = `car_${spec.id}_ext`;
 
     // pivot carries the authoring-frame correction; holder carries the fit.
     const pivot = new THREE.Group();
@@ -2135,6 +2269,10 @@ export class AircraftFactory {
     holder.add(pivot);
     group.add(holder);
 
+    const height = size.y * scale;
+    const width = size.x * scale;
+    const groundOffset = height * 0.5;
+
     group.traverse((n) => {
       if (!n.isMesh) return;
       n.castShadow = true;
@@ -2143,348 +2281,222 @@ export class AircraftFactory {
       const mats = Array.isArray(n.material) ? n.material : [n.material];
       for (const m of mats) {
         if (!m) continue;
-        if (m.envMapIntensity !== undefined) m.envMapIntensity = 1.0;
+        /* Cars are lacquered. A scanned body arrives matte and reads as clay
+         * under this lighting, so a clear coat goes on every one of them —
+         * which is also what makes the sun and the sky reflections land on the
+         * panels the way they should. */
+        if (m.envMapIntensity !== undefined) m.envMapIntensity = 1.45;
+        if (m.clearcoat !== undefined) { m.clearcoat = 0.9; m.clearcoatRoughness = 0.10; }
+        if (m.metalness !== undefined) m.metalness = Math.max(m.metalness ?? 0, 0.22);
+        if (m.roughness !== undefined) m.roughness = Math.min(m.roughness ?? 1, 0.42);
         m.side = THREE.FrontSide;
       }
     });
 
-    const { span, wingTips } = this._measureWingTips(group, spec, L);
-    const s = spec.shape;
-    const nozzlePositions = Array.isArray(cfg.nozzles) && cfg.nozzles.length
-      ? cfg.nozzles.map((n) => new THREE.Vector3(n[0], n[1], n[2]))
-      : Array.from({ length: Math.max(1, s.engines) }, (_, e) => {
-        const side = s.engines === 1 ? 0 : (e === 0 ? 1 : -1);
-        return new THREE.Vector3(side * s.engineSep * 0.5, -s.bodyH * 0.08, L * 0.5);
-      });
+    const exhausts = Array.isArray(cfg.exhausts) && cfg.exhausts.length
+      ? cfg.exhausts.map((n) => new THREE.Vector3(n[0], n[1], n[2]))
+      : [new THREE.Vector3(0.35, -groundOffset * 0.55, L * 0.46),
+        new THREE.Vector3(-0.35, -groundOffset * 0.55, L * 0.46)];
 
     return {
       group,
       surfaces: { ailerons: [], elevons: [], rudders: [] },
-      nozzlePositions,
-      wingTips,
+      nozzlePositions: exhausts,
+      wingTips: this._measureRear(group, L, -groundOffset),
       length: L,
-      span,
-      radius: Math.max(L, span) * 0.5,
-      engineRadius: cfg.engineRadius || s.engineR,
+      span: width,
+      height,
+      groundOffset,
+      radius: Math.max(L, width) * 0.5,
+      engineRadius: cfg.exhaustRadius || 0.10,
       external: true,
     };
   }
 
-  /** @param detail 2 = hero, 1 = mid, 0 = distant */
+  /**
+   * The procedural body.
+   *
+   * Lofted from the parametric `shape` block rather than assembled out of
+   * boxes: a car silhouette is a set of continuous cross-sections that widen
+   * over the arches and pinch at the waist, and a box stack cannot do that.
+   * Every car in the roster has one, so the garage has a silhouette to show
+   * before its GLB has finished loading — and the one car with no mesh at all
+   * is built entirely from this.
+   *
+   * @param detail 2 = hero, 1 = mid, 0 = distant
+   */
   build(spec, detail = 2) {
     const ext = this.external.get(spec.id);
     if (ext && ext.levels.some(Boolean)) return this._buildExternal(spec, ext, detail);
     const s = spec.shape;
-    const L = s.length;
+    const L = s.length, W = s.width, H = s.height;
     const group = new THREE.Group();
-    group.name = `aircraft_${spec.id}`;
+    group.name = `car_${spec.id}`;
+    const groundOffset = H * 0.5;
 
-    const bodyGeos = [];
-    const darkGeos = [];
-    const glowGeos = [];
+    const bodyGeos = [], darkGeos = [], glassGeos = [], glowGeos = [], brakeGeos = [];
 
-    /* ---- fuselage --------------------------------------------------- */
-    const stations = detail >= 2 ? 20 : detail === 1 ? 14 : 9;
-    const ringN = detail >= 2 ? 14 : detail === 1 ? 10 : 8;
+    /* ---- the shell ---------------------------------------------------
+     * Sections run nose (-Z) to tail (+Z). `noseDrop` pulls the front down,
+     * `tailRise` lifts the deck, and the waist pinch between the arches is
+     * what stops it reading as a wedge. */
+    const stations = detail >= 2 ? 22 : detail === 1 ? 14 : 9;
+    const ringN = detail >= 2 ? 14 : 10;
     const sections = [];
+    const floorY = -H * 0.5 + s.wheelR * 0.42;
     for (let i = 0; i < stations; i++) {
       const t = i / (stations - 1);
       const z = -L * 0.5 + t * L;
-      let w, h, yOff;
-      if (t < s.noseLen) {
-        const k = t / s.noseLen;
-        const sharp = Math.pow(k, 1 / s.noseSharp);
-        w = s.bodyW * sharp;
-        h = s.bodyH * Math.pow(k, 1 / (s.noseSharp * 0.82)) * 0.94;
-        yOff = -s.bodyH * 0.10 * (1 - k);
-      } else {
-        const k = (t - s.noseLen) / (1 - s.noseLen);
-        const bulge = Math.sin(k * Math.PI * 0.9 + 0.12);
-        w = s.bodyW * (0.80 + 0.28 * bulge - 0.30 * Math.pow(k, 2.8));
-        h = s.bodyH * (0.84 + 0.24 * bulge - 0.26 * Math.pow(k, 2.2));
-        yOff = s.bodyH * 0.05 * Math.sin(k * Math.PI);
-      }
-      const chine = t > s.noseLen * 0.5 ? 0.22 : 0.10;
-      sections.push(superellipse(ringN, Math.max(0.02, w), Math.max(0.02, h), z, yOff, 2.9, 2.3, chine));
+      // Plan view: pointed nose, full over the arches, slightly drawn in at the tail.
+      const plan = t < 0.10 ? lerp(0.30, 0.86, t / 0.10)
+        : t < 0.30 ? lerp(0.86, 1.0, (t - 0.10) / 0.20)
+          : t < 0.62 ? lerp(1.0, 0.94, (t - 0.30) / 0.32)
+            : t < 0.86 ? lerp(0.94, 1.0, (t - 0.62) / 0.24)
+              : lerp(1.0, 0.80, (t - 0.86) / 0.14);
+      // Side view: the bonnet line, low at the nose and up over the engine.
+      const deck = t < 0.14 ? lerp(0.30, 0.52, t / 0.14)
+        : t < 0.42 ? lerp(0.52, 0.68, (t - 0.14) / 0.28)
+          : t < 0.80 ? lerp(0.68, 0.90, (t - 0.42) / 0.38)
+            : lerp(0.90, 0.62, (t - 0.80) / 0.20);
+      const w = W * 0.5 * plan;
+      const top = floorY + H * deck * (1 - s.noseDrop * Math.pow(1 - t, 2.2))
+        + H * s.tailRise * Math.pow(clamp01((t - 0.7) / 0.3), 2);
+      const h = (top - floorY) * 0.5;
+      sections.push(superellipse(ringN, Math.max(0.02, w), Math.max(0.02, h),
+        z, floorY + h, 3.0, 2.4, 0.24));
     }
-    bodyGeos.push(loft3(sections, { capStart: true, capEnd: false }));
+    bodyGeos.push(loft3(sections, { capStart: true, capEnd: true }));
 
-    /* ---- dorsal spine ----------------------------------------------- */
-    if (detail >= 1) {
-      const spine = [];
-      const n = 6;
-      for (let i = 0; i < n; i++) {
-        const t = i / (n - 1);
-        const z = -L * 0.10 + t * L * 0.52;
-        const w = s.bodyW * 0.30 * (1 - t * 0.6);
-        const h = s.bodyH * (0.30 + 0.18 * Math.sin(t * Math.PI)) * (1 - t * 0.35);
-        spine.push(superellipse(8, w, h, z, s.bodyH * 0.62, 2.4, 2.0, 0));
-      }
-      bodyGeos.push(loft3(spine, { capStart: false, capEnd: true }));
+    /* ---- greenhouse ---------------------------------------------------- */
+    const cabF = 0.28 + s.cabinBack, cabR = cabF + s.cabin;
+    const cab = [];
+    const cabN = detail >= 2 ? 10 : 6;
+    for (let i = 0; i < cabN; i++) {
+      const t = i / (cabN - 1);
+      const z = -L * 0.5 + lerp(cabF, cabR, t) * L;
+      const bell = Math.sin(clamp01(t) * Math.PI);
+      const w = W * 0.5 * (0.62 + 0.16 * bell) * lerp(0.78, 1, bell);
+      const h = H * s.roofDrop * 0.5 * (0.35 + 0.65 * bell);
+      const base = floorY + H * 0.60;
+      cab.push(superellipse(detail >= 2 ? 12 : 8, Math.max(0.02, w), Math.max(0.02, h),
+        z, base + h * 0.6, 2.6, 2.2, 0.18));
     }
+    glassGeos.push(loft3(cab, { capStart: true, capEnd: true }));
 
-    /* ---- main wings -------------------------------------------------- */
-    const halfSpan = s.wingSpan / 2 - s.bodyW * 0.6;
-    const wingRootZ = L * (0.02 + s.wingPos);
-    for (const side of [1, -1]) {
-      const g = buildSurface({
-        span: halfSpan, rootChord: s.wingRoot, tipChord: s.wingTip,
-        sweep: s.wingSweep, dihedral: s.wingDihedral, rootZ: wingRootZ - s.wingRoot * 0.5,
-        rootY: -s.bodyH * 0.12, side, segments: detail >= 2 ? 3 : 2,
-      });
-      // Shift outward so the root buries inside the fuselage.
-      g.translate(side * s.bodyW * 0.55, 0, 0);
-      bodyGeos.push(planarUV(g, 2, 0));
+    /* ---- aero --------------------------------------------------------- */
+    if (s.splitter > 0) {
+      const g = new THREE.BoxGeometry(W * 0.92, 0.07, L * 0.10 * s.splitter);
+      g.translate(0, floorY + 0.04, -L * 0.5 + L * 0.05);
+      darkGeos.push(g);
     }
-
-    /* ---- leading-edge root extensions (strakes) ---------------------- */
-    if (s.strakes > 0.01 && detail >= 1) {
-      for (const side of [1, -1]) {
-        const g = buildSurface({
-          span: s.bodyW * 1.05 * s.strakes, rootChord: L * 0.30, tipChord: L * 0.05,
-          sweep: 1.9, dihedral: 0, rootZ: -L * 0.20, rootY: -s.bodyH * 0.02,
-          side, thickRoot: 0.035, thickTip: 0.02, segments: 2,
-        });
-        g.translate(side * s.bodyW * 0.5, 0, 0);
-        bodyGeos.push(planarUV(g, 2, 0));
+    if (s.diffuser > 0) {
+      const g = new THREE.BoxGeometry(W * 0.80, 0.20 * s.diffuser, L * 0.13);
+      g.translate(0, floorY + 0.10, L * 0.44);
+      darkGeos.push(g);
+      for (let i = -2; i <= 2; i++) {
+        const fin = new THREE.BoxGeometry(0.05, 0.24 * s.diffuser, L * 0.12);
+        fin.translate(i * W * 0.15, floorY + 0.13, L * 0.44);
+        darkGeos.push(fin);
       }
     }
-
-    /* ---- canards ----------------------------------------------------- */
-    if (s.canard > 0.01) {
-      for (const side of [1, -1]) {
-        const g = buildSurface({
-          span: s.canardSpan / 2 - s.bodyW * 0.5, rootChord: L * 0.13 * s.canard, tipChord: L * 0.05 * s.canard,
-          sweep: 1.0, dihedral: 0.10, rootZ: -L * 0.30, rootY: s.bodyH * 0.12,
-          side, thickRoot: 0.06, thickTip: 0.04, segments: 2,
-        });
-        g.translate(side * s.bodyW * 0.55, 0, 0);
-        bodyGeos.push(planarUV(g, 2, 0));
+    if (s.wing > 0) {
+      const wy = floorY + H * (0.62 + s.wingH * 0.55);
+      const plane = new THREE.BoxGeometry(W * 0.94, 0.09, L * 0.13 * (0.7 + s.wing));
+      plane.rotateX(-0.13);
+      plane.translate(0, wy, L * 0.46);
+      darkGeos.push(plane);
+      for (const side of [-1, 1]) {
+        const end = new THREE.BoxGeometry(0.06, H * 0.20, L * 0.15);
+        end.translate(side * W * 0.47, wy - H * 0.04, L * 0.46);
+        darkGeos.push(end);
+        const stay = new THREE.BoxGeometry(0.07, H * s.wingH * 0.62, 0.16);
+        stay.translate(side * W * 0.24, wy - H * s.wingH * 0.30, L * 0.45);
+        darkGeos.push(stay);
       }
     }
-
-    /* ---- tails -------------------------------------------------------- */
-    const tailZ = L * 0.30;
-    if (s.tail === 'twin' || s.tail === 'v') {
-      for (const side of [1, -1]) {
-        const g = buildSurface({
-          span: L * 0.155 * s.tailSize, rootChord: L * 0.20 * s.tailSize, tipChord: L * 0.085 * s.tailSize,
-          sweep: 1.15, dihedral: 0, rootZ: tailZ, rootY: s.bodyH * 0.24,
-          side, vertical: true, cant: s.tailCant, thickRoot: 0.06, thickTip: 0.04, segments: 2,
-        });
-        g.translate(side * s.engineSep * 0.72, 0, 0);
-        bodyGeos.push(planarUV(g, 2, 1));
-      }
-    } else {
-      const g = buildSurface({
-        span: L * 0.20 * s.tailSize, rootChord: L * 0.24 * s.tailSize, tipChord: L * 0.09 * s.tailSize,
-        sweep: 1.1, dihedral: 0, rootZ: tailZ, rootY: s.bodyH * 0.3,
-        side: 1, vertical: true, cant: 0, thickRoot: 0.06, thickTip: 0.04, segments: 2,
-      });
-      bodyGeos.push(planarUV(g, 2, 1));
-    }
-
-    /* ---- ventral fins ------------------------------------------------- */
-    if (s.ventral > 0.05 && detail >= 1) {
-      for (const side of [1, -1]) {
-        const g = buildSurface({
-          span: L * 0.07 * s.ventral, rootChord: L * 0.14, tipChord: L * 0.06,
-          sweep: 1.3, dihedral: 0, rootZ: tailZ * 0.9, rootY: -s.bodyH * 0.42,
-          side, vertical: true, cant: 0.7 * side, thickRoot: 0.05, thickTip: 0.035, segments: 1,
-        });
-        g.scale(1, -1, 1);
-        g.translate(side * s.engineSep * 0.5, 0, 0);
-        bodyGeos.push(planarUV(g, 2, 1));
+    if (s.sideScoop > 0 && detail >= 1) {
+      for (const side of [-1, 1]) {
+        const g = new THREE.BoxGeometry(0.10, H * 0.16 * s.sideScoop, L * 0.16);
+        g.translate(side * W * 0.47, floorY + H * 0.34, L * 0.10);
+        darkGeos.push(g);
       }
     }
 
-    /* ---- engine nacelles + nozzles ------------------------------------ */
-    const nozzlePositions = [];
-    const engR = s.engineR;
-    const engZ0 = L * 0.06, engZ1 = L * 0.5;
-    for (let e = 0; e < s.engines; e++) {
-      const side = s.engines === 1 ? 0 : (e === 0 ? 1 : -1);
-      const ex = side * s.engineSep * 0.5;
-      const nac = [];
-      const steps = detail >= 2 ? 7 : 4;
-      for (let i = 0; i <= steps; i++) {
-        const t = i / steps;
-        const z = lerp(engZ0, engZ1, t);
-        const r = engR * lerp(1.0, 0.86, t);
-        nac.push(superellipse(detail >= 2 ? 12 : 8, r, r * 0.94, z, -s.bodyH * 0.08, 2.6, 2.6, 0)
-          .map((p) => [p[0] + ex, p[1], p[2]]));
-      }
-      bodyGeos.push(loft3(nac, { capStart: false, capEnd: false }));
-
-      // Flared nozzle petals (bare metal).
-      const noz = [];
-      const nSteps = 4;
-      for (let i = 0; i <= nSteps; i++) {
-        const t = i / nSteps;
-        const z = lerp(engZ1, engZ1 + engR * 1.15, t);
-        const r = engR * lerp(0.86, 0.86 * s.nozzleFlare, Math.pow(t, 0.7));
-        noz.push(superellipse(detail >= 2 ? 12 : 8, r, r * 0.94, z, -s.bodyH * 0.08, 2.6, 2.6, 0)
-          .map((p) => [p[0] + ex, p[1], p[2]]));
-      }
-      darkGeos.push(loft3(noz, { capStart: false, capEnd: false }));
-
-      // Emissive core disc just inside the nozzle.
-      const core = new THREE.CircleGeometry(engR * 0.74, detail >= 2 ? 14 : 8);
-      core.rotateY(Math.PI);
-      core.translate(ex, -s.bodyH * 0.08, engZ1 + engR * 0.55);
-      glowGeos.push(core);
-
-      nozzlePositions.push(new THREE.Vector3(ex, -s.bodyH * 0.08, engZ1 + engR * 1.05));
-    }
-
-    /* ---- intakes ------------------------------------------------------- */
-    if (detail >= 1) {
-      const iz = -L * 0.06;
-      if (s.intake === 'side' || s.intake === 'dorsal') {
-        for (const side of [1, -1]) {
-          const secs = [];
-          for (let i = 0; i <= 3; i++) {
-            const t = i / 3;
-            const z = iz + t * L * 0.20;
-            const w = s.bodyW * 0.34 * (1 - t * 0.25);
-            const h = s.bodyH * 0.42 * (1 - t * 0.2);
-            const y = s.intake === 'dorsal' ? s.bodyH * 0.62 : -s.bodyH * 0.05;
-            const x = s.intake === 'dorsal' ? side * s.bodyW * 0.30 : side * (s.bodyW * 0.92);
-            secs.push(superellipse(8, w, h, z, 0, 2.2, 2.2, 0).map((p) => [p[0] + x, p[1] + y, p[2]]));
-          }
-          darkGeos.push(loft3(secs, { capStart: false, capEnd: true }));
-        }
-      } else { // chin
-        const secs = [];
-        for (let i = 0; i <= 3; i++) {
-          const t = i / 3;
-          const z = iz + t * L * 0.22;
-          secs.push(superellipse(10, s.bodyW * 0.74 * (1 - t * 0.15), s.bodyH * 0.30 * (1 - t * 0.2),
-            z, -s.bodyH * 0.55, 3.2, 2.0, 0));
-        }
-        darkGeos.push(loft3(secs, { capStart: false, capEnd: true }));
+    /* ---- wheels -------------------------------------------------------- */
+    const wheelZ = s.wheelbase * 0.5;
+    const wheelX = s.trackWidth * 0.5;
+    const wheelY = floorY - s.wheelR * 0.42 + s.wheelR;
+    for (const sz of [-1, 1]) {
+      for (const sx of [-1, 1]) {
+        const tyre = new THREE.CylinderGeometry(s.wheelR, s.wheelR, s.wheelW, detail >= 2 ? 16 : 10);
+        tyre.rotateZ(Math.PI / 2);
+        tyre.translate(sx * wheelX, wheelY, sz * wheelZ);
+        darkGeos.push(tyre);
+        const rim = new THREE.CylinderGeometry(s.wheelR * 0.62, s.wheelR * 0.62, s.wheelW * 1.04, detail >= 2 ? 14 : 8);
+        rim.rotateZ(Math.PI / 2);
+        rim.translate(sx * wheelX, wheelY, sz * wheelZ);
+        bodyGeos.push(rim);
+        // Glowing brake disc — the cue that this car stops as hard as it goes.
+        const disc = new THREE.CylinderGeometry(s.wheelR * 0.50, s.wheelR * 0.50, s.wheelW * 0.30, 10);
+        disc.rotateZ(Math.PI / 2);
+        disc.translate(sx * (wheelX - s.wheelW * 0.30), wheelY, sz * wheelZ);
+        brakeGeos.push(disc);
+        // Arch, so the wheel sits in a body rather than beside one.
+        const arch = new THREE.TorusGeometry(s.wheelR * 1.10, s.wheelR * 0.14, 5, 12, Math.PI);
+        arch.rotateY(Math.PI / 2);
+        arch.translate(sx * (wheelX - s.wheelW * 0.20), wheelY, sz * wheelZ);
+        bodyGeos.push(arch);
       }
     }
 
-    /* ---- canopy --------------------------------------------------------- */
-    const canopySecs = [];
-    const cSteps = detail >= 2 ? 9 : 5;
-    const cz0 = -L * (s.noseLen * 0.55 + 0.02), cz1 = -L * 0.02;
-    for (let i = 0; i < cSteps; i++) {
-      const t = i / (cSteps - 1);
-      const z = lerp(cz0, cz1, t);
-      const prof = Math.sin(Math.pow(t, 0.75) * Math.PI * 0.92);
-      const w = s.bodyW * 0.52 * (0.35 + prof * 0.8);
-      const h = s.bodyH * 0.46 * (0.25 + prof * 0.9);
-      const pts = [];
-      const n = detail >= 2 ? 10 : 7;
-      for (let k = 0; k <= n; k++) {
-        const a = (k / n) * Math.PI;
-        pts.push([Math.cos(a) * w, s.bodyH * 0.42 + Math.sin(a) * h, z]);
-      }
-      // close the loop flat along the fuselage deck
-      for (let k = n - 1; k > 0; k--) {
-        const a = (k / n) * Math.PI;
-        pts.push([Math.cos(a) * w * 0.98, s.bodyH * 0.40, z]);
-      }
-      canopySecs.push(pts);
+    /* ---- lights -------------------------------------------------------- */
+    for (const side of [-1, 1]) {
+      const head = new THREE.BoxGeometry(W * 0.24, 0.10, 0.10);
+      head.translate(side * W * 0.28, floorY + H * 0.40, -L * 0.48);
+      glowGeos.push(head);
     }
-    const canopyGeo = loft3(canopySecs, { capStart: true, capEnd: true });
+    const tail = new THREE.BoxGeometry(W * 0.78, 0.09, 0.09);
+    tail.translate(0, floorY + H * 0.56, L * 0.49);
+    brakeGeos.push(tail);
 
-    /* ---- nav lights + trim glow ----------------------------------------- */
-    const wingTipR = new THREE.Vector3(s.wingSpan / 2 * 0.97, s.wingDihedral * halfSpan - s.bodyH * 0.12, wingRootZ + s.wingSweep * halfSpan);
-    const wingTipL = wingTipR.clone(); wingTipL.x *= -1;
-    if (detail >= 1) {
-      const lightGeoR = new THREE.SphereGeometry(0.16, 6, 4).translate(wingTipR.x, wingTipR.y, wingTipR.z);
-      const lightGeoL = new THREE.SphereGeometry(0.16, 6, 4).translate(wingTipL.x, wingTipL.y, wingTipL.z);
-      glowGeos.push(lightGeoR, lightGeoL);
-      // Trim strips along the chine.
-      for (const side of [1, -1]) {
-        const strip = new THREE.BoxGeometry(0.07, 0.07, L * 0.44);
-        strip.translate(side * s.bodyW * 1.02, -s.bodyH * 0.04, L * 0.02);
-        glowGeos.push(strip);
-      }
-    }
-
-    /* ---- assemble ------------------------------------------------------- */
-    const bodyMat = this.mats.aircraftBody(spec);
-    const darkMat = this.mats.aircraftDark();
-    const glowMat = this.mats.aircraftEmissive(spec);
-    const glassMat = this.mats.aircraftGlass(spec, this.quality.glassTransmission && detail >= 2);
-
+    /* ---- merge --------------------------------------------------------- */
+    const bodyMat = this.mats.carBody(spec);
     const bodyGeo = mergeAll(bodyGeos);
     const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
-    bodyMesh.castShadow = true; bodyMesh.receiveShadow = true;
     group.add(bodyMesh);
-
-    const darkGeo = mergeAll(darkGeos);
-    if (darkGeo) {
-      const m = new THREE.Mesh(darkGeo, darkMat);
-      m.castShadow = detail >= 2;
-      group.add(m);
+    if (darkGeos.length) group.add(new THREE.Mesh(mergeAll(darkGeos), this.mats.carDark()));
+    if (glassGeos.length) {
+      group.add(new THREE.Mesh(mergeAll(glassGeos),
+        this.mats.carGlass(spec, !!this.quality?.glassTransmission)));
     }
-    const glowGeo = mergeAll(glowGeos);
-    if (glowGeo) group.add(new THREE.Mesh(glowGeo, glowMat));
+    if (glowGeos.length) group.add(new THREE.Mesh(mergeAll(glowGeos), this.mats.navLight(0xeaf4ff)));
+    if (brakeGeos.length) group.add(new THREE.Mesh(mergeAll(brakeGeos), this.mats.navLight(0xff2f2f)));
 
-    const canopy = new THREE.Mesh(canopyGeo, glassMat);
-    canopy.renderOrder = 2;
-    group.add(canopy);
-
-    /* ---- moving control surfaces ---------------------------------------- */
-    const surfaces = { ailerons: [], elevons: [], rudders: [] };
-    if (detail >= 1) {
-      const mkFlap = (w, d, x, y, z, parentList) => {
-        const pivot = new THREE.Object3D();
-        pivot.position.set(x, y, z);
-        const geo = new THREE.BoxGeometry(w, 0.09, d);
-        geo.translate(0, 0, d * 0.5);
-        const mesh = new THREE.Mesh(planarUV(geo, 2, 0), bodyMat);
-        mesh.castShadow = detail >= 2;
-        pivot.add(mesh);
-        group.add(pivot);
-        parentList.push(pivot);
-        return pivot;
-      };
-      const teZ = wingRootZ + s.wingSweep * halfSpan * 0.7 + s.wingTip * 0.5;
-      const aW = halfSpan * 0.34, aD = s.wingTip * 0.85;
-      for (const side of [1, -1]) {
-        mkFlap(aW, aD, side * (halfSpan * 0.68 + s.bodyW * 0.55),
-          s.wingDihedral * halfSpan * 0.7 - s.bodyH * 0.12, teZ, surfaces.ailerons);
-      }
-      const eW = halfSpan * 0.30, eD = s.wingRoot * 0.24;
-      for (const side of [1, -1]) {
-        mkFlap(eW, eD, side * (halfSpan * 0.28 + s.bodyW * 0.55),
-          -s.bodyH * 0.12, wingRootZ + s.wingRoot * 0.42, surfaces.elevons);
-      }
-      if (s.tail !== 'single') {
-        for (const side of [1, -1]) {
-          const pivot = new THREE.Object3D();
-          pivot.position.set(side * s.engineSep * 0.72, s.bodyH * 0.24 + L * 0.10, tailZ + L * 0.16);
-          pivot.rotation.z = -s.tailCant * side;
-          const geo = new THREE.BoxGeometry(0.09, L * 0.11, L * 0.055);
-          geo.translate(0, 0, L * 0.028);
-          const mesh = new THREE.Mesh(planarUV(geo, 2, 1), bodyMat);
-          pivot.add(mesh);
-          group.add(pivot);
-          surfaces.rudders.push(pivot);
-        }
-      }
-    }
-
-    let radius = 0;
+    group.traverse((n) => { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
     bodyGeo.computeBoundingSphere();
-    radius = Math.max(bodyGeo.boundingSphere.radius, s.wingSpan * 0.5);
+
+    const exhausts = [
+      new THREE.Vector3(W * 0.16, floorY + H * 0.16, L * 0.48),
+      new THREE.Vector3(-W * 0.16, floorY + H * 0.16, L * 0.48),
+    ];
 
     return {
-      group, surfaces, nozzlePositions,
-      wingTips: [wingTipR, wingTipL],
-      length: L, span: s.wingSpan, radius,
-      canopy, bodyMesh,
-      engineRadius: engR,
+      group,
+      surfaces: { ailerons: [], elevons: [], rudders: [] },
+      nozzlePositions: exhausts,
+      wingTips: [
+        new THREE.Vector3(wheelX * 0.92, floorY, wheelZ),
+        new THREE.Vector3(-wheelX * 0.92, floorY, wheelZ),
+      ],
+      length: L, span: W, height: H,
+      groundOffset,
+      radius: Math.max(bodyGeo.boundingSphere.radius, W * 0.5),
+      bodyMesh,
+      engineRadius: 0.10,
     };
   }
 
-  /** Cached template so identical airframes share geometry across AI racers. */
+  /** Cached template so identical cars share geometry across the whole grid. */
   template(spec, detail) {
     const key = `${spec.id}_${detail}`;
     if (!this.cache.has(key)) this.cache.set(key, this.build(spec, detail));
@@ -2495,21 +2507,13 @@ export class AircraftFactory {
   instance(spec, detail = 1) {
     const tpl = this.template(spec, detail);
     const group = tpl.group.clone(true);
-    // Re-map the control-surface pivots onto the cloned hierarchy.
-    const map = (list) => list.map((p) => {
-      const idx = tpl.group.children.indexOf(p);
-      return idx >= 0 ? group.children[idx] : null;
-    }).filter(Boolean);
     return {
       group,
-      surfaces: {
-        ailerons: map(tpl.surfaces.ailerons),
-        elevons: map(tpl.surfaces.elevons),
-        rudders: map(tpl.surfaces.rudders),
-      },
+      surfaces: { ailerons: [], elevons: [], rudders: [] },
       nozzlePositions: tpl.nozzlePositions.map((v) => v.clone()),
       wingTips: tpl.wingTips.map((v) => v.clone()),
       length: tpl.length, span: tpl.span, radius: tpl.radius,
+      height: tpl.height, groundOffset: tpl.groundOffset,
       engineRadius: tpl.engineRadius,
     };
   }
@@ -2517,7 +2521,7 @@ export class AircraftFactory {
   dispose() {
     for (const t of this.cache.values()) {
       // External templates share geometry with the loaded GLB — disposing here
-      // would blank every later build of the same airframe.
+      // would blank every later build of the same car.
       if (t.external) continue;
       t.group.traverse((n) => { if (n.geometry) n.geometry.dispose(); });
     }
@@ -2526,7 +2530,7 @@ export class AircraftFactory {
 }
 
 /* ===========================================================================
- * VFX — trails, afterburners, particles, weather, explosions
+ * VFX — trails, exhaust plumes, particles, weather, explosions
  * ======================================================================== */
 
 /** Camera-facing ribbon trail. All widening happens in the vertex shader. */
@@ -3213,15 +3217,15 @@ class Explosion {
  * call, and additive blending keeps them out of the way of the world behind.
  * ======================================================================== */
 
-const GUIDE_COUNT = 18;
-const GUIDE_SPACING = 170;      // metres between chevrons
+const GUIDE_COUNT = 22;
+const GUIDE_SPACING = 46;       // metres between chevrons
 
 function chevronGeometry() {
-  // A V band pointing along -Z. Built flat in the corridor plane and then
-  // tilted back towards the camera: laid perfectly flat it is edge-on to a
-  // chase camera sitting only a few metres above the centreline, which is
-  // exactly as visible as a sheet of paper viewed from its edge.
-  const w = 44, d = 54, t = 15;
+  // A V band pointing along -Z. Painted ON the deck and then tilted slightly
+  // back toward the camera: laid perfectly flat it is nearly edge-on to a
+  // chase camera two and a half metres up, which is about as visible as a
+  // sheet of paper viewed from its edge.
+  const w = 3.4, d = 5.0, t = 1.2;
   const v = new Float32Array([
     -w, 0, 0, 0, 0, -d, -w + t, 0, -t * 0.35,
     0, 0, -d, 0, 0, -d + t * 1.15, -w + t, 0, -t * 0.35,
@@ -3233,7 +3237,7 @@ function chevronGeometry() {
   // Tilt the face back towards the chase camera (normal +Y swings towards +Z,
   // which is aft), then re-centre so the anchor sits in the middle of the
   // chevron rather than at its trailing edge.
-  const tilt = 0.52;
+  const tilt = 0.30;
   g.rotateX(tilt);
   g.translate(0, -Math.sin(tilt) * d * 0.5, Math.cos(tilt) * d * 0.5);
   g.computeVertexNormals();
@@ -3301,19 +3305,20 @@ export class RouteGuide {
     if (off > 0.85) this._c.copy(this._offColour);
 
     for (let i = 0; i < GUIDE_COUNT; i++) {
-      const d = distance + 95 + i * GUIDE_SPACING;
+      const d = distance + 26 + i * GUIDE_SPACING;
       const s = path.sample(d, this._sample);
       this._pos.copy(s.pos);
-      // A fixed drop, not a fraction of the corridor radius — the corridor is
-      // 150-620 m across, so a percentage puts the whole ladder far below the
-      // flight path where nobody will ever see it.
-      this._pos.addScaledVector(s.up, -11);
+      /* Just clear of the tarmac. The chevrons are painted on the road rather
+       * than hanging over it, which is what makes them read as the racing line
+       * instead of as gates — and the small lift is only so they do not
+       * z-fight with the deck they are lying on. */
+      this._pos.addScaledVector(s.up, 0.10);
       this._basis.makeBasis(s.right, s.up, _guideFwd.copy(s.tangent).negate());
       this._q.setFromRotationMatrix(this._basis);
       // Bigger further out so they hold a roughly constant angular size,
       // with a gentle nod to how wide the corridor is here.
-      const k = 1 + i * 0.19;
-      this._scale.setScalar(k * clamp(s.radius / 420, 0.85, 1.5));
+      const k = 1 + i * 0.055;
+      this._scale.setScalar(k * clamp(s.radius / 28, 0.80, 1.25));
       this._m.compose(this._pos, this._q, this._scale);
       this.mesh.setMatrixAt(i, this._m);
 
@@ -3325,7 +3330,7 @@ export class RouteGuide {
       // the corridor picks up a soft halo — the glow along the path.
       // Never fully dim: a guidance cue that fades to nothing between pulses
       // is worse than no cue at all.
-      const a = 0.5 + 0.7 * pulse * fade + off * 0.25;
+      const a = 0.34 + 0.46 * pulse * fade + off * 0.22;
       this.mesh.setColorAt(i, _guideCol.copy(this._c).multiplyScalar(a));
     }
     this.mesh.instanceMatrix.needsUpdate = true;
@@ -3367,18 +3372,22 @@ export class VFX {
     this.clouds = new CloudField(
       Math.max(40, Math.round(quality.weatherParticles * 0.5)),
       textures.cloudPuff(256, 11),
-      { box: 15000, boxY: 3200, size: 700, base: 1500 },
+      /* Sized for a road slung between five hundred and two thousand metres
+       * over the land: the base sits BELOW the deck so most of the bank is
+       * something you look down into, which is the whole point of a sky road,
+       * and the box reaches high enough that there is still weather above it. */
+      { box: 15000, boxY: 3600, size: 620, base: 250 },
     );
     scene.add(this.clouds.points);
 
     this.rain = new StreakField(Math.max(64, quality.weatherParticles), streak,
-      { box: 220, boxY: 190, fallSpeed: 105, width: 0.10, length: 7.0, color: 0xbfd8ee, opacity: 0.42, fadeNear: 3 });
+      { box: 150, boxY: 120, fallSpeed: 26, width: 0.045, length: 1.6, color: 0xbfd8ee, opacity: 0.42, fadeNear: 2 });
     this.snow = new StreakField(Math.max(64, Math.floor(quality.weatherParticles * 0.8)), glow,
       { box: 190, boxY: 170, fallSpeed: 11, width: 0.5, length: 0.5, color: 0xffffff, opacity: 0.85, sway: 3.5, fadeNear: 2 });
     this.dust = new StreakField(Math.max(64, Math.floor(quality.weatherParticles * 0.7)), glow,
-      { box: 320, boxY: 220, fallSpeed: 5, width: 5.5, length: 5.5, color: 0xd9a463, opacity: 0.16, sway: 8, fadeNear: 6 });
+      { box: 260, boxY: 160, fallSpeed: 3, width: 2.6, length: 2.6, color: 0xd9a463, opacity: 0.16, sway: 8, fadeNear: 4 });
     this.speedField = new StreakField(Math.max(64, Math.floor(quality.particleBudget * 0.6)), streak,
-      { box: 300, boxY: 220, fallSpeed: 0.01, width: 0.13, length: 26, color: 0xdfefff, opacity: 0.0, fadeNear: 8, blending: THREE.AdditiveBlending });
+      { box: 90, boxY: 46, fallSpeed: 0.01, width: 0.05, length: 7, color: 0xdfefff, opacity: 0.0, fadeNear: 2, blending: THREE.AdditiveBlending });
     scene.add(this.rain.mesh, this.snow.mesh, this.dust.mesh, this.speedField.mesh);
 
     this.explosions = [];
@@ -3454,9 +3463,12 @@ export class VFX {
     const banks = w.banks ?? (w.fog >= 1 ? 1.5 : clamp01(w.cloud) * 0.75);
     this.clouds.setCount(this.clouds.count * clamp01(banks * severity));
     this.clouds.uniforms.uOpacity.value = clamp01(0.16 + banks * 0.30);
-    // A fog bank sits on the deck; ordinary cloud sits well above it.
-    this.clouds.uniforms.uBase.value = w.fog >= 1 ? 260 : 1500;
-    this.clouds.uniforms.uBox.value.y = w.fog >= 1 ? 1800 : 3200;
+    /* A fog bank sits ON the road; ordinary cloud fills the air under and
+     * around it. Either way the deck is inside the weather rather than above
+     * it, because a sky road with clear air all the way to the ground is a
+     * sky road with no altitude in it. */
+    this.clouds.uniforms.uBase.value = w.fog >= 1 ? 120 : 250;
+    this.clouds.uniforms.uBox.value.y = w.fog >= 1 ? 1400 : 3600;
     this.rain.setCount(w.precip === 'rain' ? budget * rate : 0);
     this.snow.setCount(w.precip === 'snow' ? budget * 0.85 * rate : 0);
     this.dust.setCount(w.precip === 'dust' ? budget * 0.6 * rate : 0);
@@ -3479,44 +3491,44 @@ export class VFX {
   }
 
   /**
-   * An aircraft coming apart.
+   * A car coming apart.
    *
    * A single `explode()` reads as "a thing happened over there". A kill should
-   * read as an airframe being destroyed, which is a sequence: the warhead or
-   * the fuel goes first as a white flash, the fireball blooms behind it, the
-   * shockwave ring punches outward, burning fuel and structure are thrown
-   * along the aircraft's own velocity — not radially, because it was doing
-   * Mach 12 when it died — and a black column is left hanging in the air.
+   * read as a car being destroyed, which is a sequence: the fuel cell goes
+   * first as a white flash, the fireball blooms behind it, burning fuel and
+   * bodywork are thrown ALONG the wreck's own velocity — not radially,
+   * because it was doing four hundred when it died — and a black column is
+   * left hanging over the deck.
    *
-   * @param vel the dying aircraft's velocity, so debris inherits its motion
+   * @param vel the dying car's velocity, so debris inherits its motion
    */
-  aircraftKill(pos, vel, color = 0xffa040, scale = 1) {
+  carKill(pos, vel, color = 0xffa040, scale = 1) {
     // 1. Detonation: white core, then the coloured fireball a beat behind it.
-    this.explode(pos, 22 * scale, 0xfff3d0);
-    this.explode(pos, 34 * scale, 0xff8a2a);
+    this.explode(pos, 6 * scale, 0xfff3d0);
+    this.explode(pos, 9.5 * scale, 0xff8a2a);
 
-    // 2. Shrapnel, thrown forward with the wreck rather than in a neat sphere.
+    // 2. Bodywork, thrown forward with the wreck rather than in a neat sphere.
     this._col.set(0xffc266);
     const along = vel ? this._tmp.copy(vel).multiplyScalar(0.35) : null;
     this.sparks.emit(pos, 110, {
-      speed: 190 * scale, life: 1.6, size: 2.6, drag: 0.9,
+      speed: 44 * scale, life: 1.6, size: 0.7, drag: 0.9,
       color: this._col, colorVar: 0.45, spread: 2, dir: along,
     });
     // 3. Burning fuel — slower, redder, longer-lived.
     this._col.set(0xff5a1e);
     this.sparks.emit(pos, 60, {
-      speed: 90 * scale, life: 2.8, size: 4.2, drag: 1.6,
+      speed: 22 * scale, life: 2.8, size: 1.1, drag: 1.6,
       color: this._col, colorVar: 0.3, spread: 2,
     });
     // 4. The smoke column that hangs there afterwards.
     this._col.set(0x2c2c2e);
     this.smoke.emit(pos, 34, {
-      speed: 60 * scale, life: 4.2, size: 26 * scale, drag: 1.8,
+      speed: 15 * scale, life: 4.2, size: 7 * scale, drag: 1.8,
       color: this._col, spread: 2, sizeVar: 0.8,
     });
     this._col.set(0x6a5a52);
     this.smoke.emit(pos, 18, {
-      speed: 26 * scale, life: 5.5, size: 40 * scale, drag: 2.4,
+      speed: 7 * scale, life: 5.5, size: 11 * scale, drag: 2.4,
       color: this._col, spread: 2, sizeVar: 0.9,
     });
   }
@@ -3674,7 +3686,7 @@ export class VFX {
     this.speedField.setCount(intensity > 0.02 ? n : 0);
     if (velocity && velocity.lengthSq() > 1) {
       u.uVel.value.copy(velocity).multiplyScalar(-0.22);
-      u.uSize.value.y = 10 + Math.min(90, velocity.length() * 0.14);
+      u.uSize.value.y = 3 + Math.min(26, velocity.length() * 0.15);
     }
   }
 
@@ -3753,7 +3765,10 @@ export class RenderSystem {
     this.renderer.sortObjects = true;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(66, 16 / 9, 1.6, 42000);
+    /* Near plane at 12 cm. The cockpit camera sits inside a car that is 4.6 m
+     * long, so the aircraft-scale 1.6 m near plane would have clipped away the
+     * bonnet, the mirrors and most of the dashboard. */
+    this.camera = new THREE.PerspectiveCamera(66, 16 / 9, 0.12, 42000);
     this.scene.add(this.camera);
 
     this.textures = new TextureFactory();
@@ -3764,7 +3779,7 @@ export class RenderSystem {
     this.rig = new CameraRig(this.camera);
     // A camera cut is not motion — clear the blur's frame history with it.
     this.rig.onReset = () => this.postfx.resetMotion();
-    this.aircraftFactory = new AircraftFactory(this.materials, quality.preset);
+    this.carFactory = new CarFactory(this.materials, quality.preset);
     this.vfx = new VFX(this.scene, this.textures, this.materials, quality.preset);
     this.guide = new RouteGuide(this.scene);
 
@@ -3838,7 +3853,11 @@ export class RenderSystem {
     this.lighting.configure(this.sky, this.quality.preset);
     const w = WEATHER[weatherId] || WEATHER.clear;
 
-    this.viewRange = 26000 * this.quality.viewDistance * lerp(0.35, 1.15, w.vis) * (biome.ceiling ? 0.35 : 1);
+    /* How far you can see, in metres. The road is slung between five hundred
+     * and two thousand metres over the land, and a large part of what the
+     * altitude is FOR is the view — so this stays long. It is the fog density
+     * below, not the range, that does the work of a bad-weather day. */
+    this.viewRange = 19000 * this.quality.viewDistance * lerp(0.35, 1.15, w.vis) * (biome.ceiling ? 0.35 : 1);
     this.scene.fog.color.copy(this.sky.fogColor);
     /* Aerial perspective should read as depth, not as a white sheet over the
      * mid-distance — keep terrain colour alive well past the near field.
@@ -3930,7 +3949,7 @@ export class RenderSystem {
   dispose() {
     this.vfx.dispose();
     this.guide.dispose();
-    this.aircraftFactory.dispose();
+    this.carFactory.dispose();
     this.postfx.dispose();
     this.sky.dispose();
     this.materials.dispose();

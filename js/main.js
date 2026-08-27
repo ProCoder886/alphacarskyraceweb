@@ -1,5 +1,5 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — main.js
+ * ALPHA SKY CAR RACE 3D — main.js
  * ---------------------------------------------------------------------------
  * Application bootstrap. Verifies the environment, starts the game, registers
  * the offline cache worker and provides a human-readable failure screen if

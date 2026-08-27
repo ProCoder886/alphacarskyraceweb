@@ -1,5 +1,5 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — player.js
+ * ALPHA CARS RACE 3D — player.js
  * ---------------------------------------------------------------------------
  * The player aircraft: input (keyboard / touch / gamepad), the arcade flight
  * model, boost, damage, collision + near-miss detection, and the five special
@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import { Afterburner } from './renderer.js';
 import { sweepCollider, colliderDistance, colliderEscape } from './world.js';
 import {
-  PHYSICS, POWERS, WORLD, DEFAULT_BINDINGS, SCORE, MACH,
+  PHYSICS, POWERS, WORLD, WEATHER, DEFAULT_BINDINGS, SCORE, SPEED,
   clamp, clamp01, lerp, damp, shapeAxis,
 } from './config.js';
 
@@ -25,7 +25,9 @@ const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _q2 = new THREE.Quaternion();
+const _m4 = new THREE.Matrix4();
 const _up = new THREE.Vector3(0, 1, 0);
+const _tumble = new THREE.Vector3();
 /** Nitrous burns green — the trail colour the reheat washes the exhaust to. */
 const NITROUS_GREEN = new THREE.Color(0x8effc0);
 /* What an exhaust plume turns into a few airframe lengths behind the nozzle:
@@ -196,8 +198,15 @@ export class InputManager {
   /** Consolidated control state for this frame. */
   sample() {
     const s = {
-      pitch: 0, roll: 0, lean: 0, throttle: 0, brake: 0, boost: false,
+      /** Throttle 0..1 and brake 0..1 — a car has two pedals, not a stick. */
+      throttle: 0, brake: 0,
+      /** Steering, -1..1 across the deck. This is the whole game. */
+      steer: 0,
+      /** Manual body lean, for hanging the back out on purpose. */
+      lean: 0,
+      handbrake: 0, boost: false,
       gun: false, heavy: false, cycleGun: false, cycleWeapon: false, cycleTarget: false,
+      lookBack: false,
       /** Weapon id to select-and-fire this frame, from its dedicated key. */
       weapon: null,
       powers: [false, false, false, false, false],
@@ -205,15 +214,15 @@ export class InputManager {
     if (!this.enabled) return s;
 
     // Keyboard
-    if (this.isDown('pitchUp')) s.pitch += 1;
-    if (this.isDown('pitchDown')) s.pitch -= 1;
-    if (this.isDown('rollRight')) s.roll += 1;
-    if (this.isDown('rollLeft')) s.roll -= 1;
+    if (this.isDown('accelerate')) s.throttle += 1;
+    if (this.isDown('brake')) s.brake += 1;
+    if (this.isDown('steerRight')) s.steer += 1;
+    if (this.isDown('steerLeft')) s.steer -= 1;
     if (this.isDown('leanRight')) s.lean += 1;
     if (this.isDown('leanLeft')) s.lean -= 1;
-    if (this.isDown('throttleUp')) s.throttle += 1;
-    if (this.isDown('brake')) s.brake += 1;
+    if (this.isDown('handbrake')) s.handbrake = 1;
     if (this.isDown('boost')) s.boost = true;
+    if (this.isDown('lookBack')) s.lookBack = true;
     // Guns are held; everything else is a discrete press.
     if (this.isDown('fireGun')) s.gun = true;
     if (this.justPressed('fireWeapon')) s.heavy = true;
@@ -228,48 +237,49 @@ export class InputManager {
     for (let i = 0; i < 5; i++) if (this.justPressed(`power${i + 1}`)) s.powers[i] = true;
 
     // Mouse: left is the trigger, right launches. Left is a HELD state so the
-    // guns keep firing; right is edge-triggered so one click is one missile.
+    // guns keep firing; right is edge-triggered so one click is one rocket.
     if (this.mouseEnabled) {
       if (this.mouse.down.has(0)) s.gun = true;
       if (this.mouse.pressed.has(2)) s.heavy = true;
     }
 
-    // Touch. The stick's horizontal axis is the assisted LEAN turn — the same
-    // thing A and D do — not the raw bank axis: on a phone the stick is the
-    // one control you are always holding, and it should be the one that
-    // actually turns the aircraft. Bank is on its own pair of buttons.
+    /* Touch. The stick is the steering wheel and nothing else: horizontal is
+     * where on the deck you want to be, and pushing it forward or back is the
+     * throttle and the brake. On a phone the stick is the one control you are
+     * always holding, so it has to be the one that actually drives the car. */
     if (this.touch.active) {
-      s.pitch += -this.touch.y;
-      s.lean += this.touch.x;
+      s.steer += this.touch.x;
+      if (this.touch.y < -0.15) s.throttle += clamp01(-this.touch.y);
+      if (this.touch.y > 0.15) s.brake += clamp01(this.touch.y);
     }
     const tb = this.touch.buttons;
     if (tb.has('boost')) s.boost = true;
     if (tb.has('brake')) s.brake += 1;
     if (tb.has('throttle')) s.throttle += 1;
+    if (tb.has('handbrake')) s.handbrake = 1;
     if (tb.has('leanLeft')) s.lean -= 1;
     if (tb.has('leanRight')) s.lean += 1;
-    if (tb.has('rollLeft')) s.roll -= 1;
-    if (tb.has('rollRight')) s.roll += 1;
+    if (tb.has('lookBack')) s.lookBack = true;
     if (tb.has('gun')) s.gun = true;
     if (this.touch.pressedButtons.has('heavy')) s.heavy = true;
     // Both arm toggles are edge-triggered: holding one should not cycle the
-    // whole magazine in a quarter of a second.
+    // whole rack in a quarter of a second.
     if (this.touch.pressedButtons.has('cycleWeapon')) s.cycleWeapon = true;
     if (this.touch.pressedButtons.has('cycleGun')) s.cycleGun = true;
     for (let i = 0; i < 5; i++) if (this.touch.pressedButtons.has(`power${i + 1}`)) s.powers[i] = true;
 
-    // Gamepad
+    // Gamepad: left stick steers, triggers are the pedals.
     const gp = this._gamepad();
     if (gp) {
       const ax = (i) => shapeAxis(gp.axes[i] || 0, this.gamepadDeadzone, 0.4);
-      const lx = ax(0), ly = ax(1), rx = ax(2);
-      if (lx || ly) this.lastSource = 'gamepad';
-      s.roll += lx;
-      s.pitch += -ly;
+      const lx = ax(0), rx = ax(2);
+      if (lx) this.lastSource = 'gamepad';
+      s.steer += lx;
       s.lean += rx * 0.85;
       const btn = (i) => gp.buttons[i]?.pressed;
       const val = (i) => gp.buttons[i]?.value || 0;
       if (btn(0)) s.boost = true;
+      if (btn(2)) s.handbrake = 1;
       s.throttle += val(7);
       s.brake += val(6);
       for (let i = 0; i < 4; i++) if (btn(12 + i) && !this._gpPrev?.[12 + i]) s.powers[i] = true;
@@ -277,15 +287,12 @@ export class InputManager {
       this._gpPrev = gp.buttons.map((b) => b.pressed);
     }
 
-    if (this.invertPitch) s.pitch = -s.pitch;
-    s.pitch = clamp(s.pitch, -1, 1) * this.sensitivity;
-    s.roll = clamp(s.roll, -1, 1) * this.sensitivity;
+    s.steer = clamp(s.steer, -1, 1) * this.sensitivity;
     s.lean = clamp(s.lean, -1, 1) * this.sensitivity;
     s.throttle = clamp01(s.throttle);
     s.brake = clamp01(s.brake);
     return s;
   }
-
   endFrame() {
     this.pressed.clear();
     this.released.clear();
@@ -307,23 +314,30 @@ export class InputManager {
 }
 
 /* ===========================================================================
- * AIRCRAFT VISUAL — mesh + trails + afterburners (shared by player and AI)
+ * CAR VISUAL — body + exhaust plumes + tyre smoke (shared by player and AI)
  * ======================================================================== */
 
-export class AircraftVisual {
+export class CarVisual {
   constructor(render, spec, detail = 2, opts = {}) {
     this.render = render;
     this.spec = spec;
     this.detail = detail;
-    const inst = render.aircraftFactory.instance(spec, detail);
+    const inst = render.carFactory.instance(spec, detail);
     this.group = inst.group;
     this.surfaces = inst.surfaces;
+    /** Tailpipe anchors, in the corrected car frame. */
     this.nozzles = inst.nozzlePositions;
+    /** Rear contact patches — where tyre smoke comes from. */
     this.wingTips = inst.wingTips;
     this.length = inst.length;
     this.span = inst.span;
     this.radius = inst.radius;
     this.engineRadius = inst.engineRadius;
+    /* How far below the body's origin the tyres are. The DRIVING MODEL lifts
+     * the car by exactly this much off the deck, so the visual must not lift
+     * it again — the group stays on its own origin and only carries
+     * suspension travel. */
+    this.groundOffset = inst.groundOffset || 0;
 
     this.root = new THREE.Group();
     this.root.add(this.group);
@@ -348,7 +362,7 @@ export class AircraftVisual {
       lift: render.materials.energy(0x39f5ff, { intensity: 0.20, hexScale: 2.0, fresnel: 5.0, scroll: 1.8, side: THREE.BackSide, pulse: 0.8 }),
     };
     this.shell = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(Math.max(this.span, this.length) * 0.30, 2),
+      new THREE.IcosahedronGeometry(Math.max(this.span, this.length) * 0.62, 2),
       this._shellMats.shield,
     );
     this.shell.visible = false;
@@ -363,32 +377,34 @@ export class AircraftVisual {
       // lengths buried the airframe under two enormous stripes.
       const segs = Math.max(8, Math.round(render.quality.preset.trailSegments * (detail >= 2 ? 0.5 : 0.28)));
       for (const n of this.nozzles) {
-        /* The airframe's trail colour, washed most of the way to white. The
-         * raw livery tint is chosen so the AIRCRAFT reads against terrain, and
-         * a plume in that colour is a saturated stripe — the one thing real
-         * exhaust never looks like. Lightened here it becomes a tint on the
-         * hot core, with the shader turning it to vapour behind that. */
+        /* The car's trail colour, washed most of the way to white. The raw
+         * livery tint is chosen so the CAR reads against terrain, and a plume
+         * in that colour is a saturated stripe — the one thing real exhaust
+         * never looks like. Lightened here it becomes a tint on the hot core,
+         * with the shader turning it to vapour behind that. */
         const tint = new THREE.Color(spec.colors.trail).lerp(TRAIL_VAPOUR, 0.42);
-        const t = render.vfx.createTrail(tint.getHex(), this.engineRadius * 0.95, segs,
-          { minDist: 2.2, opacity: 0, taper: 2.4, tail: TRAIL_VAPOUR.getHex() });
+        const t = render.vfx.createTrail(tint.getHex(), this.engineRadius * 2.4, segs,
+          { minDist: 1.4, opacity: 0, taper: 2.4, tail: TRAIL_VAPOUR.getHex() });
         t.anchor = n.clone();
         t.baseColor = tint;
         this.engineTrails.push(t);
       }
+      /* Tyre marks off the rear contact patches. Normal-blended and pale, so
+       * a slide leaves a smear on the deck rather than a light source. */
       if (detail >= 2) {
         for (const w of this.wingTips) {
-          const t = render.vfx.createTrail(0xffffff, 1.0, Math.round(segs * 0.6),
-            { minDist: 5, opacity: 0, taper: 3.0, blending: THREE.NormalBlending });
+          const t = render.vfx.createTrail(0xe8e4dc, 0.34, Math.round(segs * 0.7),
+            { minDist: 1.1, opacity: 0, taper: 2.4, blending: THREE.NormalBlending });
           t.anchor = w.clone();
           this.tipTrails.push(t);
         }
       }
     }
 
-    this.controlBlend = { pitch: 0, roll: 0, yaw: 0, lean: 0, aoa: 0 };
+    this.controlBlend = { pitch: 0, roll: 0, steer: 0, drift: 0, lean: 0 };
     this._wp = new THREE.Vector3();
     this.visible = true;
-    this.airframeVisible = true;
+    this.bodyVisible = true;
     this.damageSmokeTimer = 0;
   }
 
@@ -400,10 +416,10 @@ export class AircraftVisual {
   }
 
   /**
-   * Issue this airframe in a different livery. Instances share their template's
+   * Issue this body in a different livery. Instances share their template's
    * materials, so each one has to own a copy before it can be tinted — without
-   * the clone, recolouring one enemy would recolour every aircraft built from
-   * the same airframe, the player's included.
+   * the clone, recolouring one rival would recolour every car built from the
+   * same body, the player's included.
    */
   recolour(hex) {
     const tint = new THREE.Color(hex);
@@ -426,7 +442,7 @@ export class AircraftVisual {
       n.material = Array.isArray(src) ? src.map(one) : one(src);
     });
     this._ownMaterials = Array.from(seen.values());
-    // The plume and ribbon carry the livery too, so a wave reads as a wave.
+    // The plume carries the livery too, so a pack reads as a pack.
     for (const t of this.engineTrails) { t.baseColor = tint.clone(); t.material.uniforms.uColor.value.copy(tint); }
     for (const b of this.burners) b.uniforms.uColor.value.copy(tint);
   }
@@ -434,10 +450,10 @@ export class AircraftVisual {
   /**
    * Override the ribbon colour independently of the livery.
    *
-   * `recolour` ties the plume to the airframe hue, which is right for the
-   * player but loses hostiles against dark terrain. Enemies call this
-   * afterwards with a pale wash of their livery so their flight path stays
-   * legible from a distance while the airframe keeps its saturated colour.
+   * `recolour` ties the plume to the body hue, which is right for the player
+   * but loses hostiles against dark terrain. Enemies call this afterwards with
+   * a pale wash of their livery so their line stays legible from a distance
+   * while the body keeps its saturated colour.
    *
    * @param {number} hex
    */
@@ -452,17 +468,17 @@ export class AircraftVisual {
   }
 
   /**
-   * Hide the airframe without touching the trails — that is what makes the
-   * first-person camera first-person. Trails stream out behind the eye point
-   * so they stay correct and stay visible.
+   * Hide the body without touching the trails — that is what makes the
+   * cockpit camera a cockpit. Plumes stream out behind the eye point so they
+   * stay correct and stay visible.
    */
-  setAirframeVisible(v) {
-    if (this.airframeVisible === v) return;
-    this.airframeVisible = v;
+  setBodyVisible(v) {
+    if (this.bodyVisible === v) return;
+    this.bodyVisible = v;
     this._applyVisibility();
   }
 
-  _applyVisibility() { this.root.visible = this.visible && this.airframeVisible; }
+  _applyVisibility() { this.root.visible = this.visible && this.bodyVisible; }
 
   resetTrails() {
     for (const t of this.engineTrails) t.reset();
@@ -470,96 +486,94 @@ export class AircraftVisual {
   }
 
   /**
-   * @param state {throttle, boost, speed01, pitch, roll, yaw, alive, gLoad,
-   *               altitude, damage01, phase}
+  /**
+   * @param state {throttle, boost, speed01, steer, drift, alive, gLoad,
+   *               damage01, phase, accel, brake, airborne}
    */
   update(dt, state) {
     this.root.position.copy(state.position);
     this.root.quaternion.copy(state.quaternion);
 
-    // Control surfaces lag the input slightly — reads as real actuation.
-    const cb = this.controlBlend;
-    cb.pitch = damp(cb.pitch, state.pitch || 0, 11, dt);
-    cb.roll = damp(cb.roll, state.roll || 0, 11, dt);
-    cb.yaw = damp(cb.yaw, state.yaw || 0, 11, dt);
-    // Leaning is a slip, and a slipping airframe visibly drops the into-wind
-    // wing. Rotating about +Z lifts the right wing, so lean right is negative.
-    cb.lean = damp(cb.lean ?? 0, state.lean || 0, 9, dt);
-
-    /* --- attitude relative to the flight path --------------------------
-     * The physics flies the aircraft exactly along its nose, which is what
-     * makes a model look like it is being carried through the air rather
-     * than flying through it. A real wing needs an angle of attack to make
-     * lift, and needs more of it the slower it goes and the harder it pulls,
-     * so the nose rides above the flight path by a visible amount. Adding
-     * that angle back on the visual — plus the settle as the airframe takes
-     * up a G change — is the single strongest cue that it is flying.
+    /* --- what the body does on top of where the car is --------------------
+     * None of this moves the car. It is squat under power, dive under brakes,
+     * roll under lateral load and yaw into the slide — and without it the car
+     * reads as a decal being dragged along a spline rather than as three
+     * quarters of a tonne being asked to change direction.
      * ------------------------------------------------------------------ */
-    const n = state.gLoad ?? 1;
-    const v01 = clamp01(state.speed01 ?? 0.5);
-    const aoa = clamp(n * lerp(0.075, 0.016, v01), -0.06, 0.19);
-    this._gLag = damp(this._gLag ?? 1, n, 3.2, dt);
-    const settle = clamp((n - this._gLag) * 0.016, -0.035, 0.035);
-    cb.aoa = damp(cb.aoa ?? 0, aoa + settle, 7, dt);
+    const cb = this.controlBlend;
+    const l = 1 / PHYSICS.bodyTau;
+    cb.steer = damp(cb.steer ?? 0, state.steer || 0, l * 1.2, dt);
+    cb.drift = damp(cb.drift ?? 0, state.drift || 0, l, dt);
+    cb.lean = damp(cb.lean ?? 0, state.lean || 0, l * 0.9, dt);
+    // Squat and dive. Positive `accel` is gaining speed, so the nose lifts.
+    const pitchWant = clamp((state.brake || 0) * 0.8 - (state.accel || 0) * 0.55, -1, 1);
+    cb.pitch = damp(cb.pitch ?? 0, pitchWant, l * 0.8, dt);
+    // Roll follows the lateral load the tyres are actually carrying.
+    const rollWant = clamp((state.lateralG || 0) * 0.55 + cb.lean * 0.4, -1, 1);
+    cb.roll = damp(cb.roll ?? 0, rollWant, l, dt);
 
-    this.group.rotation.x = cb.aoa;
-    this.group.rotation.z = -PHYSICS.leanBank * cb.lean;
-    const a = this.surfaces;
-    if (a.ailerons.length === 2) {
-      a.ailerons[0].rotation.x = (-cb.roll * 0.45) + cb.pitch * 0.12;
-      a.ailerons[1].rotation.x = (cb.roll * 0.45) + cb.pitch * 0.12;
-    }
-    for (const e of a.elevons) e.rotation.x = -cb.pitch * 0.40;
-    for (const r of a.rudders) r.rotation.y = cb.yaw * 0.36;
+    this.group.rotation.set(
+      PHYSICS.pitchVisual * cb.pitch,
+      PHYSICS.yawVisual * cb.drift,
+      -PHYSICS.rollVisual * cb.roll,
+    );
+    // A little suspension travel, so a landing lands.
+    this.group.position.y = clamp(-(state.landing || 0) * 0.22, -0.30, 0)
+      * (state.airborne ? 0 : 1);
 
-    // Afterburners.
-    const burn = state.alive ? clamp01(state.throttle * 0.75 + (state.boost || 0) * 0.6) : 0;
+    // Exhaust plumes: idle glow under power, nitrous flame on the bottle.
+    const burn = state.alive ? clamp01((state.throttle || 0) * 0.55 + (state.boost || 0) * 0.9) : 0;
     for (const b of this.burners) b.update(dt, burn, state.boost || 0);
 
-    // Trails. Length and weight follow Mach, so the ribbons grow with real
-    // speed rather than sitting at one size the whole run — and they turn
-    // nitrous green the moment the burner lights.
+    // Exhaust trails. Length and weight follow speed, and they wash nitrous
+    // green the moment the bottle opens.
     const boost01 = clamp01(state.boost || 0);
-    const mach01 = clamp01(state.mach01 ?? state.speed01 ?? 0);
-    /* The extreme band keeps the trail growing past the point `mach01`
-     * saturates. Above Mach 25 the exhaust is the widest, brightest thing on
-     * screen apart from the world going past — which is the point. */
-    const hot = clamp01(state.machExtreme ?? 0);
+    const speed01n = clamp01(state.speed01n ?? state.speed01 ?? 0);
+    const hot = clamp01(state.speedExtreme ?? 0);
     const trailOpacity = state.alive
-      ? clamp01((state.speed01 - 0.22) * 1.5)
-        * (0.055 + mach01 * 0.075 + boost01 * 0.26 + hot * 0.20) : 0;
+      ? clamp01((state.speed01 - 0.18) * 1.6)
+        * (0.05 + speed01n * 0.07 + boost01 * 0.28 + hot * 0.20) : 0;
     for (const t of this.engineTrails) {
       this._wp.copy(t.anchor).applyQuaternion(state.quaternion).add(state.position);
       t.push(this._wp);
       t.setOpacity(damp(t.material.uniforms.uOpacity.value, trailOpacity, 6, dt));
-      t.setWidth(this.engineRadius * (0.24 + mach01 * 0.16 + boost01 * 0.34 + hot * 0.30));
+      t.setWidth(this.engineRadius * (2.2 + speed01n * 1.6 + boost01 * 3.4 + hot * 2.6));
       /* Nitrous burns green — in the CORE. The shader keeps the tint to the
-       * first fraction of the ribbon, so lighting the burner turns the flame
-       * green without painting a green stripe across the sky behind it. The
-       * core also burns hotter and further back as the reheat comes up, which
-       * is the `uHeat` term. */
+       * first fraction of the ribbon, so opening the bottle turns the flame
+       * green without painting a green stripe down the road behind it. */
       t.material.uniforms.uColor.value.lerpColors(t.baseColor, NITROUS_GREEN, boost01);
       t.material.uniforms.uHeat.value = 1 + boost01 * 1.7 + hot * 1.2;
     }
-    // Wingtip vapour appears under load or at altitude — the physical cue that
-    // the airframe is actually working.
-    // Tip vapour is a high-G phenomenon, so it should be rare and brief —
-    // it was previously on almost permanently.
-    const vapour = clamp01((Math.abs(state.gLoad || 0) - 3.4) * 0.42)
-      * clamp01((state.speed01 - 0.40) * 2);
+
+    /* --- tyre smoke --------------------------------------------------------
+     * Off the rear contact patches, and only while the tyres are genuinely
+     * sliding. A car that smokes all the time is a car that never looks like
+     * it is on the edge of anything. */
+    const slide = clamp01(state.drift || 0);
     for (const t of this.tipTrails) {
       this._wp.copy(t.anchor).applyQuaternion(state.quaternion).add(state.position);
       t.push(this._wp);
-      t.setOpacity(damp(t.material.uniforms.uOpacity.value, state.alive ? clamp01(vapour) * 0.34 : 0, 5, dt));
+      t.setOpacity(damp(t.material.uniforms.uOpacity.value,
+        state.alive ? clamp01((slide - 0.22) * 1.8) * 0.42 : 0, 6, dt));
+    }
+    if (state.alive && slide > 0.35 && !state.airborne) {
+      this.smokeTimer = (this.smokeTimer || 0) - dt;
+      if (this.smokeTimer <= 0) {
+        this.smokeTimer = lerp(0.10, 0.03, slide);
+        for (const w of this.wingTips) {
+          this._wp.copy(w).applyQuaternion(state.quaternion).add(state.position);
+          this.render.vfx.smokePuff(this._wp, 1, 1.5 + slide * 1.6, 0xd8d4cc);
+        }
+      }
     }
 
-    // Damage smoke.
+    // Damage smoke, out of the engine bay.
     if (state.alive && (state.damage01 || 0) > 0.55) {
       this.damageSmokeTimer -= dt;
       if (this.damageSmokeTimer <= 0) {
         this.damageSmokeTimer = lerp(0.16, 0.04, (state.damage01 - 0.55) / 0.45);
-        this._wp.set(0, 0, this.length * 0.3).applyQuaternion(state.quaternion).add(state.position);
-        this.render.vfx.smokePuff(this._wp, 2, 3.2, state.damage01 > 0.85 ? 0x2a2a2a : 0x6a6a6a);
+        this._wp.set(0, 0.4, this.length * 0.22).applyQuaternion(state.quaternion).add(state.position);
+        this.render.vfx.smokePuff(this._wp, 2, 1.1, state.damage01 > 0.85 ? 0x2a2a2a : 0x6a6a6a);
         if (state.damage01 > 0.85) this.render.vfx.sparkBurst(this._wp, null, 3, 0xff7a2a);
       }
     }
@@ -576,7 +590,6 @@ export class AircraftVisual {
       this.shell.visible = false;
     }
   }
-
   dispose() {
     for (const b of this.burners) b.dispose();
     for (const t of this.engineTrails) this.render.vfx.removeTrail(t);
@@ -657,86 +670,102 @@ export class Player {
     this.rightVec = new THREE.Vector3(1, 0, 0);
 
     this.applySpec(spec);
-    /** Marks rounds fired from this airframe as friendly to the combat system. */
+    /** Marks rounds fired from this car as friendly to the combat system. */
     this.isPlayerSide = true;
 
-    this.speed = PHYSICS.cruiseSpeed * 0.55;
+    /* ---- track-space state -------------------------------------------
+     * The authoritative position of the car. Everything in `position` and
+     * `quaternion` is derived from these three numbers and the road frame. */
+    this.distanceAlong = 0;      // metres along the deck
+    this.lateral = 0;            // metres across it, right positive
+    this.height = 0;             // metres above the driving surface
+    this.lateralVel = 0;         // m/s across the deck
+    this.vertVel = 0;            // m/s off it
+    this.airborne = false;
+    this.airTime = 0;
+    this.landing = 0;            // how hard the last touchdown was, 0..1
+    this.drift = 0;              // 0..1, how far past the grip limit the tyres are
+    this.driftHold = 0;          // seconds the current slide has been held
+    this.yawOffset = 0;          // rad the body is turned out of the deck line
+    this.fell = false;           // over the rail and on the way down
+
+    this.speed = 0;
     this.thrustBuild = 0;
     this.overheat = 0;           // seconds of accumulated time above the redline
-    this.throttle = 0.85;
-    this.throttleTarget = 0.85;
+    this.throttle = 0;
+    this.throttleTarget = 0;
     this.boostMeter = 100;
     this.boosting = false;
     this.boostBlend = 0;
     /** How far the Turbo Speed stage has lit, 0..1. See PHYSICS.turboSpool. */
     this.turboBlend = 0;
     this.boostCooldown = 0;
-    this.burner = 0;             // reheat spool state, 0..1
+    this.burner = 0;             // nitrous spool state, 0..1
     this.accel01 = 0;            // signed, damped: how hard speed is changing
     this.health = this.maxHealth;
     this.alive = true;
-    this.sink = 0;
     this.gLoad = 1;
-    this.loadFactor = 1;         // n — what the wing is actually pulling
-    this.rollRateActual = 0;     // rad/s, lagged behind the aileron command
-    this.aoa01 = 0;              // how close the wing is to its lift limit
+    this.lateralG = 0;           // signed, in g, across the deck — drives body roll
+    this.vertG = 1;              // what the suspension is carrying, in g
     this.stunned = 0;
     this.invulnerable = 1.5;
 
     this.powers = new PowerSystem(this);
-    this.visual = new AircraftVisual(render, spec, 2);
+    this.visual = new CarVisual(render, spec, 2);
+    /* Ride height: half the body plus a little suspension travel, so the tyres
+     * sit ON the deck rather than through it. */
+    this.rideHeight = Math.max(0.35, this.visual.groundOffset || this.visual.length * 0.14);
 
     this.pathHint = 0;
-    this.distanceAlong = 0;
     this.distanceTravelled = 0;
     this.lastCheckpointId = -1;
     this.nearMissCache = new Map();
     this.events = [];
-    this.controls = { pitch: 0, roll: 0, lean: 0, throttle: 0, brake: 0, boost: false };
-    this.smoothControls = { pitch: 0, roll: 0, lean: 0 };
-    this.slipVel = 0;            // m/s of sideways slip from the lean control
+    this.controls = { throttle: 0, brake: 0, steer: 0, lean: 0, handbrake: 0, boost: false };
+    this.smoothControls = { steer: 0, lean: 0, throttle: 0, brake: 0 };
 
     this.bankAngle = 0;
     this.pitchAngle = 0;
     this.headingDeg = 0;
     this.altitude = 0;
     this.agl = 0;
+    this.clearance = 0;          // metres of clear air under the deck
     this.terrainWarning = 0;
     this.collisionCooldown = 0;
     this.damageFlashTimer = 0;
-    this.speed01 = 0.5;
+    this.speed01 = 0;
     this.corridorOut = 0;
     this.pathOffset = 0;
     this.pathRadius = WORLD.corridorRadius;
+    this._sample = {};
   }
 
   applySpec(spec) {
     const st = spec.stats;
-    this.topSpeed = PHYSICS.maxSpeed * lerp(0.80, 1.14, st.speed);
-    this.accelPower = PHYSICS.baseThrust * lerp(0.70, 1.30, st.accel);
-    this.agility = lerp(0.66, 1.32, st.handling);
-    this.boostPower = lerp(0.78, 1.24, st.boost);
-    this.maxHealth = PHYSICS.maxHealth * lerp(0.72, 1.40, st.durability);
-    this.mass = lerp(0.8, 1.35, st.durability);
-    // A stronger airframe carries a higher structural G limit; a nimble one
-    // reaches it sooner. Both feed the same turn equation.
-    this.gStrength = lerp(0.86, 1.16, st.durability * 0.45 + st.handling * 0.55);
+    this.topSpeed = PHYSICS.maxSpeed * lerp(0.82, 1.10, st.speed);
+    this.accelPower = PHYSICS.baseThrust * lerp(0.74, 1.26, st.accel);
+    this.agility = lerp(0.70, 1.30, st.handling);
+    this.gripPower = lerp(0.78, 1.24, st.handling);
+    this.boostPower = lerp(0.80, 1.22, st.boost);
+    this.maxHealth = PHYSICS.maxHealth * lerp(0.74, 1.38, st.durability);
+    this.mass = lerp(0.82, 1.32, st.durability);
 
-    // Airframe abilities.
+    // Car abilities.
     const ab = spec.abilityKey;
     this.ability = ab;
     this.boostCapacity = ab === 'reserves' ? 130 : 100;
     this.damageScale = ab === 'ablative' ? 0.6 : 1;
     this.nearMissBonus = ab === 'predator' ? 1.4 : 1;
     this.scanRangeScale = ab === 'deepscan' ? 1.6 : 1;
-    /* Overcharge raises the reheat thrust FLOOR — the thrust left at the top
+    /* Overcharge raises the nitrous thrust FLOOR — the thrust left at the top
      * of the envelope, where it is scarcest — rather than the ceiling, which
-     * Turbo Speed already takes every airframe to. It buys you the last few
-     * Mach sooner instead of a number nothing else can reach. */
+     * Turbo Speed already takes every car to. It buys you the last 50 km/h
+     * sooner instead of a number nothing else can reach. */
     this.turboBonus = ab === 'overcharge' ? 1.35 : 1;
-    this.vectorTurn = ab === 'vector' ? 1.25 : 1;
-    // Carrier trim: a stronger, faster-settling assisted turn.
-    this.leanAssistScale = ab === 'trim' ? 1.3 : 1;
+    /** Active Aero: more grip while the bottle is open. */
+    this.aeroGrip = ab === 'aero' ? 1.25 : 1;
+    /** Snap Rotation: a harder, faster-settling drift trim. */
+    this.trimScale = ab === 'trim' ? 1.3 : 1;
     this.ramAir = ab === 'ramair';
     if (this.powers) {
       this.powers.cooldownScale = ab === 'tuning' ? 0.85 : 1;
@@ -744,18 +773,20 @@ export class Player {
     }
   }
 
-  /** Place the aircraft at a distance along the route. */
+  /** Place the car at a distance along the deck. */
   placeOnPath(distance, lateralOffset = 0, verticalOffset = 0) {
-    const s = this.world.path.sample(distance, {});
-    this.position.copy(s.pos)
-      .addScaledVector(s.right, lateralOffset)
-      .addScaledVector(s.up, verticalOffset);
-    this.prevPosition.copy(this.position);
-    const m = new THREE.Matrix4().lookAt(_v.set(0, 0, 0), s.tangent, s.up);
-    this.quaternion.setFromRotationMatrix(m);
-    this.velocity.copy(s.tangent).multiplyScalar(this.speed);
     this.distanceAlong = distance;
+    this.lateral = lateralOffset;
+    this.height = this.rideHeight + Math.max(0, verticalOffset);
+    this.lateralVel = 0;
+    this.vertVel = 0;
+    this.airborne = false;
+    this.fell = false;
+    const s = this.world.path.sample(distance, this._sample);
     this.pathHint = s.index;
+    this._composeTransform(s, 0);
+    this.prevPosition.copy(this.position);
+    this.velocity.copy(s.tangent).multiplyScalar(this.speed);
     this.visual.resetTrails();
     this.render.rig.reset();
   }
@@ -765,22 +796,27 @@ export class Player {
       this.visual.dispose();
       this.spec = spec;
       this.applySpec(spec);
-      this.visual = new AircraftVisual(this.render, spec, 2);
+      this.visual = new CarVisual(this.render, spec, 2);
+      this.rideHeight = Math.max(0.35, this.visual.groundOffset || this.visual.length * 0.14);
     }
-    // Match the rival grid's launch speed so the start is fair.
-    this.speed = PHYSICS.cruiseSpeed * 0.55;
+    // Standing start. A race that begins at cruise is a race with no launch.
+    this.speed = 0;
     this.thrustBuild = 0;
     this.overheat = 0;
-    this.throttle = this.throttleTarget = 0.85;
+    this.throttle = this.throttleTarget = 0;
     this.burner = 0;
+    this.turboBlend = 0;
     this.accel01 = 0;
-    this.loadFactor = 1;
-    this.rollRateActual = 0;
-    this.slipVel = 0;
+    this.drift = 0;
+    this.driftHold = 0;
+    this.yawOffset = 0;
+    this.lateralVel = 0;
+    this.vertVel = 0;
+    this.airTime = 0;
+    this.landing = 0;
     this.boostMeter = this.boostCapacity;
     this.health = this.maxHealth;
     this.alive = true;
-    this.sink = 0;
     this.stunned = 0;
     this.invulnerable = 1.5;
     this.distanceTravelled = 0;
@@ -793,11 +829,56 @@ export class Player {
   }
 
   /* ---------------------------------------------------------------------
-   * FLIGHT MODEL
+   * THE DRIVING MODEL
    * ------------------------------------------------------------------ */
+
+  /**
+   * Signed lateral curvature of the deck at a node, in radians per metre.
+   * Positive curves toward +right. This is the number the whole grip budget is
+   * built on: following the road at speed v costs v²κ of lateral acceleration,
+   * and the tyres only have so much.
+   */
+  _curvature(index, axis) {
+    const nodes = this.world.path.nodes;
+    const a = nodes[clamp(index, 0, nodes.length - 1)];
+    const b = nodes[clamp(index + 1, 0, nodes.length - 1)];
+    if (!a || !b || a === b) return 0;
+    const ds = Math.max(1, b.dist - a.dist);
+    return (_v3.subVectors(b.tangent, a.tangent).dot(axis)) / ds;
+  }
+
+  /** Build `position`, `quaternion` and the body axes from the track state. */
+  _composeTransform(s, dt) {
+    this.position.copy(s.pos)
+      .addScaledVector(s.right, this.lateral)
+      .addScaledVector(s.up, this.height);
+
+    /* Heading: down the deck, turned out by however sideways the car actually
+     * is (its lateral velocity against its forward speed) plus the extra angle
+     * a slide hangs out. A car that points exactly where it is going never
+     * looks like it is driving. */
+    const slip = Math.atan2(this.lateralVel, Math.max(12, this.speed));
+    const want = clamp(slip + this.drift * PHYSICS.driftYaw * Math.sign(this.lateralVel || 1), -0.9, 0.9);
+    this.yawOffset = dt > 0 ? damp(this.yawOffset, want, 9, dt) : want;
+
+    _v.copy(s.tangent).multiplyScalar(Math.cos(this.yawOffset))
+      .addScaledVector(s.right, Math.sin(this.yawOffset)).normalize();
+    // Airborne, the nose follows the actual trajectory rather than the deck.
+    if (this.airborne) {
+      _v.addScaledVector(s.up, clamp(this.vertVel / Math.max(20, this.speed), -0.5, 0.5)).normalize();
+    }
+    _m4.lookAt(_v3.set(0, 0, 0), _v, s.up);
+    this.quaternion.setFromRotationMatrix(_m4);
+    this.quaternion.normalize();
+
+    this.forward.set(0, 0, -1).applyQuaternion(this.quaternion);
+    this.upVec.set(0, 1, 0).applyQuaternion(this.quaternion);
+    this.rightVec.set(1, 0, 0).applyQuaternion(this.quaternion);
+  }
 
   update(dt, input, world, difficulty) {
     if (!this.alive) { this._updateDead(); return; }
+    if (this.fell) { this._updateFall(dt, world); return; }
     this.prevPosition.copy(this.position);
     const c = this.controls;
     Object.assign(c, input);
@@ -814,142 +895,29 @@ export class Player {
     const turbo = this.powers.isActive('turbo');
     const shield = this.powers.isActive('shield');
     const phase = this.powers.isActive('phase');
-    const powerFlight = this.powers.isActive('powerflight');
-    const maneuver = this.powers.isActive('maneuver');
+    const magLock = this.powers.isActive('powerflight');
+    const trim = this.powers.isActive('maneuver');
 
-    /* --- orientation ---------------------------------------------------
-     * A fighter is a G-command machine in pitch and a rate-command machine in
-     * roll, and both are limited by how fast it is going. That is the whole
-     * model: everything below is those two facts plus the drag they cost.
-     * ------------------------------------------------------------------ */
-    const stunScale = this.stunned > 0 ? 0.25 : 1;
+    /* --- where the deck is ---------------------------------------------- */
+    const s = world.path.sample(this.distanceAlong, this._sample);
+    this.pathHint = s.index;
+    const kLat = this._curvature(s.index, s.right);
+    const kVert = this._curvature(s.index, s.up);
+    const deckW = s.radius * WORLD.deckFraction;
+
+    /* --- pedals ---------------------------------------------------------- */
+    const stunScale = this.stunned > 0 ? 0.30 : 1;
     const sc = this.smoothControls;
-    const responsiveness = 14 * stunScale;
-    sc.pitch = damp(sc.pitch, c.pitch, responsiveness, dt);
-    sc.roll = damp(sc.roll, c.roll, responsiveness * 1.15, dt);
-    sc.lean = damp(sc.lean, c.lean, responsiveness * 0.9, dt);
+    sc.steer = damp(sc.steer, c.steer || 0, 1 / PHYSICS.steerTau, dt);
+    sc.lean = damp(sc.lean, c.lean || 0, 9, dt);
+    sc.throttle = damp(sc.throttle, c.throttle || 0, 12, dt);
+    sc.brake = damp(sc.brake, c.brake || 0, 16, dt);
 
-    this.forward.set(0, 0, -1).applyQuaternion(this.quaternion);
-    this.upVec.set(0, 1, 0).applyQuaternion(this.quaternion);
-    this.rightVec.set(1, 0, 0).applyQuaternion(this.quaternion);
-
-    const V = Math.max(45, this.speed);
-    const q01 = clamp01(V / PHYSICS.maxSpeed);          // dynamic pressure, roughly
-    // Thin air above the soft ceiling costs you control.
-    const thin = clamp01((this.position.y - WORLD.softCeiling) / 1600);
-    let authority = this.agility * stunScale * lerp(1, 0.55, thin);
-    if (turbo) authority *= 0.86 * this.vectorTurn;
-    else if (this.boosting) authority *= this.vectorTurn;
-    // Combat Maneuvers is a straight authority multiplier — the airframe does
-    // what you ask almost before you finish asking.
-    if (maneuver) authority *= 1.85;
-    if (powerFlight) authority *= 1.25;
-
-    // Pitch: the stick asks for a load factor. The wing can only deliver it if
-    // it is going fast enough — lift goes with V², so the same pull that snaps
-    // the nose round at 300 km/h barely bends it at 2000.
-    const gLimit = PHYSICS.gLimit * this.gStrength * (turbo ? 0.92 : 1)
-      * (maneuver ? 1.7 : 1) * (powerFlight ? 1.4 : 1);
-    const nAvailable = gLimit * clamp01((V / PHYSICS.cornerSpeed) ** 2);
-    // Bank alone barely turns a real aircraft — you have to pull, and a pilot
-    // holding a level turn pulls exactly n = 1/cos(bank). Trimming that in
-    // automatically is what makes banking read as "turn left/right" instead of
-    // "lean over and keep going straight", and it is the real relationship
-    // rather than a fudge.
-    // Bank angle only — not the aircraft's vertical up, which also drops in a
-    // dive and would auto-recover the nose out of one.
-    const cosBank = Math.cos(this.bankAngle || 0);
-    const levelTurnN = cosBank > 0.2 ? clamp(1 / cosBank, 1, gLimit * 0.8) : 1;
-    const nCommand = sc.pitch >= 0
-      ? Math.max(levelTurnN, 1 + sc.pitch * (gLimit - 1))
-      : 1 + sc.pitch * (1 + PHYSICS.gLimitNeg);
-    this.loadFactor = damp(this.loadFactor,
-      clamp(nCommand, -PHYSICS.gLimitNeg, Math.min(gLimit, nAvailable)),
-      1 / (PHYSICS.pitchTau * (maneuver ? 0.42 : 1)), dt);
-    // q = G(n − upY)/V. With the stick centred in level flight n = 1 and
-    // upY = 1, so the nose holds; roll away from level and it starts to fall.
-    const pitchRate = PHYSICS.flightG * (this.loadFactor - this.upVec.y) / V * authority;
-    // Published so the manoeuvre tracker can integrate a loop from what the
-    // airframe actually did rather than from how long a key was held.
-    this.pitchRateActual = pitchRate;
-
-    // Roll: ailerons bite hardest in the middle of the band — mushy when slow,
-    // stiff against the airflow when very fast — and a loaded wing rolls slower.
-    const rollAuth = authority * lerp(0.5, 1, clamp01(V / 175)) * lerp(1, 0.66, q01 ** 1.6)
-      * lerp(1, 0.72, clamp01(Math.abs(this.loadFactor) / gLimit));
-
-    /* --- lean assist ------------------------------------------------------
-     * While A or D is held the assist flies bank as a target ANGLE rather than
-     * a rate, so it settles where you asked instead of rolling forever.
-     *
-     * It does nothing at all once you let go. That matters: an assist that
-     * keeps running with the stick centred is an auto-leveller by another
-     * name, quietly rolling the wings back to horizontal behind the pilot's
-     * back. The airframe holds whatever bank it is left in — come out of a
-     * barrel roll inverted and you stay inverted until Q or E rolls you out.
-     *
-     * Sign: bankAngle = atan2(right.y, up.y), so banked-right is NEGATIVE,
-     * while a positive roll rate rolls the right wing down and therefore
-     * *decreases* bankAngle. The error term is (current − target), not the
-     * other way round — inverted, the assist accelerates away from the angle
-     * it is meant to hold and ends up flying the aircraft onto its back.
-     * -------------------------------------------------------------------- */
-    const manual = clamp01(Math.abs(sc.roll) * 2.2);
-    const leanHeld = clamp01((Math.abs(sc.lean) - 0.04) * 8);
-    const bankTarget = -PHYSICS.leanAssistBank * sc.lean * this.leanAssistScale;
-    const assistRoll = clamp(((this.bankAngle || 0) - bankTarget) * 2.6 * this.leanAssistScale,
-      -PHYSICS.rollRate, PHYSICS.rollRate) * rollAuth * (1 - manual) * leanHeld;
-
-    this.rollRateActual = damp(this.rollRateActual,
-      PHYSICS.rollRate * rollAuth * sc.roll + assistRoll,
-      1 / (PHYSICS.rollTau * (maneuver ? 0.5 : 1)), dt);
-    const rollRate = this.rollRateActual;
-
-    // Lean (A/D) is the assisted turn. Holding it rolls the airframe into a
-    // bank for you, holds that bank, and lets the level-turn trim above do the
-    // pulling — so a clean turn is one key rather than bank-then-pull-then-
-    // catch-it. It also slips slightly, which is what lets you shift across a
-    // gate you are already lined up on. Q/E remain the raw bank axis for
-    // anyone who would rather fly it themselves; the assist steps aside the
-    // moment they are touched.
-    const leanAuth = authority * lerp(1, 0.42, q01 ** 1.2);
-    const yawRate = -PHYSICS.leanYaw * leanAuth * sc.lean * (1 + PHYSICS.leanAssistTurn)
-      + rollRate * PHYSICS.adverseYaw * (1 - clamp01(Math.abs(sc.lean)));
-    this.slipVel = damp(this.slipVel, PHYSICS.leanSpeed * leanAuth * sc.lean, 3.4, dt);
-
-    // Positive rotation about the nose axis rolls the right wing down, so D
-    // (roll = +1) must apply a positive angle. This was negated.
-    _q.setFromAxisAngle(this.rightVec, pitchRate * dt);
-    this.quaternion.premultiply(_q);
-    _q.setFromAxisAngle(this.forward, rollRate * dt);
-    this.quaternion.premultiply(_q);
-    _q.setFromAxisAngle(this.upVec, yawRate * dt);
-    this.quaternion.premultiply(_q);
-
-    /* --- no auto-level ----------------------------------------------------
-     * The airframe holds whatever attitude it is left in. There is no assist
-     * quietly rolling the wings back to horizontal behind the pilot's back:
-     * bank into a turn and it stays banked, come out of a barrel roll inverted
-     * and it stays inverted until Q or E is used to roll out. The lean assist
-     * (A/D) still flies a bank angle for you while you hold it, and unwinds
-     * that same bank when you release — but that is a control you are asking
-     * for, not a correction happening to you. */
-    this.quaternion.normalize();
-
-    this.forward.set(0, 0, -1).applyQuaternion(this.quaternion);
-    this.upVec.set(0, 1, 0).applyQuaternion(this.quaternion);
-    this.rightVec.set(1, 0, 0).applyQuaternion(this.quaternion);
-
-    /* --- engine and energy ----------------------------------------------
-     * Thrust does not appear the instant you ask for it: the core spools, and
-     * reheat lights a beat later. That lag is most of why a real jet feels
-     * heavy, and it is what makes the boost button worth timing.
-     * ------------------------------------------------------------------ */
-    this.throttleTarget = clamp01(0.82 + c.throttle * 0.18 + Math.max(0, c.pitch) * 0.10
-      - Math.max(0, -c.pitch) * 0.22 - c.brake * 0.75);
+    this.throttleTarget = clamp01(sc.throttle - sc.brake * 0.9);
     this.throttle = damp(this.throttle, this.throttleTarget,
       1 / (this.throttleTarget > this.throttle ? PHYSICS.spoolUp : PHYSICS.spoolDown), dt);
 
+    /* --- nitrous ---------------------------------------------------------- */
     this.boostCooldown = Math.max(0, this.boostCooldown - dt);
     const wantBoost = c.boost && this.boostMeter > 1 && !this.stunned;
     this.boosting = wantBoost;
@@ -957,156 +925,244 @@ export class Player {
       this.boostMeter = Math.max(0, this.boostMeter - PHYSICS.boostDrain * dt);
       this.boostCooldown = PHYSICS.boostRegenDelay;
     } else if (this.boostCooldown <= 0) {
-      const regenBonus = (this.ramAir && this.speed > PHYSICS.maxSpeed * 0.78) ? 1.35 : 1;
+      // Ram Intake: the bottle refills faster once the car is genuinely moving.
+      const regenBonus = (this.ramAir && this.speed > SPEED.ms(300)) ? 1.35 : 1;
       this.boostMeter = Math.min(this.boostCapacity, this.boostMeter + PHYSICS.boostRegen * regenBonus * dt);
     }
-    // Reheat lights fast and dies fast, but never instantly.
     this.burner = damp(this.burner, wantBoost ? 1 : 0, wantBoost ? 1 / PHYSICS.burnerLight : 4.5, dt);
-    /* The turbo stage LIGHTS, it does not switch on. Pressing NUM 2 used to
-     * put the whole extra stage into the thrust equation on that single frame,
-     * which is most of why the aircraft appeared to teleport to its ceiling. */
+    /* The Turbo stage LIGHTS, it does not switch on. Pressing NUM 2 used to
+     * put the whole extra stage into the equation on that single frame, which
+     * is most of why the car appeared to teleport to its ceiling. */
     this.turboBlend = damp(this.turboBlend, turbo ? 1 : 0,
       1 / (turbo ? PHYSICS.turboSpool : 1.2), dt);
     this.boostBlend = damp(this.boostBlend, this.burner * 0.7 + this.turboBlend * 0.3, 5, dt);
 
-    /* Speed ceiling. The dry number is the airframe's own and nitrous adds a
-     * margin on top of it. Turbo Speed goes to the GAME's ceiling — Mach 30 —
-     * whatever the airframe: that is what the power is for, and the airframes
-     * still differ in their dry and nitrous ceilings and in how fast they get
-     * anywhere. */
+    /* --- the speed ceiling ----------------------------------------------
+     * Dry is the car's own. Nitrous adds a margin on top of it. Turbo alone is
+     * worth `turboSoloMargin` of that margin. The 500 ceiling belongs to the
+     * two of them together, in proportion to how fully each is lit — so a
+     * stage still spooling is a ceiling still climbing. */
     const scale = this.topSpeed / PHYSICS.maxSpeed;
     const margin = PHYSICS.boostSpeed - PHYSICS.maxSpeed;
-    /* --- the combined stage ------------------------------------------------
-     * How fully BOTH stages are lit, as one number. Turbo used to open the
-     * ceiling to Mach 30 on its own the instant it was pressed, which made the
-     * spacebar irrelevant at the top of the envelope and the top of the
-     * envelope a button rather than a commitment. Now each stage is worth its
-     * own margin alone, and the last stretch to Mach 30 belongs to the two of
-     * them together — in proportion to how fully each is in, so a stage still
-     * spooling is a ceiling still climbing. */
     const combo = this.burner * this.turboBlend;
     let cap = this.topSpeed;
     if (this.boosting) cap = (PHYSICS.maxSpeed + margin * 0.94) * scale;
     if (turbo) cap = Math.max(cap, (PHYSICS.maxSpeed + margin * PHYSICS.turboSoloMargin) * scale);
-    if (turbo && this.boosting) cap = lerp(cap, MACH.maxMs, combo);
-    cap *= lerp(1, 0.88, thin);
+    if (turbo && this.boosting) cap = lerp(cap, SPEED.maxMs, combo);
 
     /* --- sustained-throttle build ----------------------------------------
-     * Holding military power charges the build; easing off bleeds it away
-     * much faster than it charged. The effect is that speed is something the
-     * aircraft works up to over distance rather than something the throttle
-     * switches on, and that backing off in a turn genuinely costs you. */
+     * Holding it flat charges the build; lifting bleeds it away much faster
+     * than it charged. Speed is something the car works up to over distance
+     * rather than something the throttle switches on, and backing off for a
+     * corner genuinely costs you on the way out. */
     const holding = this.throttle > 0.86 && !c.brake ? 1 : 0;
     this.thrustBuild = clamp01(this.thrustBuild + (holding
       ? dt / PHYSICS.thrustBuildTime
       : -dt / PHYSICS.thrustBuildDecay));
     const build = lerp(PHYSICS.thrustBuildLow, PHYSICS.thrustBuildHigh, this.thrustBuild);
 
-    let thrust = this.accelPower * this.throttle * build;
+    let thrust = this.accelPower * this.throttle * build * stunScale;
 
-    /* --- reheat, with a thrust lapse ---------------------------------------
-     * Reheat thrust falls away as the airframe closes on its own ceiling,
-     * toward `reheatLapseFloor` of its full value. That single term is what
-     * turns "press boost, arrive at top speed" into an acceleration you can
-     * feel: the first half of the range comes in a couple of seconds and the
-     * last tenth takes as long again, which is how a jet actually approaches
-     * the top of its envelope. The floor keeps the ceiling reachable rather
-     * than asymptotic — a top speed you cannot touch is a lie.
-     *
-     * Overcharge raises the floor rather than the ceiling: Turbo already takes
-     * every airframe to Mach 30, so the ability that used to add 12% to a
-     * ceiling now buys thrust where thrust is scarcest, and gets you there
-     * sooner instead. */
+    /* --- nitrous, with a thrust lapse -------------------------------------
+     * Nitrous thrust falls away as the car closes on its own ceiling, toward
+     * `reheatLapseFloor` of its full value. That single term is what turns
+     * "press boost, arrive at top speed" into an acceleration you can feel:
+     * the first half of the range comes in a couple of seconds and the last
+     * tenth takes as long again. The floor keeps the ceiling REACHABLE rather
+     * than asymptotic — a top speed you cannot touch is a lie. */
     const floor = Math.min(1, PHYSICS.reheatLapseFloor * this.turboBonus
       * lerp(1, PHYSICS.comboLapse, combo));
     const lapse = lerp(1, floor,
       Math.pow(clamp01(this.speed / Math.max(1, cap)), PHYSICS.reheatLapsePower));
-    /* Both stages lit is worth more than the sum of the two: `comboThrust` is
-     * the gear that only exists when nitrous and Turbo are burning together,
-     * and it is what makes the run to Mach 30 a run rather than a wait. */
     const stage = this.burner * build + this.turboBlend * PHYSICS.turboThrust
       + combo * PHYSICS.comboThrust;
     thrust += PHYSICS.boostAccel * this.boostPower * stage * lapse;
-    // Gravity along the flight path: a dive is free speed, a climb costs it.
-    // Power Flight all but cancels it, which is what makes it a save button.
-    thrust += -this.forward.y * PHYSICS.pathGravity * (powerFlight ? 0.15 : 1);
-    // Parasitic drag goes with V², induced drag with n²/V. Holding a hard turn
-    // therefore costs energy exactly where a real one does — and the harder you
-    // pull the more it costs, which is what makes the racing line matter.
-    const parasitic = PHYSICS.dragCoefficient * this.speed * this.speed
-      * (1 + c.brake * 3.2 + Math.abs(sc.roll) * 0.14);
-    // Power Flight is exactly that: the wing stops charging you for lift.
-    const induced = powerFlight ? 0 : PHYSICS.inducedDrag * this.loadFactor * this.loadFactor / V;
+
+    /* Gravity along the deck. A drop is free speed and a lift hill costs it,
+     * and on a rollercoaster that is not a detail — it is the ride. Mag-Lock
+     * all but cancels it, which is what makes it a save button. */
+    thrust += -s.tangent.y * PHYSICS.pathGravity * (magLock ? 0.20 : 1);
+
+    // Brakes, rolling resistance and v² drag.
+    const brakeInput = clamp01(sc.brake + (c.handbrake || 0) * 0.55);
+    const drag = PHYSICS.dragCoefficient * this.speed * this.speed
+      + PHYSICS.rollingDrag * (this.airborne ? 0.12 : 1)
+      + brakeInput * PHYSICS.brakeForce * (this.airborne ? 0.05 : 1);
+    // A slide scrubs speed. That is what makes a drift a decision.
+    const scrub = this.drift * PHYSICS.driftBleed * this.speed;
     const wasSpeed = this.speed;
-    this.speed += (thrust - parasitic - induced) * dt;
+    this.speed += (thrust - drag - scrub) * dt;
     if (this.speed > cap) this.speed = damp(this.speed, cap, 2.4, dt);
-    // MACH.max is the hard ceiling for every airframe in the game.
-    this.speed = clamp(this.speed, PHYSICS.minSpeed * 0.55, MACH.maxMs);
-    /* --- how hard the airframe is gaining or losing speed -------------------
-     * Presentation only, and it exists because the engine note used to track
-     * SPEED alone: at a steady Mach 20 and while clawing up to it the aircraft
-     * sounded identical, so there was no audible difference between working
-     * for speed and having it. Signed, damped, and normalised against a
-     * reference acceleration so both the load-up and the airbrake read.
-     * -------------------------------------------------------------------- */
+    // Held brake at a standstill backs the car off a barrier rather than
+    // leaving it stuck against one.
+    const floorSpeed = brakeInput > 0.5 ? -7 : 0;
+    this.speed = clamp(this.speed, floorSpeed, SPEED.maxMs);
+
     const dv = (this.speed - wasSpeed) / Math.max(1e-4, dt);
     this.accel01 = damp(this.accel01, clamp(dv / PHYSICS.accelRef, -1, 1), 3.5, dt);
 
-    /* --- integrate ------------------------------------------------------ */
-    // Below the speed at which the wing can hold 1 g the airframe simply mushes.
-    this.sink = damp(this.sink, powerFlight ? 0 : clamp01(1 - nAvailable) * PHYSICS.stallSink, 2.0, dt);
-    this.velocity.copy(this.forward).multiplyScalar(this.speed);
-    this.velocity.addScaledVector(this.rightVec, this.slipVel);
-    this.velocity.y -= this.sink;
+    /* --- grip, and losing it ---------------------------------------------
+     * The whole cornering model, in eight lines.
+     *
+     * `aExt` is what the car feels sideways without doing anything: the
+     * centrifugal push of following a curved deck, plus whatever component of
+     * gravity is running across a banked one. `aWant` is what the driver is
+     * asking for, plus the self-centring that stops the car wandering. The
+     * tyres have to make up the difference, and they can only supply `grip` —
+     * ask for more and the shortfall is a slide.
+     * ------------------------------------------------------------------ */
+    const v2 = this.speed * this.speed;
+    const aExt = -v2 * kLat - PHYSICS.gravity * s.right.y;
+    const steerAuth = this.agility * stunScale
+      * lerp(1, PHYSICS.steerSpeedFalloff, clamp01(this.speed / PHYSICS.maxSpeed))
+      * (trim ? 1.9 * this.trimScale : 1) * (turbo ? 0.80 : 1)
+      * (this.airborne ? PHYSICS.airControl : 1);
+    const aWant = sc.steer * PHYSICS.steerAccel * steerAuth
+      + sc.lean * PHYSICS.steerAccel * 0.35 * steerAuth
+      - this.lateralVel * PHYSICS.lateralDamp;
 
-    // Wind + turbulence (world.turbulence already folds in difficulty).
-    const turb = world.turbulence;
-    if (world.windVec) this.velocity.addScaledVector(world.windVec, 0.22);
-    if (turb > 0.01 && !this.stunned) {
-      const t = performance.now() * 0.001;
-      const jx = Math.sin(t * 7.3) * Math.sin(t * 2.1);
-      const jy = Math.sin(t * 5.7 + 1.3) * Math.sin(t * 3.3);
-      _q.setFromAxisAngle(this.rightVec, jy * turb * 0.30 * dt);
-      this.quaternion.premultiply(_q);
-      _q.setFromAxisAngle(this.forward, jx * turb * 0.55 * dt);
-      this.quaternion.premultiply(_q);
-      this.velocity.y += jy * turb * 12;
+    const weatherGrip = (WEATHER[world.weatherId]?.grip ?? 1)
+      * (world.biome?.coaster?.grip ?? 1);
+    let grip = PHYSICS.gripBase * this.gripPower * weatherGrip
+      * (difficulty?.gripBonus ?? 1)
+      * (this.boosting ? this.aeroGrip : 1)
+      * (trim ? 1.8 * this.trimScale : 1)
+      * (magLock ? 2.6 : 1)
+      * (this.airborne ? 0.05 : 1);
+    // The handbrake is a grip switch, and that is the entire point of it.
+    if (c.handbrake) grip *= 0.34;
+    // Downforce: the faster it goes the harder the aero presses it down.
+    grip *= 1 + clamp01(this.speed / PHYSICS.maxSpeed) * 0.55;
+
+    let aTyre = aWant - aExt;
+    let slide = 0;
+    if (Math.abs(aTyre) > grip) {
+      slide = (Math.abs(aTyre) - grip) / Math.max(1, grip);
+      aTyre = Math.sign(aTyre) * grip;
+    }
+    const aNet = aExt + aTyre;
+    this.lateralVel = clamp(this.lateralVel + aNet * dt, -PHYSICS.steerMax, PHYSICS.steerMax);
+    this.lateral += this.lateralVel * dt;
+    this.lateralG = clamp(aTyre / PHYSICS.gravity, -4, 4);
+
+    /* Drift bookkeeping: how far past the limit, how long it has been held,
+     * and one banked drift on the exit when a long one is finally caught. */
+    const wasDrift = this.drift;
+    this.drift = damp(this.drift, clamp01(slide * 0.55 + (c.handbrake ? 0.45 : 0)), 8, dt);
+    if (this.drift > 0.30 && !this.airborne) {
+      this.driftHold += dt;
+      if (wasDrift <= 0.30) this.events.push({ type: 'driftStart' });
+    } else if (this.driftHold > 0) {
+      if (this.driftHold > 0.9) {
+        this.events.push({ type: 'drift', seconds: this.driftHold });
+      }
+      this.driftHold = 0;
     }
 
-    this.position.addScaledVector(this.velocity, dt);
-    this.distanceTravelled += this.velocity.length() * dt;
+    /* --- leaving the deck ------------------------------------------------
+     * Vertical curvature is what throws the car off a crest: a road curving
+     * downward under you subtracts from whatever is holding you on, and past a
+     * point there is nothing left. Mag-Lock puts it all back, which is why it
+     * is the power you reach for when a line has gone wrong. */
+    const holdDown = (PHYSICS.deckGravity * (magLock ? 3.2 : 0.62))
+      + PHYSICS.gravity * s.up.y;
+    const aVert = -holdDown - v2 * kVert;
+    this.vertG = clamp(-aVert / PHYSICS.gravity, -4, 8);
+    this.vertVel += aVert * dt;
+    this.height += this.vertVel * dt;
+    if (this.height <= this.rideHeight) {
+      if (this.airborne) {
+        const impact = Math.abs(this.vertVel);
+        this.landing = clamp01(impact / PHYSICS.landingHarsh);
+        if (this.airTime > 0.35) {
+          this.events.push({ type: 'landed', airTime: this.airTime, harsh: this.landing });
+          if (this.landing > 0.85) {
+            this.applyDamage(6 + this.landing * 14, 'landing');
+            this.render.rig.addShake(0.5 + this.landing * 0.5, 26);
+            this.speed *= 0.90;
+          }
+        }
+        this.airborne = false;
+        this.airTime = 0;
+      }
+      this.height = this.rideHeight;
+      this.vertVel = Math.max(0, this.vertVel);
+      this.landing = damp(this.landing, 0, 4, dt);
+    } else {
+      if (!this.airborne && this.height > this.rideHeight + 0.25) {
+        this.airborne = true;
+        this.events.push({ type: 'airborne' });
+      }
+      if (this.airborne) this.airTime += dt;
+    }
 
-    /* --- world coupling -------------------------------------------------- */
-    const proj = world.path.project(this.position, this.pathHint, 30);
-    this.pathHint = proj.nodeIndex;
-    this.distanceAlong = proj.along;
-    this.pathOffset = proj.offset;
-    this.pathOffsetLateral = proj.lateral;
-    this.pathOffsetVertical = proj.vertical;
-    this.pathRadius = proj.radius;
-    this.corridorOut = proj.offset / Math.max(1, proj.radius);
+    /* --- over the rail ---------------------------------------------------
+     * The one failure state that only exists because the road is in the sky.
+     * Past the shoulder plus the run-off there is nothing under the car, and
+     * everything below is a very long way down. */
+    const edge = s.radius + WORLD.runoff;
+    if (Math.abs(this.lateral) > edge) {
+      this._leaveRoad(s);
+      return;
+    }
+    // Inside the shoulder, the rail itself pushes back rather than letting the
+    // car sit on top of it.
+    if (Math.abs(this.lateral) > s.radius - 0.4) {
+      const over = Math.abs(this.lateral) - (s.radius - 0.4);
+      this.lateralVel -= Math.sign(this.lateral) * over * 46 * dt;
+      if (this.collisionCooldown <= 0 && over > 0.8) {
+        this.collisionCooldown = 0.25;
+        this.speed *= 0.94;
+        this.applyDamage(4 * (difficulty?.damageScale ?? 1) * this.damageScale, 'barrier');
+        this.render.vfx.sparkBurst(this.position, this.forward, 16, 0xffcc66);
+        this.render.rig.addShake(0.35, 30);
+        this.events.push({ type: 'railScrape' });
+      }
+    }
+
+    /* --- advance along the deck ------------------------------------------ */
+    this.distanceAlong += this.speed * dt;
+    if (this.distanceAlong < 0) this.distanceAlong = 0;
+    const travelled = Math.hypot(this.speed, this.lateralVel) * dt;
+    this.distanceTravelled += travelled;
+
+    /* --- weather shove ---------------------------------------------------
+     * Crosswind on an exposed span. Nothing dramatic, but on a narrow deck in
+     * a storm it is the difference between the middle of the road and the
+     * rail — and it is why the wet venue is the hard one. */
+    const turb = world.turbulence;
+    if (turb > 0.01 && !this.airborne) {
+      const t = performance.now() * 0.001;
+      const gust = Math.sin(t * 1.7) * Math.sin(t * 0.53) + Math.sin(t * 3.9) * 0.35;
+      this.lateralVel += gust * turb * 5.2 * dt;
+    }
+
+    /* --- compose the world transform ------------------------------------- */
+    this._composeTransform(s, dt);
+    this.velocity.copy(s.tangent).multiplyScalar(this.speed)
+      .addScaledVector(s.right, this.lateralVel)
+      .addScaledVector(s.up, this.vertVel);
+
+    /* --- readouts --------------------------------------------------------- */
+    this.pathOffset = Math.abs(this.lateral);
+    this.pathOffsetLateral = this.lateral;
+    this.pathOffsetVertical = this.height;
+    this.pathRadius = s.radius;
+    this.corridorOut = this.pathOffset / Math.max(1, deckW);
 
     const ground = world.terrainHeight(this.position.x, this.position.z);
     this.altitude = this.position.y;
     this.agl = this.position.y - ground;
-    this.terrainWarning = clamp01(1 - this.agl / 220);
+    this.clearance = this.agl;
+    this.terrainWarning = clamp01(1 - this.agl / 90);
 
-    // Ceiling / floor handling.
-    if (this.position.y > WORLD.maxAltitude) {
-      this.position.y = WORLD.maxAltitude;
-      this.velocity.y = Math.min(0, this.velocity.y);
-    }
-    if (this.agl < 6) this._groundStrike(ground);
-
-    /* --- orientation readouts -------------------------------------------- */
     this.bankAngle = Math.atan2(this.rightVec.y, this.upVec.y);
     this.pitchAngle = Math.asin(clamp(this.forward.y, -1, 1));
     this.headingDeg = (Math.atan2(this.forward.x, this.forward.z) * 180 / Math.PI + 360) % 360;
-    // The G-meter shows the real, unitless load factor the wing is pulling.
-    this.gLoad = this.loadFactor;
-    this.aoa01 = clamp01(Math.abs(this.loadFactor) / Math.max(1e-3, nAvailable));
+    // The G-meter shows what the suspension is carrying plus the side load.
+    this.gLoad = Math.hypot(this.vertG, this.lateralG);
 
-    /* --- collisions, rings, checkpoints ----------------------------------- */
+    /* --- collisions, gates, checkpoints ----------------------------------- */
     this.collisionCooldown = Math.max(0, this.collisionCooldown - dt);
     this.invulnerable = Math.max(0, this.invulnerable - dt);
     this.stunned = Math.max(0, this.stunned - dt);
@@ -1115,41 +1171,93 @@ export class Player {
     this._checkCheckpoints(world);
 
     /* --- visual ----------------------------------------------------------- */
-    this.speed01 = clamp01((this.speed - PHYSICS.minSpeed) / (this.topSpeed - PHYSICS.minSpeed));
+    this.speed01 = clamp01(this.speed / this.topSpeed);
     this.visual.update(dt, {
       position: this.position, quaternion: this.quaternion,
       throttle: this.throttle, boost: this.boostBlend, speed01: this.speed01,
-      mach01: this.mach01, machExtreme: this.machExtreme,
-      pitch: sc.pitch, roll: sc.roll, yaw: sc.lean, lean: sc.lean, alive: true,
-      gLoad: this.gLoad, altitude: this.altitude,
-      damage01: 1 - this.health / this.maxHealth,
-      phase, shield, turbo, powerFlight,
+      speed01n: this.speed01n, speedExtreme: this.speedExtreme,
+      steer: sc.steer, lean: sc.lean, drift: this.drift, alive: true,
+      accel: clamp(this.accel01, 0, 1), brake: brakeInput,
+      lateralG: this.lateralG / 3, airborne: this.airborne, landing: this.landing,
+      gLoad: this.gLoad, damage01: 1 - this.health / this.maxHealth,
+      phase, shield, turbo, powerFlight: magLock,
     });
 
-    this.powerFlightActive = powerFlight;
+    this.powerFlightActive = magLock;
     this.shieldActive = shield;
     this.phaseActive = phase;
-    this.maneuverActive = maneuver;
+    this.maneuverActive = trim;
     this.turboActive = turbo;
 
     this._sanitise();
   }
 
   /**
-   * Last line of defence for the flight state.
+   * Over the rail.
+   *
+   * The car stops being a track-space object and becomes a world-space one:
+   * real gravity, no grip, no steering, and a terrain surface a long way
+   * underneath. There is no recovery from this — the run ends when it lands —
+   * and that is exactly the weight the drop off a sky road should carry.
+   */
+  _leaveRoad(s) {
+    if (this.fell) return;
+    this.fell = true;
+    this.airborne = true;
+    this.velocity.copy(s.tangent).multiplyScalar(this.speed)
+      .addScaledVector(s.right, this.lateralVel + Math.sign(this.lateral) * 6)
+      .addScaledVector(s.up, this.vertVel + 2);
+    this.render.rig.addShake(0.9, 18);
+    this.events.push({ type: 'offRoad' });
+  }
+
+  /** Free fall after leaving the deck, until the ground arrives. */
+  _updateFall(dt, world) {
+    this.prevPosition.copy(this.position);
+    this.velocity.y -= PHYSICS.gravity * dt;
+    this.position.addScaledVector(this.velocity, dt);
+    this.speed = Math.max(0, this.speed - 6 * dt);
+    // Tumble on the way down.
+    _q.setFromAxisAngle(_tumble.set(0.3, 0.6, 0.2).normalize(), 2.4 * dt);
+    this.quaternion.premultiply(_q).normalize();
+    this.forward.set(0, 0, -1).applyQuaternion(this.quaternion);
+    this.upVec.set(0, 1, 0).applyQuaternion(this.quaternion);
+    this.rightVec.set(1, 0, 0).applyQuaternion(this.quaternion);
+
+    const ground = world.terrainHeight(this.position.x, this.position.z);
+    this.altitude = this.position.y;
+    this.agl = this.position.y - ground;
+    this.terrainWarning = 1;
+    this.visual.update(dt, {
+      position: this.position, quaternion: this.quaternion,
+      throttle: 0, boost: 0, speed01: 0, speed01n: 0, speedExtreme: 0,
+      steer: 0, lean: 0, drift: 0, alive: true, accel: 0, brake: 0,
+      lateralG: 0, airborne: true, landing: 0, gLoad: 0,
+      damage01: 1 - this.health / this.maxHealth,
+    });
+    if (this.agl <= 2) {
+      this.position.y = ground;
+      this.destroy('fell');
+    }
+    this._sanitise();
+  }
+
+  /**
+   * Last line of defence for the driving state.
    *
    * A single non-finite number anywhere in the physics would otherwise
-   * propagate into the route projection, the AI (which reads the player's
+   * propagate into the track projection, the AI (which reads the player's
    * distance for rubber-banding) and the renderer, turning one bad frame into
-   * a dead run. Keep a rolling snapshot of the last good transform and roll
-   * back to it instead, reporting once so the cause is still visible.
+   * a dead run. Keep a rolling snapshot of the last good state and roll back
+   * to it instead, reporting once so the cause is still visible.
    */
   _sanitise() {
     const p = this.position, q = this.quaternion, v = this.velocity;
     const ok = Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z)
       && Number.isFinite(q.x) && Number.isFinite(q.y) && Number.isFinite(q.z) && Number.isFinite(q.w)
       && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)
-      && Number.isFinite(this.speed) && Number.isFinite(this.distanceAlong);
+      && Number.isFinite(this.speed) && Number.isFinite(this.distanceAlong)
+      && Number.isFinite(this.lateral) && Number.isFinite(this.height);
 
     if (ok) {
       if (!this._safe) this._safe = { pos: new THREE.Vector3(), quat: new THREE.Quaternion() };
@@ -1157,17 +1265,20 @@ export class Player {
       this._safe.quat.copy(q);
       this._safe.speed = this.speed;
       this._safe.distance = this.distanceAlong;
+      this._safe.lateral = this.lateral;
+      this._safe.height = this.height;
       return false;
     }
 
     if (!this._nanReported) {
       this._nanReported = true;
-      console.warn('[Player] non-finite flight state recovered', {
+      console.warn('[Player] non-finite driving state recovered', {
         position: [p.x, p.y, p.z],
         quaternion: [q.x, q.y, q.z, q.w],
         velocity: [v.x, v.y, v.z],
-        speed: this.speed, sink: this.sink, throttle: this.throttle,
-        distanceAlong: this.distanceAlong, pathHint: this.pathHint,
+        speed: this.speed, throttle: this.throttle,
+        distanceAlong: this.distanceAlong, lateral: this.lateral, height: this.height,
+        pathHint: this.pathHint,
         controls: { ...this.smoothControls },
         agl: this.agl, altitude: this.altitude, health: this.health,
       });
@@ -1177,63 +1288,48 @@ export class Player {
       q.copy(this._safe.quat);
       this.speed = this._safe.speed;
       this.distanceAlong = this._safe.distance;
+      this.lateral = this._safe.lateral;
+      this.height = this._safe.height;
     } else {
-      p.set(0, 1000, 0);
-      q.identity();
       this.speed = PHYSICS.cruiseSpeed;
       this.distanceAlong = 0;
+      this.lateral = 0;
+      this.height = this.rideHeight;
+      p.set(0, 1000, 0);
+      q.identity();
     }
     this.prevPosition.copy(p);
     this.velocity.set(0, 0, -1).applyQuaternion(q).multiplyScalar(this.speed);
-    this.sink = 0;
-    this.loadFactor = 1;
-    this.rollRateActual = 0;
-    this.slipVel = 0;
-    this.smoothControls.pitch = this.smoothControls.roll = this.smoothControls.lean = 0;
+    this.lateralVel = 0;
+    this.vertVel = 0;
+    this.drift = 0;
+    this.yawOffset = 0;
+    this.smoothControls.steer = this.smoothControls.lean = 0;
     return true;
   }
 
   _updateDead() {
-    // Nothing to simulate — the aircraft is already gone and the results
-    // screen is up. The position is kept so the results camera has a subject.
+    // Nothing to simulate — the car is already gone and the results screen is
+    // up. The position is kept so the results camera has a subject.
     this.speed = 0;
   }
 
-  _groundStrike(ground) {
-    if (this.invulnerable > 0 || this.shieldActive) {
-      this.position.y = ground + 18;
-      this.velocity.y = Math.abs(this.velocity.y) * 0.5 + 30;
-      return;
-    }
-    const impactSpeed = Math.max(0, -this.velocity.y) + this.speed * 0.35;
-    const dmg = clamp(impactSpeed * 0.45, 18, 200);
-    this.position.y = ground + 12;
-    this.velocity.y = Math.abs(this.velocity.y) * 0.35 + 24;
-    this.speed *= 0.62;
-    this.applyDamage(dmg, 'terrain');
-    this.render.vfx.explode(this.position, 9, 0xffb060);
-    this.render.rig.addShake(0.8, 30);
-    this.stunned = 0.6;
-  }
-
   _checkColliders(dt, world, phase, shield, difficulty) {
-    const near = world.queryColliders(this.position, 420);
-    const myR = this.visual.span * 0.42;
+    const near = world.queryColliders(this.position, 60);
+    const myR = Math.max(1.0, this.visual.span * 0.42);
     const segStart = this._segStart || (this._segStart = new THREE.Vector3());
     const segDir = this._segDir || (this._segDir = new THREE.Vector3());
     segStart.copy(this.prevPosition);
-    // Dedicated vectors, not the shared module scratch: _impact() moves the
-    // aircraft and reuses _v, which would corrupt the sweep for every
-    // remaining collider in this frame's list.
+    /* Dedicated vectors, not the shared module scratch: _impact() reuses _v,
+     * which would corrupt the sweep for every remaining collider this frame. */
     segDir.subVectors(this.position, segStart);
     const segLen = segDir.length();
     if (segLen > 0.0001) segDir.divideScalar(segLen);
 
     for (const cbox of near) {
       /* Narrow phase against the collider's real shape, not its bounding
-       * sphere. An arch, a gateway or the plaza between a twin-tower pair is
-       * open air the aircraft is entitled to fly through, and only actually
-       * touching the structure is a hit. */
+       * sphere. A gantry is something you drive under and a tower pair has a
+       * plaza between them; only actually touching the structure is a hit. */
       const t = sweepCollider(cbox, segStart, segDir, segLen, myR, _v3);
       if (t >= 0) {
         if (phase && cbox.soft) continue;
@@ -1244,57 +1340,67 @@ export class Player {
       // Near miss — scored once per obstacle, and only when genuinely close.
       _v3.copy(segStart).addScaledVector(segDir, segLen * 0.5);
       const gap = colliderDistance(cbox, _v3) - myR;
-      if (gap < 52) {
+      if (gap < 6.5) {
         if (this.nearMissCache.has(cbox)) continue;
         this.nearMissCache.set(cbox, true);
-        const closeness = clamp01(1 - gap / 52);
+        const closeness = clamp01(1 - gap / 6.5);
         this.events.push({
           type: 'nearMiss',
           closeness,
           score: (closeness > 0.6 ? SCORE.nearMissClose : SCORE.nearMiss) * this.nearMissBonus,
           position: _v3.clone(),
         });
-        this.render.rig.addShake(0.10 + closeness * 0.16, 34);
+        this.render.rig.addShake(0.08 + closeness * 0.14, 34);
       }
     }
-    // Forget obstacles we have left well behind so they can score again if the
-    // route loops back past them.
+    // Forget obstacles left well behind so they can score again if the road
+    // ever brings the car back past them.
     if (this.nearMissCache.size > 220) {
       for (const [k] of this.nearMissCache) {
-        if (k.pos.distanceToSquared(this.position) > 1.2e6) this.nearMissCache.delete(k);
+        if (k.pos.distanceToSquared(this.position) > 4e4) this.nearMissCache.delete(k);
       }
     }
   }
 
+  /**
+   * Hitting something.
+   *
+   * The car is a track-space object, so a collision cannot simply displace
+   * `position` — that is a derived value and the next frame would overwrite
+   * it. The escape vector is resolved onto the deck's own axes instead and
+   * applied to `lateral` and `height`, which is where the car actually lives.
+   */
   _impact(cbox, point, shield, difficulty) {
     this.collisionCooldown = 0.35;
     const dmgScale = (difficulty?.damageScale ?? 1) * this.damageScale;
-    const damage = cbox.damage * dmgScale * (0.6 + this.speed / PHYSICS.maxSpeed * 0.9);
+    const damage = cbox.damage * dmgScale * (0.55 + this.speed / PHYSICS.maxSpeed * 1.1);
 
-    // Push out along the face actually struck, not away from the centre: a
-    // box's centre can be hundreds of metres from the wall you clipped.
+    // Push out along the face actually struck, not away from the centre.
     const depth = colliderEscape(cbox, this.position, this.visual.span * 0.42, _v);
     if (!isFinite(_v.x)) _v.set(0, 1, 0);
-    this.position.addScaledVector(_v, depth + 2);
-    this.velocity.addScaledVector(_v, this.speed * PHYSICS.collisionBounce);
-    this.speed *= cbox.soft ? 0.88 : 0.62;
+    const s = this._sample.right ? this._sample : this.world.path.sample(this.distanceAlong, {});
+    const lat = _v.dot(s.right), vert = _v.dot(s.up);
+    this.lateral += lat * (depth + 0.4);
+    this.height = Math.max(this.rideHeight, this.height + vert * (depth + 0.4));
+    this.lateralVel += lat * this.speed * PHYSICS.collisionBounce * 0.35;
+    this.speed *= cbox.soft ? 0.90 : 0.58;
 
     if (shield) {
-      this.render.vfx.explode(point, 6, 0x5fe4ff);
+      this.render.vfx.explode(point, 3, 0x5fe4ff);
       this.render.postfx.flash(0.22, 0x5fe4ff);
       this.render.rig.addShake(0.3, 26);
       this.events.push({ type: 'shielded', position: point.clone() });
       return;
     }
 
-    /* --- flying into a building ------------------------------------------
-     * A tower block is not an obstacle to bounce off. Above about Mach 5 the
-     * airframe is gone, full stop, and the run ends there — anything softer
-     * makes the whole ground structure layer read as scenery you can shrug
-     * through, which is exactly the problem it was added to fix. Slower than
-     * that, it is survivable but very expensive. */
-    if (cbox.kind === 'structure' && this.mach > 5) {
-      this.render.vfx.explode(point, 26, 0xffb063);
+    /* --- driving into a building ------------------------------------------
+     * A tower block is not something to bounce off. Above about 100 km/h the
+     * car is gone, full stop, and the run ends there — anything softer makes
+     * the whole structure layer read as scenery you can shrug through, which
+     * is exactly the problem it exists to fix. Slower than that it is
+     * survivable and very expensive. */
+    if (cbox.kind === 'structure' && this.kmh > 100) {
+      this.render.vfx.explode(point, 12, 0xffb063);
       this.render.postfx.flash(0.9, 0xffd0a0);
       this.render.rig.addShake(1.7, 18);
       this.events.push({
@@ -1307,7 +1413,7 @@ export class Player {
 
     this.applyDamage(damage, cbox.type);
     this.stunned = Math.max(this.stunned, cbox.soft ? 0.18 : (difficulty?.recoveryWindow ?? 1.5) * 0.28);
-    this.render.vfx.explode(point, cbox.soft ? 5 : 11, 0xffa040);
+    this.render.vfx.explode(point, cbox.soft ? 2 : 5, 0xffa040);
     this.render.vfx.sparkBurst(point, _v, 26, 0xffcc66);
     this.render.postfx.flash(cbox.soft ? 0.18 : 0.34, 0xffd0a0);
     this.render.rig.addShake(cbox.soft ? 0.4 : 0.85, 22);
@@ -1315,7 +1421,7 @@ export class Player {
   }
 
   _checkRings(world) {
-    const rings = world.ringsNear(this.position, 260);
+    const rings = world.ringsNear(this.position, 60);
     for (const r of rings) {
       const d0 = _v.subVectors(this.prevPosition, r.pos).dot(r.normal);
       const d1 = _v2.subVectors(this.position, r.pos).dot(r.normal);
@@ -1341,9 +1447,9 @@ export class Player {
     for (const cp of world.checkpointList) {
       if (cp.passed || cp.missed) continue;
       if (cp.id < this.lastCheckpointId) continue;
-      // Flown past it entirely (wide of the gate, or off the route) — that is
-      // a miss even though we never crossed its plane near the centre.
-      if (this.distanceAlong > cp.node.dist + 420) {
+      // Driven past it entirely — that is a miss even though the plane was
+      // never crossed anywhere near the middle of the hoop.
+      if (this.distanceAlong > cp.node.dist + 160) {
         cp.missed = true;
         this.lastCheckpointId = cp.id;
         this.events.push({ type: 'checkpointMissed', checkpoint: cp });
@@ -1365,14 +1471,13 @@ export class Player {
         cp.object.visible = false;
         this.events.push({ type: 'checkpoint', checkpoint: cp, precision });
         this.render.postfx.flash(0.14, world.biome.accent);
-      } else if (radial < cp.radius * 3.2) {
+      } else if (radial < cp.radius * 2.4) {
         cp.missed = true;
         this.lastCheckpointId = cp.id;
         this.events.push({ type: 'checkpointMissed', checkpoint: cp });
       }
     }
   }
-
   applyDamage(amount, source) {
     if (this.invulnerable > 0 || !this.alive) return;
     this.health = Math.max(0, this.health - amount);
@@ -1403,18 +1508,17 @@ export class Player {
   }
 
   /**
-   * The run is over the instant the airframe is destroyed. There is no tumble
-   * to sit through: it used to spin all the way down to the terrain before the
-   * results screen appeared, which from cruise altitude is many seconds of
-   * watching a dead aircraft rotate.
+   * The run is over the instant the car is destroyed. There is no wreck to sit
+   * through — the results screen comes up on the frame it happens.
    */
   destroy(reason = 'collision') {
     if (!this.alive) return;
     this.alive = false;
     this.impacted = true;
     this.velocity.set(0, 0, 0);
-    this.slipVel = 0;
-    this.render.vfx.explode(this.position, 30, 0xffa040);
+    this.lateralVel = 0;
+    this.vertVel = 0;
+    this.render.vfx.explode(this.position, 14, 0xffa040);
     this.render.postfx.flash(0.66, 0xffb063);
     this.render.rig.addShake(1.35, 22);
     this.visual.setVisible(false);
@@ -1422,37 +1526,38 @@ export class Player {
   }
 
   /**
-   * Thermal state, 0..1. Charges in real time above the redline and bleeds off
-   * slowly below it, so the pilot cannot dip under Mach 18 for a second and
+   * Thermal state, 0..1. Charges in real time above the 425 km/h redline and
+   * bleeds off slowly below it, so a driver cannot dip under for a second and
    * reset the clock. At 1 the engine is gone.
    */
   updateHeat(dt) {
-    const over = this.mach > MACH.redline;
+    const over = this.kmh > SPEED.redline;
     this.overheat = clamp(this.overheat
-      + (over ? dt : -dt * MACH.coolRate), 0, MACH.overheatTime);
-    return this.overheat / MACH.overheatTime;
+      + (over ? dt : -dt * SPEED.coolRate), 0, SPEED.overheatTime);
+    return this.overheat / SPEED.overheatTime;
   }
-  get heat01() { return this.overheat / MACH.overheatTime; }
+  get heat01() { return this.overheat / SPEED.overheatTime; }
   /** Seconds left before the engine lets go, or Infinity below the redline. */
   get heatSecondsLeft() {
-    return this.mach > MACH.redline ? Math.max(0, MACH.overheatTime - this.overheat) : Infinity;
+    return this.kmh > SPEED.redline ? Math.max(0, SPEED.overheatTime - this.overheat) : Infinity;
   }
 
   get damage01() { return 1 - this.health / this.maxHealth; }
-  get mach() { return MACH.of(this.speed); }
-  get speedKmh() { return MACH.kmhOf(this.speed); }
-  /** 0..1 across the blur ramp — Mach 1 is nothing, Mach 15 is saturated. */
-  get mach01() { return clamp01((this.mach - 1) / (MACH.blurMach - 1)); }
+  /** True road speed in km/h. The number on the tape. */
+  get kmh() { return SPEED.of(this.speed); }
+  get speedKmh() { return SPEED.kmhOf(this.speed); }
+  /** 0..1 across the blur ramp — a crawl is nothing, 300 km/h is saturated. */
+  get speed01n() { return clamp01(this.kmh / SPEED.blurKmh); }
   /**
-   * How far into the EXTREME band the airframe is: 0 below `shakeMach`, 1 at
-   * `extremeMach` and above. This is a separate channel from `mach01`, which
-   * saturates at the blur Mach and then has nothing left to say — and the top
+   * How far into the EXTREME band the car is: 0 below `shakeKmh`, 1 at
+   * `extremeKmh` and above. A separate channel from `speed01n`, which
+   * saturates at the blur speed and then has nothing left to say — and the top
    * of this envelope is exactly where the presentation needs something left to
    * say. Drives shake, the heavy blur, speed lines, chroma and the lens.
    */
-  get machExtreme() {
-    return clamp01((this.mach - MACH.shakeMach)
-      / Math.max(0.001, MACH.extremeMach - MACH.shakeMach));
+  get speedExtreme() {
+    return clamp01((this.kmh - SPEED.shakeKmh)
+      / Math.max(0.001, SPEED.extremeKmh - SPEED.shakeKmh));
   }
   get boost01() { return this.boostMeter / this.boostCapacity; }
 

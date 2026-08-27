@@ -1,5 +1,5 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — ui.js
+ * ALPHA CARS RACE 3D — ui.js
  * ---------------------------------------------------------------------------
  * Everything the player reads or clicks: loading screen, onboarding, main menu
  * and its selectors, the flight HUD, the radar, pause, settings, results,
@@ -10,11 +10,11 @@
  */
 
 import {
-  AIRCRAFT, AIRCRAFT_BY_ID, BIOMES, BIOMES_BY_ID, MODES, MODE_ORDER,
+  CARS, CARS_BY_ID, BIOMES, BIOMES_BY_ID, MODES, MODE_ORDER,
   DIFFICULTIES, DIFFICULTY_ORDER, POWERS, WEATHER, WEATHER_MENU, CAMPAIGN, ACHIEVEMENTS,
   STORY, STORY_BY_ID, STORY_ACTS, LOCATIONS_BY_ID, squadronSize,
   QUALITY_ORDER, QUALITY_PRESETS, BINDING_LABELS, DEFAULT_BINDINGS, TIPS,
-  CONTROL_GROUPS, MACH, WEAPONS, RADAR, radarProject, radarBearing,
+  CONTROL_GROUPS, SPEED, WEAPONS, RADAR, radarProject, radarBearing,
   GAME_NAME, VERSION, clamp, clamp01, lerp, TAU,
 } from './config.js';
 
@@ -195,7 +195,7 @@ export class UI {
     this.callbacks = {};
     this.currentScreen = 'loading';
     this.menuSection = 'play';
-    this.hangarSelection = save.data.selectedAircraft;
+    this.hangarSelection = save.data.selectedCar;
     /* The preset the renderer is actually running. Distinct from
        settings.graphics, which is null until the player picks one — this is
        what the Settings screen shows as active in that case. */
@@ -282,8 +282,8 @@ export class UI {
       dialCombat: $('#dial-combat'),
       lockRange: $('#lock-range'),
       lockRangeValue: $('#lock-range-value'),
-      machBlock: $('#hud-mach-block'),
-      machValue: $('#hud-mach'),
+      kmhBlock: $('#hud-mach-block'),
+      kmhValue: $('#hud-mach'),
       hudHide: $('#btn-hud-hide'),
       hudHideText: $('#btn-hud-hide-text'),
       touchGunName: $('#touch-gun-name'),
@@ -399,7 +399,7 @@ export class UI {
   _buildOnboarding() {
     const slides = [
       {
-        step: 'STEP 1 OF 4', title: 'WELCOME TO ALPHA AIRCRAFT RACE 3D',
+        step: 'STEP 1 OF 4', title: 'WELCOME TO ALPHA CARS RACE 3D',
         body: 'You fly a prototype racing airframe through procedurally generated sky routes — mountain passes, storm cells, megacity canyons — against a full grid of rival pilots. Every route is generated fresh. No two runs are the same.',
         keys: [], art: 'welcome',
       },
@@ -542,8 +542,8 @@ export class UI {
       ['mode', 'Game Mode', ICONS.mode],
       ['difficulty', 'Difficulty', ICONS.diff], ['location', 'Location', ICONS.loc],
       ['weather', 'Weather', ICONS.wx],
-      ['aircraft', 'Aircraft', ICONS.craft],
-      ['campaign', 'Campaign', ICONS.camp],
+      ['car', 'Aircraft', ICONS.craft],
+      ['championship', 'Campaign', ICONS.camp],
       ['daily', 'Daily Challenge', ICONS.daily], ['achievements', 'Achievements', ICONS.ach],
       ['stats', 'Statistics', ICONS.stats], ['settings', 'Settings', ICONS.set],
       ['howto', 'How To Play', ICONS.help], ['credits', 'Credits', ICONS.cred],
@@ -565,14 +565,14 @@ export class UI {
     $$('.nav-item', this.dom.menuNav).forEach((n) => n.classList.toggle('active', n.dataset.section === id));
     // The hangar takes over the live background camera for a close inspection
     // orbit; every other section gets the cinematic fly-by.
-    this.dom.menu.classList.toggle('hangar-open', id === 'aircraft');
+    this.dom.menu.classList.toggle('hangar-open', id === 'car');
     // Launch belongs to the Ready Room and nowhere else. Elsewhere it invites a
     // launch before the loadout has been confirmed, which is exactly what the
     // summary on the Play panel exists to prevent.
     this.dom.menu.classList.toggle('show-launch', id === 'play');
-    this.callbacks.onHangarMode?.(id === 'aircraft');
+    this.callbacks.onHangarMode?.(id === 'car');
     this._renderMenuPanel();
-    if (id === 'aircraft') this.callbacks.onHangarPreview?.(this.hangarSelection);
+    if (id === 'car') this.callbacks.onHangarPreview?.(this.hangarSelection);
   }
 
   _renderMenuPanel() {
@@ -588,9 +588,9 @@ export class UI {
       case 'difficulty': p.innerHTML = this._panelDifficulty(); break;
       case 'location': p.innerHTML = this._panelLocation(); break;
       case 'weather': p.innerHTML = this._panelWeather(); break;
-      case 'aircraft': p.innerHTML = this._panelAircraft(); break;
+      case 'car': p.innerHTML = this._panelCar(); break;
       case 'story': p.innerHTML = this._panelStory(); break;
-      case 'campaign': p.innerHTML = this._panelCampaign(); break;
+      case 'championship': p.innerHTML = this._panelCampaign(); break;
       case 'daily': p.innerHTML = this._panelDaily(); break;
       case 'achievements': p.innerHTML = this._panelAchievements(); break;
       case 'stats': p.innerHTML = this._panelStats(); break;
@@ -610,7 +610,7 @@ export class UI {
     const mode = MODES[s.selectedMode];
     const diff = DIFFICULTIES[s.selectedDifficulty];
     const loc = s.selectedLocation === 'random' ? null : BIOMES_BY_ID[s.selectedLocation];
-    const craft = AIRCRAFT_BY_ID[s.selectedAircraft];
+    const craft = CARS_BY_ID[s.selectedCar];
     const wxId = s.selectedWeather || 'random';
     const wx = wxId === 'random' ? null : WEATHER[wxId];
     const st = s.stats;
@@ -627,7 +627,7 @@ export class UI {
       ['Difficulty', diff.name, 'difficulty'],
       ['Location', loc ? loc.name : 'Random venue', 'location'],
       ['Weather', wx ? wx.name : 'Random (location pool)', 'weather'],
-      ['Aircraft', craft.name, 'aircraft'],
+      ['Aircraft', craft.name, 'car'],
       ['Graphics', gfx, 'settings'],
     ].map(([k, v, jump]) => `<button class="sum-row" data-jump="${jump}"><i>${k}</i><b>${v}</b><em>change</em></button>`).join('');
 
@@ -669,7 +669,7 @@ export class UI {
         <div class="stat-tile"><i>Best Score</i><b>${nf(st.bestScore)}</b></div>
         <div class="stat-tile"><i>Best Distance</i><b>${(st.bestDistance / 1000).toFixed(2)} km</b></div>
         <div class="stat-tile"><i>Top Speed</i><b>${nf(st.bestSpeedKmh)} km/h</b></div>
-        <div class="stat-tile"><i>Top Mach</i><b>M ${(st.bestMach || 0).toFixed(1)}</b></div>
+        <div class="stat-tile"><i>Top Mach</i><b>M ${(st.bestKmh || 0).toFixed(1)}</b></div>
         <div class="stat-tile"><i>Total Kills</i><b>${nf(st.totalKills || 0)}</b></div>
         <div class="stat-tile"><i>Runs</i><b>${nf(st.totalRuns)}</b></div>
         <div class="stat-tile"><i>Podiums</i><b>${nf(st.podiums)}</b></div>
@@ -822,17 +822,17 @@ export class UI {
       ${body}`;
   }
 
-  _panelAircraft() {
+  _panelCar() {
     const s = this.save.data;
-    const sel = AIRCRAFT_BY_ID[this.hangarSelection] || AIRCRAFT_BY_ID[s.selectedAircraft];
+    const sel = CARS_BY_ID[this.hangarSelection] || CARS_BY_ID[s.selectedCar];
     const unlocked = (a) => a.unlock.type === 'default' || s.unlocked.includes(a.id);
-    const list = AIRCRAFT.map((a) => {
+    const list = CARS.map((a) => {
       const isSel = a.id === sel.id ? ' selected' : '';
       const open = unlocked(a);
       const lock = open ? '' : ' locked';
       // The airframe you will actually fly is marked with a tick, not a word,
       // so it survives a glance down a list of thirteen.
-      const active = open && a.id === s.selectedAircraft;
+      const active = open && a.id === s.selectedCar;
       const tag = !open
         ? `<span class="card-tag lockTag">${a.unlock.type === 'credits' ? `${nf(a.unlock.cost)} ◈` : 'LOCKED'}</span>`
         : (active ? '<span class="card-tag activeTag">✓ ACTIVE</span>' : '');
@@ -847,7 +847,7 @@ export class UI {
     const statRow = (k, v) => `<div class="stat-row"><span>${k}</span><div class="stat-bar"><span style="width:${Math.round(v * 100)}%"></span></div><b class="stat-num">${Math.round(v * 100)}</b></div>`;
     const canBuy = sel.unlock.type === 'credits' && s.credits >= sel.unlock.cost;
     const unlockBlock = unlocked(sel)
-      ? (sel.id === s.selectedAircraft
+      ? (sel.id === s.selectedCar
         ? '<div class="active-confirm">✓ ACTIVE — this is the aircraft you will fly</div>'
         : `<button class="btn btn-primary" data-select-craft="${sel.id}">SET ACTIVE</button>`)
       : (sel.unlock.type === 'credits'
@@ -855,7 +855,7 @@ export class UI {
            <button class="btn ${canBuy ? 'btn-primary' : 'disabled'}" data-buy-craft="${sel.id}">Unlock</button>`
         : `<div class="daily-best">${sel.unlock.label}</div>`);
 
-    return `${this._head('HANGAR', `${AIRCRAFT.length} airframes with genuinely different geometry, mass and handling — three of them modelled in full. Tap an airframe to make it active; the silhouette tells you how each one flies.`)}
+    return `${this._head('HANGAR', `${CARS.length} airframes with genuinely different geometry, mass and handling — three of them modelled in full. Tap an airframe to make it active; the silhouette tells you how each one flies.`)}
       <div class="hangar">
         <div class="hangar-list stagger">${list}</div>
         <aside class="hangar-detail">
@@ -985,7 +985,7 @@ export class UI {
       ['Near Misses', nf(st.totalNearMisses)], ['Overtakes', nf(st.totalOvertakes)],
       ['Wins', nf(st.wins)], ['Podiums', nf(st.podiums)], ['Crashes', nf(st.crashes)],
       ['Best Score', nf(st.bestScore)], ['Best Distance', `${(st.bestDistance / 1000).toFixed(2)} km`],
-      ['Top Speed', `${nf(st.bestSpeedKmh)} km/h`], ['Top Mach', `M ${(st.bestMach || 0).toFixed(1)}`],
+      ['Top Speed', `${nf(st.bestSpeedKmh)} km/h`], ['Top Mach', `M ${(st.bestKmh || 0).toFixed(1)}`],
       ['Enemies Destroyed', nf(st.totalKills || 0)], ['Manoeuvres Flown', nf(st.totalManoeuvres || 0)],
       ['Best Combo', `×${st.bestCombo}`],
       ['Clean Streak', nf(st.bestCleanStreak)], ['Longest Survival', formatTime(st.bestSurvivalTime, false)],
@@ -1076,20 +1076,20 @@ export class UI {
       this.hangarSelection = id;
       this.callbacks.onHangarPreview?.(id);
       if (n.dataset.locked !== '1') {
-        this.save.set('selectedAircraft', id);
+        this.save.set('selectedCar', id);
         this.audio.ui('confirm');
-        this.callbacks.onAircraftChange?.(id);
+        this.callbacks.onCarChange?.(id);
       }
       this._renderMenuPanel();
     });
     this._wireHangarDrag();
     pick('[data-select-craft]', (n) => {
-      this.save.set('selectedAircraft', n.dataset.selectCraft);
+      this.save.set('selectedCar', n.dataset.selectCraft);
       this.audio.ui('confirm'); this._renderMenuPanel();
-      this.callbacks.onAircraftChange?.(n.dataset.selectCraft);
+      this.callbacks.onCarChange?.(n.dataset.selectCraft);
     });
     pick('[data-buy-craft]', (n) => {
-      const ok = this.callbacks.onBuyAircraft?.(n.dataset.buyCraft);
+      const ok = this.callbacks.onBuyCar?.(n.dataset.buyCraft);
       this.audio.ui(ok ? 'unlock' : 'error');
       this._renderMenuPanel();
     });
@@ -1109,7 +1109,7 @@ export class UI {
 
   /** Drag anywhere on the hangar panel to spin the live 3D preview. */
   _wireHangarDrag() {
-    if (this.menuSection !== 'aircraft') return;
+    if (this.menuSection !== 'car') return;
     const host = $('.hangar', this.dom.menuPanel);
     if (!host || host.dataset.dragWired) return;
     host.dataset.dragWired = '1';
@@ -1143,7 +1143,7 @@ export class UI {
     const mode = MODES[s.selectedMode];
     const diff = DIFFICULTIES[s.selectedDifficulty];
     const loc = s.selectedLocation === 'random' ? 'Random' : BIOMES_BY_ID[s.selectedLocation].short;
-    const craft = AIRCRAFT_BY_ID[s.selectedAircraft];
+    const craft = CARS_BY_ID[s.selectedCar];
     const wxId = s.selectedWeather || 'random';
     const wx = wxId === 'random' ? 'Random' : (WEATHER[wxId]?.name || 'Random');
     this.dom.loadout.innerHTML = [
@@ -1456,7 +1456,7 @@ export class UI {
       p.hull.style.width = `${Math.round(b.health * 100)}%`;
       p.label.style.display = b.locked ? '' : 'none';
       if (p.name && p.name.textContent !== (b.label || '')) p.name.textContent = b.label || '';
-      p.mach.textContent = `M ${b.mach}`;
+      p.kmh.textContent = `M ${b.mach}`;
       p.kmh.textContent = `${b.kmh.toLocaleString('en-US')} km/h`;
     }
 
@@ -1648,10 +1648,10 @@ export class UI {
     set('cps', $('#hud-checkpoints'), String(s.checkpoints));
     set('spd', $('#hud-speed'), String(Math.round(s.speedKmh)));
     const mach = s.mach || 0;
-    set('mach', this.dom.machValue, mach.toFixed(1));
-    if (this.dom.machBlock) {
-      this.dom.machBlock.classList.toggle('hot', mach >= MACH.blurMach);
-      this.dom.machBlock.classList.toggle('max', mach >= MACH.max - 1);
+    set('mach', this.dom.kmhValue, mach.toFixed(1));
+    if (this.dom.kmhBlock) {
+      this.dom.kmhBlock.classList.toggle('hot', mach >= SPEED.blurKmh);
+      this.dom.kmhBlock.classList.toggle('max', mach >= SPEED.max - 1);
     }
     set('alt', $('#hud-altitude'), String(Math.round(s.altitude)));
     set('hdg', $('#hud-heading'), String(Math.round(s.heading)).padStart(3, '0'));
@@ -1672,7 +1672,7 @@ export class UI {
     comboEl.classList.toggle('hot', s.combo >= 2.2);
 
     // gauges — the speed arc reads across the whole Mach envelope
-    const spdT = clamp01(mach / MACH.max);
+    const spdT = clamp01(mach / SPEED.max);
     const altT = clamp01(s.altitude / 6000);
     const sLen = +this.spdArc.dataset.len;
     const aLen = +this.altArc.dataset.len;

@@ -1,5 +1,5 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — performance.js
+ * ALPHA CARS RACE 3D — performance.js
  * ---------------------------------------------------------------------------
  * Everything that keeps the game at 60 FPS and loading fast:
  *   • DeviceProfile   — capability + tier detection, picks a sane starting preset

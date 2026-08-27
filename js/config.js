@@ -1,8 +1,8 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — config.js
+ * ALPHA SKY CAR RACE 3D — config.js
  * ---------------------------------------------------------------------------
- * Immutable game data: constants, tunables, content tables (aircraft, biomes,
- * weather, track segments, powers, difficulty, achievements) plus the seeded
+ * Immutable game data: constants, tunables, content tables (cars, venues,
+ * weather, coaster segments, powers, difficulty, achievements) plus the seeded
  * deterministic RNG / noise utilities every procedural system is built on.
  *
  * The only import is the venue roster in ./locations.js, which imports nothing
@@ -11,8 +11,8 @@
 
 import { LOCATIONS, LOCATIONS_BY_ID } from './locations.js';
 
-export const VERSION = '1.2.0';
-export const GAME_NAME = 'ALPHA AIRCRAFT RACE 3D';
+export const VERSION = '2.0.0';
+export const GAME_NAME = 'ALPHA SKY CAR RACE 3D';
 
 /* ===========================================================================
  * MATH
@@ -158,245 +158,202 @@ export function ridged2(x, y, seed = 0, octaves = 5, lacunarity = 2.07, gain = 0
 }
 
 /* ===========================================================================
- * WORLD / PHYSICS CONSTANTS  (1 unit = 1 metre)
+ * WORLD / TRACK CONSTANTS  (1 unit = 1 metre, and this time it really is)
+ * ------------------------------------------------------------------------
+ * The whole game is at TRUE HUMAN SCALE. A car is 4.6 m long, the deck it
+ * drives on is fifty metres across, the towns underneath are the size of towns
+ * and the mountains are the size of mountains. Nothing is inflated to make an
+ * aircraft look right any more, which is what lets the road read as a road and
+ * the drop off the side of it read as a drop.
  * ======================================================================== */
 
 export const WORLD = {
-  pathNodeSpacing: 220,        // metres between race-path spline nodes
-  nodesPerSegment: 9,          // path nodes contributed by one track segment
-  checkpointEvery: 6,          // path nodes between checkpoints
-  corridorRadius: 320,         // nominal free-flight tube radius around path
-  corridorRadiusMin: 150,
-  corridorRadiusMax: 620,
+  pathNodeSpacing: 78,         // metres between track spline nodes
+  nodesPerSegment: 11,         // path nodes contributed by one coaster segment
+  checkpointEvery: 8,          // path nodes between checkpoints (~624 m)
+  /* `corridorRadius` is the HALF-WIDTH of the driveable deck plus its
+   * shoulder. Everything that used to be a tube radius around a flight
+   * corridor now measures the road: obstacle placement, ring size, the
+   * off-track warning and the clearance the generator reserves. */
+  corridorRadius: 16,          // m — nominal half-width of the deck
+  corridorRadiusMin: 10,       // m — the narrowest the road ever gets
+  corridorRadiusMax: 27,       // m — the widest
+  /** Fraction of the half-width that is actually tarmac; the rest is shoulder. */
+  deckFraction: 0.86,
+  /** How far past the rail a car can be flung before it is off the road. */
+  runoff: 6,
   terrainChunkSize: 3072,      // metres per terrain tile
   terrainGrid: 48,             // vertices per tile edge (LOD0)
-  minAltitude: 40,             // below this over terrain = ground strike risk
-  maxAltitude: 7200,           // above this the air thins and thrust falls off
-  softCeiling: 5200,
+  /** Least clear air the road ever has under it. Below this it is on pylons. */
+  minAltitude: 90,
+  maxAltitude: 4200,           // absolute ceiling the road is built below
+  softCeiling: 3100,
   seaLevel: 0,
-  streamAhead: 5,              // chunks kept ahead of the player (~26 km)
+  streamAhead: 4,              // chunks kept ahead of the car (~9 km)
   streamBehind: 1,
-  farPlane: 62000,
+  farPlane: 46000,
   gravity: 9.81,
 };
 
 /* ===========================================================================
- * MACH
+ * SPEED
  * ------------------------------------------------------------------------
- * The airframe is simulated in game units per second — a scale the terrain,
- * corridor and streaming budget are all built around. True airspeed is
- * reported from that through one constant: `msPerMach` units of simulated
- * speed is one Mach, and one Mach is `kmh` km/h. Both the HUD and every
- * threshold in the game read Mach, so the whole envelope moves together if
- * this number is ever retuned.
+ * The car is simulated in metres per second and reported in km/h, and the
+ * conversion is the real one — 3.6 km/h per m/s — because at car scale there
+ * is no reason for it not to be. Every threshold in the game is written in
+ * km/h, so the whole envelope moves together if this is ever retuned.
  *
- *   stall  ~Mach 2.1   cruise ~Mach 9   dry max ~Mach 20
- *   nitrous ~Mach 25   turbo overdrive  Mach 30 (hard ceiling)
+ *   crawl  ~40 km/h    cruise ~220 km/h    dry max 380 km/h
+ *   nitrous 445 km/h   nitrous + TURBO SPEED  500 km/h (hard ceiling)
  *
- * The readout scale is deliberately NOT real-world Mach. At the true 1234.8
- * km/h per Mach the speed tape spent the whole race in five and six figures,
- * which is unreadable at a glance and drowns the digit that actually changes.
- * One Mach reads as 100 km/h instead, so the ceiling lands on a round Mach 30
- * / 3000 km/h and the number moves in hundreds. This is a DISPLAY scale only:
- * `msPerMach` is untouched, so the flight model, the terrain scale and every
- * threshold in the game keep the same relationship to the world.
+ * THE REDLINE IS 425 km/h. Above it the block soaks heat faster than the
+ * coolant can carry it away and the engine has fifteen seconds of that before
+ * it lets go. Dropping back below cools it again, but slowly — a dozen short
+ * excursions add up the same way one long one does. That puts the redline
+ * BETWEEN the nitrous ceiling and the combined one, so the top of the envelope
+ * is somewhere you visit on purpose and pay for.
  * ======================================================================== */
-export const MACH = {
-  kmh: 100,                    // km/h shown per Mach — display scale, see above
-  msPerMach: 35,               // simulated m/s per Mach
-  max: 30,                     // absolute ceiling for player and enemies — 3000 km/h
-  blurMach: 22,                // Mach at which motion blur and trails saturate
-  /* Airframe buffet. Past this the whole picture starts trembling — a purely
-   * presentational cue that you are into the part of the envelope the airframe
-   * was not really built for, and it lands just under the Mach 24 redline. */
-  shakeMach: 23,               // Mach at which the airframe starts to complain
+export const SPEED = {
+  kmhPerUnit: 3.6,             // km/h per simulated m/s — the real conversion
+  max: 500,                    // km/h — absolute ceiling, car and rival alike
+  blurKmh: 400,                // km/h at which motion blur and streaks saturate
+  /* Chassis shake. Past this the whole picture starts trembling — a purely
+   * presentational cue that the car is past what its aero was signed off for,
+   * and it lands just under the 425 redline. */
+  shakeKmh: 395,
   /* ---- the extreme band -------------------------------------------------
    * Everything presentational — shake, motion blur, speed lines, chromatic
-   * aberration, the vignette, the lens — ramps in from `shakeMach` and is at
-   * MAXIMUM by `extremeMach`, then stays there. Above Mach 25 the picture is
-   * supposed to be barely holding together: that band is five Mach wide, it is
-   * where the airframe is past its thermal redline, and it should not look
-   * like cruising with a bigger number on the tape.
-   * -------------------------------------------------------------------- */
-  extremeMach: 25,             // Mach at and above which the presentation saturates
-  shakeAmount: 1.05,           // shake magnitude once past extremeMach
-  /* ---- thermal limit ----------------------------------------------------
-   * The airframe is cleared to Mach 24. Above it the intakes and the leading
-   * edges start soaking heat faster than the fuel can carry it away, and the
-   * engine has exactly one minute of that before it lets go. Dropping back
-   * below the limit cools it again, but slowly — a dozen short excursions add
-   * up the same way one long one does.
-   *
-   * The redline sits SIX Mach below the ceiling, not two: the top of the
-   * envelope is now a place you can genuinely live in, and the warning is the
-   * price of staying there rather than a light that comes on the moment the
-   * aircraft does what it was built to do. */
-  redline: 24,                 // Mach — sustained above this and the engine cooks
-  /* FIFTEEN seconds above the redline, not sixty. A minute of grace is long
-   * enough that the warning reads as decoration — you can cross Mach 24, do
-   * something else entirely, and still have time to think about it. At fifteen
-   * the redline is a decision: back off now, or lose the airframe. Cooling is
-   * quicker to match, so the envelope stays usable in bursts rather than
-   * becoming a one-shot budget for the whole run. */
-  overheatTime: 15,            // s above the redline before the engine explodes
+   * aberration, the vignette, the lens — ramps in from `shakeKmh` and is at
+   * MAXIMUM by `extremeKmh`, then stays there. Above 445 the picture is
+   * supposed to be barely holding together: that band is where the engine is
+   * past its thermal redline, and it should not look like cruising with a
+   * bigger number on the tape. */
+  extremeKmh: 475,
+  shakeAmount: 1.05,
+  redline: 425,                // km/h — sustained above this and the engine cooks
+  overheatTime: 15,            // s above the redline before the engine lets go
   coolRate: 0.85,              // heat bled per second below the redline, relative
-  get maxMs() { return this.msPerMach * this.max; },
-  /** Simulated speed → Mach. */
-  of(ms) { return ms / this.msPerMach; },
-  /** Simulated speed → true airspeed in km/h. */
-  kmhOf(ms) { return (ms / this.msPerMach) * this.kmh; },
+  /** Simulated m/s at the ceiling. */
+  get maxMs() { return this.max / this.kmhPerUnit; },
+  /** Simulated speed → km/h. Both names exist because both read well at a call site. */
+  of(ms) { return ms * this.kmhPerUnit; },
+  kmhOf(ms) { return ms * this.kmhPerUnit; },
+  /** km/h → simulated speed. */
+  ms(kmh) { return kmh / this.kmhPerUnit; },
 };
 
 export const PHYSICS = {
-  gravity: 9.81,               // m/s² — used by the flight model and crash tumble
-  // Speeds are stored in game units (m/s) internally; MACH converts for display.
-  minSpeed: 74,                // Mach 2.1 — stall floor, engine holds you up
-  cruiseSpeed: 320,            // Mach 9.1
-  maxSpeed: 700,               // Mach 20 — dry thrust ceiling
-  boostSpeed: 875,             // Mach 25 on nitrous alone
-  /* ---- Turbo Speed (NUM 2) ----------------------------------------------
+  gravity: 9.81,               // m/s² — real gravity, used everywhere
+  /* Speeds are stored in game units (m/s); SPEED converts them for display.
+   * 500 / 3.6 = 138.9, and that is the number at the top of this ladder. */
+  minSpeed: 11,                // 40 km/h — the crawl the engine idles you at
+  cruiseSpeed: 61,             // 220 km/h
+  maxSpeed: 105.6,             // 380 km/h — dry ceiling
+  boostSpeed: 123.6,           // 445 km/h — nitrous alone
+  /* ---- TURBO SPEED (NUM 2) ----------------------------------------------
    * The power doubles the nitrous, and it does it in both places nitrous acts:
-   * twice the shove out of the reheat stage, and twice the margin it adds on
-   * top of the dry ceiling. Dry Mach 20 + 2 x the Mach 5 reheat margin is the
-   * Mach 30 / 3000 km/h ceiling, so the top of the envelope is exactly what
-   * this multiplier says it is rather than a separate number to keep in step. */
+   * twice the shove out of the boost stage, and twice the margin it adds on
+   * top of the dry ceiling. Dry 380 + 2 × the 65 km/h nitrous margin is the
+   * 500 km/h ceiling, so the top of the envelope is exactly what this
+   * multiplier says it is rather than a separate number to keep in step. */
   turboBoost: 2.0,
   /* ---- the two stages, and what each one is worth alone -----------------
-   * Mach 30 is the top of the envelope and NEITHER button reaches it on its
-   * own. Nitrous (spacebar) alone is worth the reheat margin — Mach 25 in the
-   * numbers above. Turbo (NUM 2) alone is worth `turboSoloMargin` of that same
-   * margin, which puts it around Mach 27: a real step up, and still short.
-   * The ceiling only opens when BOTH are in and both are fully spooled, and it
-   * opens in proportion to how fully — `burner * turboBlend`, so a stage still
-   * lighting is a ceiling still climbing. That product is what makes the top
-   * of the envelope something you commit to rather than something you tap.
-   * -------------------------------------------------------------------- */
-  turboSoloMargin: 1.45,       // reheat margins Turbo alone is worth
-  /* Extra thrust stage that exists ONLY with both lit. Reaching a ceiling is
-   * not the same as reaching it in a usable amount of time, and the combined
-   * run is meant to feel like the aircraft has found another gear. */
+   * 500 km/h is the top of the envelope and NEITHER button reaches it on its
+   * own. Nitrous alone is worth the boost margin — 445. Turbo alone is worth
+   * `turboSoloMargin` of that same margin, which puts it around 474: a real
+   * step up, and still short. The ceiling only opens when BOTH are in and both
+   * are fully spooled, and it opens in proportion to how fully — so a stage
+   * still lighting is a ceiling still climbing. */
+  turboSoloMargin: 1.45,
+  /** Extra thrust stage that exists ONLY with both lit. */
   comboThrust: 0.42,
-  /* And the lapse floor is raised with both lit, so the last two Mach do not
-   * take longer than the first twenty-eight. Clamped to 1 at the use site: a
-   * lapse above 1 would mean thrust GROWING as the cap approaches. */
+  /** Lapse floor raised with both lit, so the last 50 km/h is not a wait. */
   comboLapse: 1.30,
   /* ---- acceleration -----------------------------------------------------
-   * Thrust and drag are deliberately scaled DOWN TOGETHER by 5x. Cutting
-   * thrust alone would also cut the terminal speed — the top of the envelope
-   * is where thrust balances v² drag — so the aircraft would simply never
-   * reach Mach 14 again. Scaling both leaves every equilibrium speed exactly
-   * where it was and makes the approach to it five times slower, which is the
-   * part that was wrong: the airframe used to be at its dry ceiling within a
-   * few seconds of the countdown.
+   * A hypercar, not an aircraft. `baseThrust` at full throttle and a built
+   * engine is a little over 16 m/s², which is 0-100 km/h in under two seconds
+   * — and then v² drag takes over and the top of the range has to be worked
+   * for over distance. Terminal speed is sqrt(thrust / k), so `drag` is what
+   * pins the dry ceiling rather than the thrust number.
    * -------------------------------------------------------------------- */
-  /* Thrust. Raised by half over the tuning that made the climb feel like a
-   * climb: the SHAPE of the acceleration — reheat lapsing as the ceiling
-   * approaches, so the last tenth costs more than the first half — is what
-   * stops speed feeling switched on, and that shape is preserved. This just
-   * runs the same curve faster. Note that raising thrust alone also raises the
-   * terminal speed (v = sqrt(thrust/k)), so the dry ceiling is pinned by
-   * `topSpeed` rather than by where drag happens to balance. */
-  baseThrust: 40,              // m/s^2 at full throttle
-  /* Drag, not thrust, is what was retuned to open the envelope up to Mach 30.
-   * Terminal speed is sqrt(thrust / k), so lowering k raises the top of the
-   * band while leaving low-speed acceleration — where drag is negligible —
-   * exactly where it was. Raising thrust instead would have made the airframe
-   * leap off the line, which is the thing the 5x scale-down above exists to
-   * prevent. Speed is still something you fly toward over a distance. */
-  dragCoefficient: 0.000064,
-  /* Gravity for the ENERGY trade — climbing costs speed, diving buys it.
-   * This is deliberately NOT `flightG`. That number is a scaled gravity tuned
-   * to produce flyable turn rates inside a corridor, and at 46 m/s² it is now
-   * larger than the entire thrust budget: sharing it here meant the faintest
-   * climb cancelled every newton the engine made and the aircraft could not
-   * accelerate at all. The energy exchange wants real gravity, and real
-   * gravity is what it gets. */
+  baseThrust: 15,              // m/s² at full throttle
+  dragCoefficient: 0.00148,    // v² drag — sets the 380 km/h dry ceiling
+  /* Rolling resistance. Unlike an aircraft a car is always touching something,
+   * and this is what makes coasting bleed speed and the brakes bite. */
+  rollingDrag: 1.35,           // m/s² of constant retardation on the deck
+  brakeForce: 34,              // m/s² under full braking
+  /* Gravity along the track. A drop is free speed, a climb costs it — and on a
+   * rollercoaster that is not a detail, it is the whole ride. */
   pathGravity: 9.81,
-  /* Sustained-throttle build. Holding military power lets the intakes and the
-   * core settle into their efficient range, and the last third of the speed
-   * range only opens up once they have. This is what makes top speed something
-   * you fly toward over a distance instead of something you switch on. */
-  thrustBuildTime: 26,         // s of held throttle to full authority
-  thrustBuildDecay: 5.5,       // s to bleed it back once the throttle comes off
-  /* Reference acceleration for the SOUND of gaining speed, not for the
-   * physics: `Player.accel01` is dv/dt divided by this and clamped, so the
-   * engine note loads up while the airframe is working for speed and eases
-   * once it has it. Sized to the reheat stage, which is the acceleration a
-   * player is most often listening to. */
-  accelRef: 34,                // m/s² that reads as "gaining hard"
+  /* Sustained-throttle build. Holding it flat lets the turbos and the
+   * intercooler settle into their range, and the last third of the speed range
+   * only opens up once they have. */
+  thrustBuildTime: 14,         // s of held throttle to full authority
+  thrustBuildDecay: 4.0,       // s to bleed it back once the throttle comes off
+  /** Reference acceleration for the SOUND of gaining speed, not the physics. */
+  accelRef: 12,                // m/s² that reads as "pulling hard"
   thrustBuildLow: 0.58,        // thrust multiplier from cold
   thrustBuildHigh: 1.10,       // thrust multiplier fully built
-  /* ---- flight dynamics --------------------------------------------------
-   * The airframe flies on a real fighter's turn equation rather than on a flat
-   * "pitch rate" number: the stick commands a LOAD FACTOR, and the resulting
-   * body pitch rate is  q = G·(n − upY)/V. Everything that makes a jet feel
-   * like a jet falls out of that one line — you turn far harder slow than
-   * fast, the nose falls when you stop pulling, banking curves the flight path
-   * without any special case, and holding G bleeds energy.
-   *
-   * `flightG` is a deliberately scaled gravity (real g would give ~14°/s at
-   * racing speed, which is unflyable inside a corridor). Scaling it keeps every
-   * relationship intact while landing the turn rates where the game needs them.
-   * The G-meter reports the true, unitless load factor.
+  /* ---- steering ---------------------------------------------------------
+   * The car is BOUND TO THE DECK. Steering is a lateral acceleration across
+   * the road, not a heading rate: the road decides where you are going and the
+   * only question is which part of it you are on. That is what makes a
+   * rollercoaster a rollercoaster rather than an open field, and it is why the
+   * car can go through a full inversion without any special case — the deck
+   * rolls, the car rolls with it.
    * -------------------------------------------------------------------- */
-  flightG: 46,                 // m/s² — scaled gravity for the flight dynamics
-  gLimit: 9.0,                 // structural load factor at full pull
-  gLimitNeg: 3.2,              // negative-G limit on a push
-  cornerSpeed: 210,            // m/s — below this the wing cannot pull full G
-  pitchTau: 0.20,              // s — how quickly the airframe reaches its G
-  rollTau: 0.11,               // s — roll acceleration
-  yawRate: 0.52,               // rad/s of rudder authority at low speed
-  leanSpeed: 130,              // m/s of sideways slip on a full lean
-  leanYaw: 0.34,               // rad/s the nose swings into the slip
-  leanBank: 0.46,              // rad the airframe visually leans with it
-  leanAssistBank: 0.62,        // rad of bank the assist rolls in for you
-  leanAssistTurn: 0.85,        // how much of a coordinated turn the assist adds
-  rollRate: 3.35,              // rad/s — ~190°/s, a real fighter roll rate
-  adverseYaw: 0.020,           // yaw induced by rolling — a cue, not a turn
-  inducedDrag: 52,             // energy bled by pulling G
-  spoolUp: 4.20,               // s — dry thrust lag
-  spoolDown: 2.20,
-  burnerLight: 0.55,           // s — afterburner light-off delay
-  stallSink: 115,              // m/s of mush with no lift left
-  boostAccel: 87,
-  /* ---- how reheat actually accelerates -----------------------------------
-   * The old model had none of this and it showed: nitrous was a switch that
-   * put the aircraft at its ceiling in about three seconds, which reads as
-   * teleporting rather than accelerating. Two things fix it.
-   *
-   * THE LAPSE. Reheat thrust falls off as the airframe approaches its own
-   * ceiling — toward `reheatLapseFloor` of its sea-level value, on a curve of
-   * power `reheatLapsePower`. That is what a real engine does at the top of
-   * the envelope, and it is what turns a linear ramp into a wall into a long
-   * asymptotic approach: the first half of the speed range arrives in a couple
-   * of seconds, the last ten per cent takes as long again. The floor is set so
-   * the advertised ceiling stays REACHABLE — at Mach 30 the lapsed thrust
-   * still just exceeds drag — because a top speed you cannot touch is a lie.
-   *
-   * THE SPOOL. Turbo Speed used to be a step function: press NUM 2 and the
-   * whole extra stage was there on that frame. It now lights over
-   * `turboSpool` seconds like the reheat stage it is meant to be.
-   *
-   * Measured from cruise, with these numbers: nitrous reaches Mach 24 in about
-   * 13 seconds and Turbo reaches the Mach 30 ceiling in about 13, against
-   * roughly 3 before.
+  steerAccel: 62,              // m/s² of lateral acceleration at full lock
+  steerMax: 40,                // m/s — the fastest the car crosses the deck
+  steerTau: 0.11,              // s for the steering to reach its commanded rate
+  /** Steering authority falls off with speed the way a real car's does. */
+  steerSpeedFalloff: 0.46,
+  /** How much of the lateral velocity survives when you let go of the wheel. */
+  lateralDamp: 2.6,
+  /* ---- grip, and losing it ---------------------------------------------
+   * `gripBase` is the lateral acceleration the tyres can hold before the car
+   * starts sliding. Corner harder than that and the excess becomes a slide,
+   * which is scored as a drift and costs you speed. Ice and rain scale it.
    * -------------------------------------------------------------------- */
-  turboThrust: 1.2,            // turbo's extra thrust, as a multiple of boostAccel
-  /* Raised together with thrust. Half again the acceleration would otherwise
-   * flatten the curve into a ramp — the taper is what makes the top of the
-   * envelope feel earned — so the lapse now bites LATER and HARDER: thrust
-   * holds most of the way up and then falls away sharply at the ceiling,
-   * which is both closer to a real engine and keeps the last tenth of the
-   * range costing more than the first half even at the new pace. */
-  reheatLapsePower: 5.0,       // how sharply thrust falls toward the ceiling
-  reheatLapseFloor: 0.18,      // fraction of reheat thrust left at the ceiling
-  turboSpool: 2.6,             // s for the turbo stage to light fully
-  /* Nitrous burn rate. Halved: the meter used to empty in under four seconds
-   * of held Space, which made the boost a tap rather than something you fly
-   * on. At 13/s a full 100-unit meter is a little under eight seconds of
-   * continuous reheat, and Turbo Speed does NOT burn it faster — the power
-   * doubles what the nitrous does, not what it costs. */
-  boostDrain: 13,              // boost units per second (meter is 0..100)
+  gripBase: 30,                // m/s² of lateral grip before the tyres let go
+  driftBleed: 0.42,            // how much speed a full slide costs, per second
+  driftYaw: 0.52,              // rad the body hangs out at a full slide
+  /* ---- leaving the deck --------------------------------------------------
+   * Over a crest the car goes light and then leaves the road entirely, and
+   * while it is off it there is no grip, weak steering, and `deckGravity`
+   * pulling it back onto the surface it came off. Land badly and it costs
+   * you; land flat and it is free speed on the exit. */
+  deckGravity: 30,             // m/s² pulling an airborne car back to the deck
+  airControl: 0.30,            // fraction of steering authority while airborne
+  jumpImpulse: 15,             // m/s the car pops off a crest at full speed
+  landingHarsh: 16,            // m/s of closing speed that counts as a bad landing
+  /* ---- visual attitude ---------------------------------------------------
+   * None of these move the car. They are what the body does on top of where it
+   * actually is: yaw into the slide, roll under lateral load, squat under
+   * power and dive under brakes. Take them out and the car reads as a decal
+   * sliding along a spline. */
+  yawVisual: 0.40,             // rad of body yaw at a full slide
+  rollVisual: 0.26,            // rad of body roll at full lateral load
+  pitchVisual: 0.09,           // rad of squat/dive
+  bodyTau: 0.16,               // s for the body to reach its attitude
+  /* ---- engine response --------------------------------------------------- */
+  spoolUp: 0.85,               // s — turbo lag on the way up
+  spoolDown: 0.65,
+  burnerLight: 0.22,           // s — nitrous solenoid delay
+  boostAccel: 30,              // m/s² of nitrous shove at full spool
+  /* Nitrous thrust falls off as the car closes on its own ceiling, toward
+   * `reheatLapseFloor` of its full value. That single term is what turns
+   * "press boost, arrive at top speed" into an acceleration you can feel. */
+  reheatLapsePower: 5.0,
+  reheatLapseFloor: 0.18,
+  /** The Turbo stage's own thrust, as a multiple of `boostAccel`. */
+  turboThrust: 1.2,
+  turboSpool: 1.8,             // s for the TURBO SPEED stage to light fully
+  /* ---- nitrous economy ---------------------------------------------------
+   * Unchanged from the ladder this game has always used: a full 100-unit
+   * bottle is a little under eight seconds of continuous nitrous, and TURBO
+   * SPEED does NOT burn it faster — the power doubles what the nitrous does,
+   * not what it costs. */
+  boostDrain: 13,              // nitrous units per second (meter is 0..100)
   boostRegen: 11,
   boostRegenDelay: 0.85,
   turbulenceScale: 1.0,
@@ -407,11 +364,10 @@ export const PHYSICS = {
 /* ===========================================================================
  * GRAPHICS QUALITY PRESETS
  * ------------------------------------------------------------------------
- * MEDIUM is the shipping default and must still look premium: it keeps bloom,
- * motion blur, reflections and volumetric-style clouds at full strength — it
- * trades draw distance, shadow resolution and particle counts instead. The
- * adaptive ladder moves between presets on its own once it has measured the
- * machine, so a fast GPU climbs above Medium without the player touching it.
+ * The shipping defaults are EXTREME on a phone held in landscape and HIGH on a
+ * desktop — see DEFAULTS.graphicsFor. The adaptive ladder moves within the
+ * chosen preset and, once it runs out of things to shed, the governor steps
+ * whole presets down rather than dropping frames.
  * ======================================================================== */
 
 export const QUALITY_PRESETS = {
@@ -421,7 +377,7 @@ export const QUALITY_PRESETS = {
     reflections: false, envMapSize: 64, envUpdateInterval: 999,
     cloudQuality: 0.35, cloudLayers: 2, weatherParticles: 500, particleBudget: 400,
     viewDistance: 0.55, terrainLOD: 2, propDensity: 0.35, trafficDensity: 0.4,
-    trailSegments: 22, anisotropy: 2, aircraftDetail: 0, ssaa: 1, glassTransmission: false,
+    trailSegments: 22, anisotropy: 2, carDetail: 0, ssaa: 1, glassTransmission: false,
   },
   medium: {
     label: 'MEDIUM', pixelRatio: 1.0, shadows: true, shadowMapSize: 2048, shadowDistance: 1800,
@@ -429,7 +385,7 @@ export const QUALITY_PRESETS = {
     reflections: true, envMapSize: 192, envUpdateInterval: 5,
     cloudQuality: 0.85, cloudLayers: 4, weatherParticles: 1900, particleBudget: 1700,
     viewDistance: 0.88, terrainLOD: 3, propDensity: 0.85, trafficDensity: 0.85,
-    trailSegments: 40, anisotropy: 8, aircraftDetail: 2, ssaa: 1, glassTransmission: true,
+    trailSegments: 40, anisotropy: 8, carDetail: 2, ssaa: 1, glassTransmission: true,
   },
   high: {
     label: 'HIGH', pixelRatio: 1.0, shadows: true, shadowMapSize: 2048, shadowDistance: 2200,
@@ -437,7 +393,7 @@ export const QUALITY_PRESETS = {
     reflections: true, envMapSize: 256, envUpdateInterval: 4,
     cloudQuality: 1.0, cloudLayers: 4, weatherParticles: 2600, particleBudget: 2200,
     viewDistance: 1.0, terrainLOD: 3, propDensity: 1.0, trafficDensity: 1.0,
-    trailSegments: 56, anisotropy: 8, aircraftDetail: 2, ssaa: 1, glassTransmission: true,
+    trailSegments: 56, anisotropy: 8, carDetail: 2, ssaa: 1, glassTransmission: true,
   },
   ultra: {
     label: 'ULTRA', pixelRatio: 1.25, shadows: true, shadowMapSize: 3072, shadowDistance: 3200,
@@ -445,7 +401,7 @@ export const QUALITY_PRESETS = {
     reflections: true, envMapSize: 384, envUpdateInterval: 3,
     cloudQuality: 1.35, cloudLayers: 5, weatherParticles: 4200, particleBudget: 3600,
     viewDistance: 1.25, terrainLOD: 4, propDensity: 1.35, trafficDensity: 1.2,
-    trailSegments: 72, anisotropy: 16, aircraftDetail: 2, ssaa: 1, glassTransmission: true,
+    trailSegments: 72, anisotropy: 16, carDetail: 2, ssaa: 1, glassTransmission: true,
   },
   extreme: {
     label: 'EXTREME', pixelRatio: 1.6, shadows: true, shadowMapSize: 4096, shadowDistance: 4200,
@@ -453,7 +409,7 @@ export const QUALITY_PRESETS = {
     reflections: true, envMapSize: 512, envUpdateInterval: 2,
     cloudQuality: 1.7, cloudLayers: 6, weatherParticles: 6000, particleBudget: 5200,
     viewDistance: 1.5, terrainLOD: 4, propDensity: 1.7, trafficDensity: 1.4,
-    trailSegments: 90, anisotropy: 16, aircraftDetail: 2, ssaa: 1, glassTransmission: true,
+    trailSegments: 90, anisotropy: 16, carDetail: 2, ssaa: 1, glassTransmission: true,
   },
 };
 export const QUALITY_ORDER = ['low', 'medium', 'high', 'ultra', 'extreme'];
@@ -461,35 +417,19 @@ export const QUALITY_ORDER = ['low', 'medium', 'high', 'ultra', 'extreme'];
 /* ===========================================================================
  * RADAR
  * ------------------------------------------------------------------------
- * The radar is HEADING-UP: the player's nose always points at the top of the
- * disc and the world turns underneath it.
- *
- * It used to be north-up with a rotating arrow, which is defensible on paper —
- * the arrow really did point the way the aircraft was flying — and unreadable
- * in practice. At the identity attitude the airframe's nose is world -Z, which
- * plots at the BOTTOM of a north-up disc: so the arrow pointed down, and every
- * hostile in front of you appeared below your own marker. Every player reads
- * that as the arrow being backwards, and they are right to: a contact you can
- * see through the canopy should not be at the bottom of the map.
- *
- * Heading-up removes the question. What is ahead is up, what is on your left
+ * The radar is HEADING-UP: the car's nose always points at the top of the disc
+ * and the world turns underneath it. What is ahead is up, what is on your left
  * is on the left, and the compass letters ride round the rim to their true
  * bearings — which is what makes them worth having rather than decoration.
  *
- * `range` is a radius in metres. Combat needs a far bigger one than racing:
- * hostiles are spread seven to ten kilometres apart and arrive from twenty
- * out, so a 3.2 km disc showed an empty circle in the one mode that is
- * entirely about knowing where they are.
+ * `range` is a radius in metres, and at car scale it is a fraction of what an
+ * aircraft needed: rivals are on the same ribbon of road you are, a few hundred
+ * metres either side, and a disc that showed ten kilometres would draw the
+ * entire field as one dot in the middle.
  * ======================================================================== */
 export const RADAR = {
-  raceRange: 3200,             // m — corridor racing, where the route is the point
-  /* Combat reach. Hostiles arrive seven to ten kilometres out and hold a
-   * cluster a couple of kilometres across, so a 26 km disc drew the whole
-   * engagement inside its middle third and a wing read as one smudge. At
-   * sixteen the wave arrives around two thirds out, the shape of the formation
-   * is legible, and anything beyond is an edge wedge — which is all a contact
-   * that far away needs to be. */
-  combatRange: 16000,
+  raceRange: 900,              // m — road racing, where the field is the point
+  combatRange: 3600,           // m — pursuit, where hostiles arrive from further out
   /** Contacts past the edge are pinned to the rim rather than dropped. */
   edgePin: true,
   maxContacts: 90,             // drawn per frame; nearest first
@@ -498,22 +438,20 @@ export const RADAR = {
 /**
  * Project a world-space offset onto the heading-up radar disc.
  *
- * @param dx        contact east of the player, in metres (world +X)
- * @param dz        contact north of the player, in metres (world +Z)
- * @param headingRad the player's heading, atan2(forward.x, forward.z)
+ * @param dx        contact east of the car, in metres (world +X)
+ * @param dz        contact north of the car, in metres (world +Z)
+ * @param headingRad the car's heading, atan2(forward.x, forward.z)
  * @param range     disc radius in metres
  * @param R         disc radius in pixels
  * @param out       receives {x, y, clamped} relative to the disc centre
  */
 export function radarProject(dx, dz, headingRad, range, R, out = {}) {
-  /* Resolve the offset onto the aircraft's own axes, rather than rotating the
-   * plot by an angle whose sign is easy to get backwards — which is exactly
-   * how the old radar ended up mirrored.
-   *
-   * Heading is atan2(forward.x, forward.z), so the nose points along
-   * (sin h, cos h) in world (east, north) and the right wing along
-   * (cos h, -sin h). Project onto both and the answer is unambiguous: how far
-   * AHEAD the contact is, and how far to the RIGHT. */
+  /* Resolve the offset onto the car's own axes rather than rotating the plot
+   * by an angle whose sign is easy to get backwards. Heading is
+   * atan2(forward.x, forward.z), so the nose points along (sin h, cos h) in
+   * world (east, north) and the right-hand side along (cos h, -sin h).
+   * Project onto both and the answer is unambiguous: how far AHEAD the contact
+   * is, and how far to the RIGHT. */
   const sh = Math.sin(headingRad), ch = Math.cos(headingRad);
   const ahead = dx * sh + dz * ch;
   const right = dx * ch - dz * sh;
@@ -544,14 +482,7 @@ export function radarBearing(bearingDeg, headingRad) {
  * including maximum, and it is the GOVERNOR that guarantees that rather than
  * the preset. `min` is the floor the adaptive quality ladder defends — and,
  * once the ladder has nothing left to shed, the floor the preset governor
- * steps whole presets down to protect. `max` is the presentation ceiling: past
- * it, frames are skipped rather than rendered, because a 240 Hz panel showing
- * a game designed around 60 is burning the headroom the floor needs.
- *
- * `desktopFloor` is how far down the governor is allowed to go. It stops at
- * Medium rather than Low: below that the world stops looking like this game,
- * and a desktop that cannot hold Medium is a desktop where the honest answer
- * is a lower resolution rather than a lower preset.
+ * steps whole presets down to protect. `max` is the presentation ceiling.
  * ======================================================================== */
 export const FRAME_BAND = {
   min: 60,                     // FPS — the floor the governor defends
@@ -560,170 +491,160 @@ export const FRAME_BAND = {
 };
 
 /* ===========================================================================
- * AIRCRAFT ROSTER
+ * THE GARAGE
  * ------------------------------------------------------------------------
- * FIVE airframes: two flyable from the first launch, three earned.
+ * FIVE cars: TWO unlocked from the first launch, THREE earned.
  *
- * A hangar of eleven aircraft is a list, not a choice — most of them differed
- * by a few points on one stat and a paint job, and the ones that mattered were
- * buried. Five airframes with genuinely different jobs is a decision the player
- * can actually hold in their head, and every locked one is a target rather than
- * a row to scroll past:
+ * A garage of eleven is a list, not a choice — most of them differ by a few
+ * points on one stat and a paint job, and the ones that matter get buried.
+ * Five cars with genuinely different jobs is a decision the player can hold in
+ * their head, and every locked one is a target rather than a row to scroll
+ * past:
  *
- *   FR-22 RAPTOR   default      the obedient one — turns better than anything
- *   FA-19 FALCON   default      the all-rounder — no weakness, no speciality
- *   MK-29 WARHAWK  9 000 cr     the heavy — re-aims rather than turns, but flies
- *                               away from everything at the top of the range
- *   NX-3 WRAITH    22 000 cr    the prototype — faceted, phase-tuned, fragile
- *   OM-X OMEGA     achievement  the reward — no weak axis, absurd reheat
+ *   VX-9 APEX      default      the obedient one — turns in better than
+ *                               anything on the grid and forgives a bad line
+ *   RS-7 VULCAN    default      the missile — enormous top end, needs room
+ *   GT-4 VENOM     12 000 cr    the scalpel — mid-engine, brutal through a
+ *                               corkscrew, punishing if you get it wrong
+ *   XR-1 PHANTOM   28 000 cr    the nitrous car — a bottle that will not empty
+ *   OM-X OMEGA     achievement  the reward — no weak axis, absurd boost
  *
- * The first three are modelled meshes loaded from `Assets/3d/aircraft/`, and
- * they are also the airframes hostiles fly, so the enemy squadron keeps its
- * full silhouette variety regardless of what the player has unlocked.
+ * The first four are real modelled meshes loaded from `Assets/3d/vehicles/`,
+ * and they are also the cars the rival grid and the hostile pack drive, so the
+ * field keeps its full silhouette variety whatever the player has unlocked.
  *
- * `shape` drives the procedural mesh builder in renderer.js, so every airframe
- * has a genuinely different silhouette rather than a recoloured clone.
+ * `model.quat` puts each one into the game's frame (nose = -Z, up = +Y, right
+ * = +X). All four are authored nose +Z, so the correction is a half turn about
+ * Y and nothing else — they arrived clean, unlike the aircraft this roster
+ * replaces. `model.length` is the bumper-to-bumper length in metres; the mesh
+ * is scaled uniformly to it and dropped so the tyres sit ON the deck rather
+ * than through it. `exhausts` are in those same metres, in the corrected frame.
+ *
+ * `shape` still drives the procedural body builder in renderer.js, so every
+ * car has a silhouette in the garage even before its GLB has loaded, and the
+ * one car with no mesh at all is built entirely from it.
  * Stats are 0..1 and are mapped onto real physics numbers in player.js.
  * ======================================================================== */
 
-export const AIRCRAFT = [
-  /* ---------------------------------------------------------------------
-   * GLB airframes. These are real modelled aircraft loaded from
-   * /Assets/3d/aircraft/.
-   *
-   * `model.quat` puts each one into the game's frame (nose = -Z, up = +Y,
-   * right wing = +X). None of the three arrived axis-aligned — two are pitched
-   * several degrees in their own files — so the quaternions were solved rather
-   * than guessed: the direction in which an aircraft is thinnest is its "up",
-   * the widest direction perpendicular to that is the fuselage, the blunter end
-   * is the tail, and the fins point up. `model.length` is the fuselage length
-   * in metres; the mesh is scaled uniformly to it. `nozzles` and `engineRadius`
-   * are in those same metres, in the corrected frame. Wingtips are measured off
-   * the fitted mesh at load time — exactly half the span, wherever that lands.
-   *
-   * `shape` is still supplied: it drives the hangar silhouette and is the
-   * fallback airframe if a GLB ever fails to load.
-   * ------------------------------------------------------------------ */
+export const CARS = [
   {
-    id: 'raptor', name: 'FR-22 RAPTOR', class: 'Air Superiority Fighter',
-    desc: 'A twin-tail air superiority airframe in circuit livery. Thrust-vectoring nozzles and a huge control surface area make it the most obedient thing on the grid at high alpha.',
-    stats: { speed: 0.88, accel: 0.86, handling: 0.90, boost: 0.84, durability: 0.72 },
-    ability: 'Thrust Vectoring — 25% tighter turn radius while boosting.',
-    abilityKey: 'vector',
+    id: 'apex', name: 'VX-9 APEX', class: 'Grand Tourer',
+    desc: 'A front-mid GT in circuit livery. Long wheelbase, huge underbody area and the most progressive breakaway on the grid — it tells you it is going before it goes, which is why every new driver starts here.',
+    stats: { speed: 0.84, accel: 0.84, handling: 0.92, boost: 0.82, durability: 0.78 },
+    ability: 'Active Aero — 25% more grip while the nitrous is lit.',
+    abilityKey: 'aero',
     unlock: { type: 'default' },
-    colors: { primary: 0xb3202c, secondary: 0x15161a, accent: 0xff4152, emissive: 0xffa050, trail: 0xff8a6a },
+    colors: { primary: 0x2fd96b, secondary: 0x15161a, accent: 0x8bff9f, emissive: 0x9dff4a, trail: 0xa8ffb8 },
     model: {
-      file: 'Assets/3d/aircraft/raptor.glb',
-      lod1: 'Assets/3d/aircraft/raptor.lod1.glb',
-      // Authored nose +Y / dorsal +Z, pitched a few degrees. Fits to 14.8 m span.
-      quat: [-0.653743, -0.017117, -0.015360, 0.756367],
-      length: 19.4,
-      nozzles: [[0.85, -0.15, 8.95], [-0.85, -0.15, 8.95]],
-      engineRadius: 0.42,
+      file: 'Assets/3d/vehicles/apex.glb',
+      lod1: 'Assets/3d/vehicles/apex.lod1.glb',
+      // Authored nose +Z / roof +Y. A half turn about Y puts the nose on -Z.
+      quat: [0, 1, 0, 0],
+      length: 4.62,
+      exhausts: [[0.42, -0.42, 2.18], [-0.42, -0.42, 2.18]],
+      exhaustRadius: 0.09,
     },
     shape: {
-      length: 19.4, noseLen: 0.32, noseSharp: 1.9, bodyW: 1.72, bodyH: 1.20,
-      wingSpan: 15.2, wingSweep: 0.70, wingRoot: 7.0, wingTip: 1.4, wingDihedral: 0.02, wingPos: 0.03,
-      canard: 0.5, canardSpan: 5.4, tail: 'twin', tailSize: 1.12, tailCant: 0.48,
-      engines: 2, engineSep: 1.44, engineR: 0.94, nozzleFlare: 1.24, intake: 'side',
-      strakes: 1.2, ventral: 0.6, livery: 'blade',
+      length: 4.62, width: 2.07, height: 1.31, wheelbase: 2.72, trackWidth: 1.74,
+      wheelR: 0.36, wheelW: 0.30, noseDrop: 0.30, tailRise: 0.10, cabin: 0.46,
+      cabinBack: 0.06, roofDrop: 0.30, wing: 0.35, wingH: 0.28, diffuser: 0.5,
+      splitter: 0.7, sideScoop: 0.5, livery: 'blade',
     },
   },
   {
-    id: 'falcon', name: 'FA-19 FALCON', class: 'Carrier Strike Fighter',
-    desc: 'A navalised strike fighter in display-team colours. Built to be caught by a wire at sea, which makes it astonishingly stable in dirty air and at low speed.',
-    stats: { speed: 0.80, accel: 0.82, handling: 0.84, boost: 0.78, durability: 0.88 },
-    ability: 'Carrier Trim — the assisted turn banks 30% harder and settles faster.',
-    abilityKey: 'trim',
-    unlock: { type: 'default' },
-    colors: { primary: 0x13182c, secondary: 0xf2c032, accent: 0xffd24a, emissive: 0x9fd8ff, trail: 0xffd98a },
-    model: {
-      file: 'Assets/3d/aircraft/falcon.glb',
-      lod1: 'Assets/3d/aircraft/falcon.lod1.glb',
-      // Authored nose +Z / dorsal +Y. The gear is down in the mesh, which is why
-      // the bounding box is tall and the nozzles sit well above its centre.
-      quat: [0.991796, -0.000038, 0.000005, 0.127829],
-      length: 17.6,
-      nozzles: [[0.60, 0.95, 8.20], [-0.60, 0.95, 8.20]],
-      engineRadius: 0.40,
-    },
-    shape: {
-      length: 17.6, noseLen: 0.30, noseSharp: 1.6, bodyW: 1.66, bodyH: 1.28,
-      wingSpan: 13.4, wingSweep: 0.52, wingRoot: 5.8, wingTip: 1.8, wingDihedral: 0.04, wingPos: 0.05,
-      canard: 0.0, canardSpan: 0, tail: 'twin', tailSize: 1.08, tailCant: 0.52,
-      engines: 2, engineSep: 1.30, engineR: 0.90, nozzleFlare: 1.14, intake: 'side',
-      strakes: 1.35, ventral: 0.4, livery: 'chevron',
-    },
-  },
-  {
-    id: 'warhawk', name: 'MK-29 WARHAWK', class: 'Heavy Interceptor',
-    desc: 'A big twin-engine interceptor built around two enormous powerplants. It does not turn so much as re-aim, but nothing on the grid accelerates through the top of the range like it does.',
-    stats: { speed: 0.94, accel: 0.90, handling: 0.66, boost: 0.92, durability: 0.82 },
-    ability: 'Ram Intakes — boost recharges 35% faster above Mach 16.',
+    id: 'vulcan', name: 'RS-7 VULCAN', class: 'Track Hypercar',
+    desc: 'A homologation special with a fixed wing you could stand on. It does not turn so much as re-aim, but nothing on the grid runs away down a long deck like it does once the turbos are lit.',
+    stats: { speed: 0.98, accel: 0.92, handling: 0.68, boost: 0.90, durability: 0.84 },
+    ability: 'Ram Intake — nitrous recharges 35% faster above 300 km/h.',
     abilityKey: 'ramair',
-    unlock: { type: 'credits', cost: 9000 },
-    colors: { primary: 0x9aa3ad, secondary: 0x353c45, accent: 0x7fb8e8, emissive: 0xbfe0ff, trail: 0xbcd8f2 },
+    unlock: { type: 'default' },
+    colors: { primary: 0xd12222, secondary: 0x18090a, accent: 0xff5a3c, emissive: 0xff7a2a, trail: 0xff8a6a },
     model: {
-      file: 'Assets/3d/aircraft/warhawk.glb',
-      lod1: 'Assets/3d/aircraft/warhawk.lod1.glb',
-      // Authored nose +Y / dorsal +Z with a noticeable pitch. Fits to 17.2 m span
-      // — widely spaced engine nacelles, hence the wide, low nozzles.
-      quat: [-0.546387, -0.029391, 0.002659, 0.837013],
-      length: 21.2,
-      nozzles: [[1.15, -1.00, 9.60], [-1.15, -1.00, 9.60]],
-      engineRadius: 0.60,
+      file: 'Assets/3d/vehicles/vulcan.glb',
+      lod1: 'Assets/3d/vehicles/vulcan.lod1.glb',
+      quat: [0, 1, 0, 0],
+      length: 4.84,
+      exhausts: [[0.34, -0.34, 2.30], [-0.34, -0.34, 2.30]],
+      exhaustRadius: 0.11,
     },
     shape: {
-      length: 21.2, noseLen: 0.28, noseSharp: 1.7, bodyW: 1.96, bodyH: 1.42,
-      wingSpan: 16.0, wingSweep: 0.62, wingRoot: 7.6, wingTip: 2.0, wingDihedral: 0.01, wingPos: 0.02,
-      canard: 0.0, canardSpan: 0, tail: 'twin', tailSize: 1.24, tailCant: 0.40,
-      engines: 2, engineSep: 1.70, engineR: 1.08, nozzleFlare: 1.30, intake: 'side',
-      strakes: 1.4, ventral: 0.8, livery: 'splinter',
+      length: 4.84, width: 2.16, height: 1.42, wheelbase: 2.80, trackWidth: 1.84,
+      wheelR: 0.38, wheelW: 0.34, noseDrop: 0.34, tailRise: 0.16, cabin: 0.44,
+      cabinBack: 0.02, roofDrop: 0.34, wing: 0.85, wingH: 0.52, diffuser: 0.9,
+      splitter: 1.0, sideScoop: 0.8, livery: 'ember',
     },
   },
   {
-    id: 'wraith', name: 'NX-3 WRAITH', class: 'Stealth Prototype',
-    desc: 'Faceted, radar-dark and unnervingly quiet until the reheat lights. Built for pilots who prefer to be past you before you knew they were there.',
-    stats: { speed: 0.80, accel: 0.78, handling: 0.76, boost: 0.74, durability: 0.58 },
-    ability: 'Ghost Frame — Phase Shift lasts 50% longer.',
-    abilityKey: 'ghost',
-    unlock: { type: 'credits', cost: 22000 },
-    colors: { primary: 0x4a5058, secondary: 0x101317, accent: 0x9fb4c7, emissive: 0x8fd6ff, trail: 0xaad4ff },
+    id: 'venom', name: 'GT-4 VENOM', class: 'Mid-Engine Prototype',
+    desc: 'Everything heavy is between the axles and everything else was thrown away. It changes direction like the road just moved under it, and it will spit you off the outside rail the one time you ask for more than it has.',
+    stats: { speed: 0.90, accel: 0.94, handling: 0.98, boost: 0.86, durability: 0.60 },
+    ability: 'Snap Rotation — the drift trim rotates 30% harder and settles faster.',
+    abilityKey: 'trim',
+    unlock: { type: 'credits', cost: 12000 },
+    colors: { primary: 0x6ef23a, secondary: 0x101a0c, accent: 0xc4ff5a, emissive: 0x9dff4a, trail: 0xd8ff8a },
+    model: {
+      file: 'Assets/3d/vehicles/venom.glb',
+      lod1: 'Assets/3d/vehicles/venom.lod1.glb',
+      quat: [0, 1, 0, 0],
+      length: 4.70,
+      exhausts: [[0.30, -0.36, 2.22], [-0.30, -0.36, 2.22]],
+      exhaustRadius: 0.10,
+    },
     shape: {
-      length: 19.0, noseLen: 0.33, noseSharp: 1.9, bodyW: 1.95, bodyH: 1.05,
-      wingSpan: 13.8, wingSweep: 0.78, wingRoot: 8.2, wingTip: 1.2, wingDihedral: 0.0, wingPos: 0.0,
-      canard: 0.0, canardSpan: 0, tail: 'v', tailSize: 1.0, tailCant: 0.72,
-      engines: 2, engineSep: 1.30, engineR: 0.84, nozzleFlare: 0.92, intake: 'dorsal',
-      strakes: 1.1, ventral: 0.2, livery: 'facet',
+      length: 4.70, width: 2.30, height: 1.19, wheelbase: 2.66, trackWidth: 1.94,
+      wheelR: 0.37, wheelW: 0.36, noseDrop: 0.38, tailRise: 0.06, cabin: 0.40,
+      cabinBack: -0.06, roofDrop: 0.28, wing: 0.45, wingH: 0.22, diffuser: 1.0,
+      splitter: 0.9, sideScoop: 1.0, livery: 'venom',
+    },
+  },
+  {
+    id: 'phantom', name: 'XR-1 PHANTOM', class: 'Nitrous Special',
+    desc: 'A chassis built around the bottle rather than the engine. The nitrous stage is a second powerplant with its own cooling, and on a long deck it simply refuses to stop pulling.',
+    stats: { speed: 0.92, accel: 0.90, handling: 0.80, boost: 1.00, durability: 0.70 },
+    ability: 'Deep Reserves — 30% more nitrous in the bottle.',
+    abilityKey: 'reserves',
+    unlock: { type: 'credits', cost: 28000 },
+    colors: { primary: 0xf2c032, secondary: 0x1a1508, accent: 0xffd24a, emissive: 0xffb648, trail: 0xffd98a },
+    model: {
+      file: 'Assets/3d/vehicles/phantom.glb',
+      lod1: 'Assets/3d/vehicles/phantom.lod1.glb',
+      quat: [0, 1, 0, 0],
+      length: 4.76,
+      exhausts: [[0.38, -0.36, 2.24], [-0.38, -0.36, 2.24]],
+      exhaustRadius: 0.10,
+    },
+    shape: {
+      length: 4.76, width: 2.22, height: 1.30, wheelbase: 2.74, trackWidth: 1.88,
+      wheelR: 0.37, wheelW: 0.34, noseDrop: 0.33, tailRise: 0.14, cabin: 0.42,
+      cabinBack: 0.0, roofDrop: 0.31, wing: 0.75, wingH: 0.46, diffuser: 0.8,
+      splitter: 0.9, sideScoop: 0.9, livery: 'chevron',
     },
   },
   {
     id: 'omega', name: 'OM-X OMEGA', class: 'Legendary Prototype',
-    desc: 'An experimental core wrapped in an airframe that should not be flyable. Reheat measured in the wrong units. Reserved for pilots who have proven everything else.',
-    stats: { speed: 1.00, accel: 0.96, handling: 0.82, boost: 1.00, durability: 0.74 },
-    ability: 'Overcharge — 35% more reheat thrust at the top of the envelope.',
+    desc: 'An experimental drivetrain wrapped in a body that should not be legal on this circuit. Nitrous measured in the wrong units. Reserved for drivers who have proven everything else.',
+    stats: { speed: 1.00, accel: 0.98, handling: 0.90, boost: 1.00, durability: 0.76 },
+    ability: 'Overcharge — 35% more nitrous thrust at the top of the envelope.',
     abilityKey: 'overcharge',
-    unlock: { type: 'achievement', id: 'legend', label: 'Win a Legendary difficulty race' },
-    colors: { primary: 0x14161b, secondary: 0x2b2f38, accent: 0xff7a18, emissive: 0xff9a2e, trail: 0xffb15a },
+    unlock: { type: 'achievement', id: 'legend', label: 'Win a race on Legendary difficulty' },
+    colors: { primary: 0x14161b, secondary: 0x2b2f38, accent: 0xff2f4a, emissive: 0xff3a3a, trail: 0xff7a5a },
     shape: {
-      length: 22.0, noseLen: 0.35, noseSharp: 2.2, bodyW: 1.86, bodyH: 1.30,
-      wingSpan: 15.0, wingSweep: 0.74, wingRoot: 7.8, wingTip: 1.3, wingDihedral: 0.05, wingPos: 0.03,
-      canard: 0.8, canardSpan: 6.2, tail: 'twin', tailSize: 1.22, tailCant: 0.54,
-      engines: 2, engineSep: 1.56, engineR: 1.06, nozzleFlare: 1.42, intake: 'chin',
-      strakes: 1.4, ventral: 0.8, livery: 'ember',
+      length: 4.92, width: 2.32, height: 1.16, wheelbase: 2.86, trackWidth: 1.98,
+      wheelR: 0.39, wheelW: 0.38, noseDrop: 0.42, tailRise: 0.08, cabin: 0.38,
+      cabinBack: -0.08, roofDrop: 0.26, wing: 0.95, wingH: 0.56, diffuser: 1.2,
+      splitter: 1.1, sideScoop: 1.1, livery: 'omega',
     },
   },
 ];
 
-export const AIRCRAFT_BY_ID = Object.fromEntries(AIRCRAFT.map((a) => [a.id, a]));
+export const CARS_BY_ID = Object.fromEntries(CARS.map((c) => [c.id, c]));
 
 /* ===========================================================================
- * BIOMES / LOCATIONS
+ * VENUES / LOCATIONS
  * ------------------------------------------------------------------------
  * The roster lives in ./locations.js, which is the root of the graph. A
- * location is an *aerial* interpretation: the aircraft always races through
- * open sky, and the location decides what is underneath it, what is built on
- * it and what the air looks like.
+ * location decides what is UNDER the road, what is built on it, what grows on
+ * it, what the air looks like and what the road itself is made of.
  *
  * A LOCATION IS A WORLD TYPE, NOT A FIXED MAP — every field over there is a
  * constraint the seeded generators in world.js grow a fresh world inside.
@@ -736,6 +657,7 @@ export const AIRCRAFT_BY_ID = Object.fromEntries(AIRCRAFT.map((a) => [a.id, a]))
 export {
   LOCATIONS, LOCATIONS_BY_ID, LOCATION_MENU, RANDOM_LOCATION,
   STRUCTURE_KINDS, VENUE_KINDS, VEHICLE_KINDS, TREE_SPECIES, FLOWER_KINDS,
+  COASTER_STYLES,
 } from './locations.js';
 
 export const BIOMES = LOCATIONS;
@@ -745,61 +667,70 @@ export const BIOMES_BY_ID = LOCATIONS_BY_ID;
  * WEATHER + TIME OF DAY
  * ------------------------------------------------------------------------
  * Every state below is selectable from the main menu. A location publishes a
- * `weather` pool of the states that make sense for it — you cannot fly a dust
- * storm through a glacier — and the menu greys out anything outside that pool.
- * `Random` (the default) draws from the pool at launch using the run seed.
+ * `weather` pool of the states that make sense for it — you cannot race a dust
+ * storm across a glacier — and the menu greys out anything outside that pool.
+ *
+ * CLEAR is the shipping default and it flies at every venue on the roster, so
+ * a first launch always shows the road, the drop and the land under it.
+ * `Random` draws from the location's own pool at the countdown using the run
+ * seed.
  *
  * `cloud`/`fog`/`vis` drive the sky shader and fog density, `precip` picks the
- * particle field, `wind`/`turb` feed the flight model, and `sat`/`exposure`
+ * particle field, `wind`/`turb` shove the car around and feed the crosswind on
+ * an exposed span, `grip` scales what the tyres can hold, and `sat`/`exposure`
  * grade the final image. `time` pins the sun where a state implies one.
  * ======================================================================== */
 
 export const WEATHER = {
   /* ---- clear family ---- */
-  clear:        { name: 'Clear Sky',      cloud: 0.22, fog: 0.35, vis: 1.00, precip: null,  precipRate: 0,    wind: 0.25, turb: 0.20, lightning: 0,    sat: 1.05, exposure: 1.00 },
-  brightSun:    { name: 'Bright Sunny',   cloud: 0.10, fog: 0.22, vis: 1.00, precip: null,  precipRate: 0,    wind: 0.18, turb: 0.14, lightning: 0,    sat: 1.12, exposure: 1.06 },
-  partlyCloudy: { name: 'Partly Cloudy',  cloud: 0.42, fog: 0.42, vis: 0.94, precip: null,  precipRate: 0,    wind: 0.32, turb: 0.26, lightning: 0,    sat: 1.02, exposure: 0.98 },
-  cloudy:       { name: 'Cloudy',         cloud: 0.68, fog: 0.55, vis: 0.86, precip: null,  precipRate: 0,    wind: 0.40, turb: 0.35, lightning: 0,    sat: 0.94, exposure: 0.94 },
-  overcast:     { name: 'Overcast',       cloud: 0.88, fog: 0.62, vis: 0.80, precip: null,  precipRate: 0,    wind: 0.46, turb: 0.40, lightning: 0,    sat: 0.86, exposure: 0.88 },
-  darkClouds:   { name: 'Dark Clouds',    cloud: 1.05, fog: 0.74, vis: 0.68, precip: null,  precipRate: 0,    wind: 0.62, turb: 0.56, lightning: 0.02, sat: 0.78, exposure: 0.80 },
+  clear:        { name: 'Clear',          cloud: 0.22, fog: 0.32, vis: 1.00, precip: null,  precipRate: 0,    wind: 0.22, turb: 0.18, lightning: 0,    sat: 1.06, exposure: 1.00, grip: 1.00 },
+  brightSun:    { name: 'Bright Sun',     cloud: 0.10, fog: 0.20, vis: 1.00, precip: null,  precipRate: 0,    wind: 0.16, turb: 0.12, lightning: 0,    sat: 1.12, exposure: 1.06, grip: 1.00 },
+  partlyCloudy: { name: 'Partly Cloudy',  cloud: 0.42, fog: 0.40, vis: 0.94, precip: null,  precipRate: 0,    wind: 0.30, turb: 0.24, lightning: 0,    sat: 1.02, exposure: 0.98, grip: 1.00 },
+  cloudy:       { name: 'Cloudy',         cloud: 0.68, fog: 0.52, vis: 0.86, precip: null,  precipRate: 0,    wind: 0.38, turb: 0.33, lightning: 0,    sat: 0.94, exposure: 0.94, grip: 0.99 },
+  overcast:     { name: 'Overcast',       cloud: 0.88, fog: 0.60, vis: 0.80, precip: null,  precipRate: 0,    wind: 0.44, turb: 0.38, lightning: 0,    sat: 0.86, exposure: 0.88, grip: 0.98 },
+  darkClouds:   { name: 'Dark Clouds',    cloud: 1.05, fog: 0.72, vis: 0.68, precip: null,  precipRate: 0,    wind: 0.60, turb: 0.54, lightning: 0.02, sat: 0.78, exposure: 0.80, grip: 0.96 },
+  heatHaze:     { name: 'Heat Haze',      cloud: 0.14, fog: 0.46, vis: 0.90, precip: null,  precipRate: 0,    wind: 0.34, turb: 0.42, lightning: 0,    sat: 1.14, exposure: 1.08, grip: 0.94, shimmer: 1 },
   /* ---- cloud-structure states — the sky itself is the terrain ---- */
-  floatingClouds:  { name: 'Floating Clouds',  cloud: 0.58, fog: 0.40, vis: 0.92, precip: null, precipRate: 0, wind: 0.28, turb: 0.30, lightning: 0, sat: 1.04, exposure: 1.00, banks: 1.3 },
-  suspendedClouds: { name: 'Suspended Clouds', cloud: 0.75, fog: 0.50, vis: 0.88, precip: null, precipRate: 0, wind: 0.22, turb: 0.34, lightning: 0, sat: 1.02, exposure: 0.98, banks: 1.8 },
-  denseCloud:   { name: 'Dense Cloud',    cloud: 1.20, fog: 0.85, vis: 0.46, precip: null,  precipRate: 0,    wind: 0.55, turb: 0.55, lightning: 0,    sat: 0.88, exposure: 0.90 },
+  floatingClouds:  { name: 'Floating Clouds',  cloud: 0.58, fog: 0.38, vis: 0.92, precip: null, precipRate: 0, wind: 0.26, turb: 0.28, lightning: 0, sat: 1.04, exposure: 1.00, banks: 1.3, grip: 1.00 },
+  suspendedClouds: { name: 'Suspended Clouds', cloud: 0.75, fog: 0.48, vis: 0.88, precip: null, precipRate: 0, wind: 0.20, turb: 0.32, lightning: 0, sat: 1.02, exposure: 0.98, banks: 1.8, grip: 1.00 },
+  denseCloud:   { name: 'Dense Cloud',    cloud: 1.20, fog: 0.85, vis: 0.46, precip: null,  precipRate: 0,    wind: 0.52, turb: 0.52, lightning: 0,    sat: 0.88, exposure: 0.90, grip: 0.97 },
   /* ---- obscuration ---- */
-  fog:          { name: 'Fog',            cloud: 0.60, fog: 0.95, vis: 0.46, precip: null,  precipRate: 0,    wind: 0.18, turb: 0.24, lightning: 0,    sat: 0.86, exposure: 0.94 },
-  fogBank:      { name: 'Fog Bank',       cloud: 0.72, fog: 1.20, vis: 0.34, precip: null,  precipRate: 0,    wind: 0.20, turb: 0.28, lightning: 0,    sat: 0.82, exposure: 0.92 },
-  frozenFog:    { name: 'Frozen Fog',     cloud: 0.78, fog: 1.15, vis: 0.36, precip: 'snow', precipRate: 0.25, wind: 0.34, turb: 0.34, lightning: 0,    sat: 0.80, exposure: 1.00 },
-  dustStorm:    { name: 'Dust Atmosphere',cloud: 0.55, fog: 1.10, vis: 0.38, precip: 'dust', precipRate: 0.9,  wind: 0.85, turb: 0.78, lightning: 0,    sat: 0.92, exposure: 0.94, tint: 0xd9a463 },
+  fog:          { name: 'Fog',            cloud: 0.60, fog: 0.95, vis: 0.46, precip: null,  precipRate: 0,    wind: 0.16, turb: 0.22, lightning: 0,    sat: 0.86, exposure: 0.94, grip: 0.95 },
+  fogBank:      { name: 'Fog Bank',       cloud: 0.72, fog: 1.20, vis: 0.34, precip: null,  precipRate: 0,    wind: 0.18, turb: 0.26, lightning: 0,    sat: 0.82, exposure: 0.92, grip: 0.94 },
+  frozenFog:    { name: 'Frozen Fog',     cloud: 0.78, fog: 1.15, vis: 0.36, precip: 'snow', precipRate: 0.25, wind: 0.32, turb: 0.32, lightning: 0,    sat: 0.80, exposure: 1.00, grip: 0.74 },
+  dustStorm:    { name: 'Dust Storm',     cloud: 0.55, fog: 1.10, vis: 0.38, precip: 'dust', precipRate: 0.9,  wind: 0.85, turb: 0.78, lightning: 0,    sat: 0.92, exposure: 0.94, tint: 0xd9a463, grip: 0.86 },
   /* ---- precipitation ---- */
-  lightRain:    { name: 'Light Rain',     cloud: 0.78, fog: 0.70, vis: 0.72, precip: 'rain', precipRate: 0.35, wind: 0.50, turb: 0.45, lightning: 0,    sat: 0.90, exposure: 0.88, wet: 0.55 },
-  heavyRain:    { name: 'Heavy Rain',     cloud: 0.92, fog: 0.88, vis: 0.54, precip: 'rain', precipRate: 1.00, wind: 0.72, turb: 0.68, lightning: 0.05, sat: 0.84, exposure: 0.80, wet: 1.00 },
-  snow:         { name: 'Snow',           cloud: 0.80, fog: 0.78, vis: 0.66, precip: 'snow', precipRate: 0.45, wind: 0.45, turb: 0.42, lightning: 0,    sat: 0.86, exposure: 1.02 },
-  heavySnow:    { name: 'Heavy Snow',     cloud: 0.95, fog: 0.95, vis: 0.40, precip: 'snow', precipRate: 1.10, wind: 0.80, turb: 0.72, lightning: 0,    sat: 0.78, exposure: 0.98 },
-  storm:        { name: 'Storm',          cloud: 0.96, fog: 0.92, vis: 0.48, precip: 'rain', precipRate: 0.80, wind: 0.92, turb: 0.90, lightning: 0.25, sat: 0.80, exposure: 0.76, wet: 0.90 },
-  thunderstorm: { name: 'Thunderstorm',   cloud: 1.00, fog: 0.95, vis: 0.42, precip: 'rain', precipRate: 1.15, wind: 1.00, turb: 1.00, lightning: 1.00, sat: 0.78, exposure: 0.72, wet: 1.00 },
+  mistRain:     { name: 'Drizzle',        cloud: 0.72, fog: 0.78, vis: 0.68, precip: 'rain', precipRate: 0.22, wind: 0.40, turb: 0.36, lightning: 0,    sat: 0.90, exposure: 0.90, wet: 0.40, grip: 0.88 },
+  lightRain:    { name: 'Light Rain',     cloud: 0.78, fog: 0.70, vis: 0.72, precip: 'rain', precipRate: 0.35, wind: 0.48, turb: 0.44, lightning: 0,    sat: 0.90, exposure: 0.88, wet: 0.55, grip: 0.82 },
+  heavyRain:    { name: 'Heavy Rain',     cloud: 0.92, fog: 0.88, vis: 0.54, precip: 'rain', precipRate: 1.00, wind: 0.70, turb: 0.66, lightning: 0.05, sat: 0.84, exposure: 0.80, wet: 1.00, grip: 0.70 },
+  snow:         { name: 'Snow',           cloud: 0.80, fog: 0.78, vis: 0.66, precip: 'snow', precipRate: 0.45, wind: 0.44, turb: 0.40, lightning: 0,    sat: 0.86, exposure: 1.02, grip: 0.72 },
+  heavySnow:    { name: 'Heavy Snow',     cloud: 0.95, fog: 0.95, vis: 0.40, precip: 'snow', precipRate: 1.10, wind: 0.78, turb: 0.70, lightning: 0,    sat: 0.78, exposure: 0.98, grip: 0.62 },
+  blizzard:     { name: 'Blizzard',       cloud: 1.10, fog: 1.10, vis: 0.28, precip: 'snow', precipRate: 1.40, wind: 1.00, turb: 0.92, lightning: 0,    sat: 0.72, exposure: 0.94, grip: 0.54 },
+  storm:        { name: 'Storm',          cloud: 0.96, fog: 0.92, vis: 0.48, precip: 'rain', precipRate: 0.80, wind: 0.92, turb: 0.90, lightning: 0.25, sat: 0.80, exposure: 0.76, wet: 0.90, grip: 0.66 },
+  thunderstorm: { name: 'Thunderstorm',   cloud: 1.00, fog: 0.95, vis: 0.42, precip: 'rain', precipRate: 1.15, wind: 1.00, turb: 1.00, lightning: 1.00, sat: 0.78, exposure: 0.72, wet: 1.00, grip: 0.60 },
   /* ---- times of day that carry their own light ---- */
-  dawn:         { name: 'Dawn',           cloud: 0.44, fog: 0.78, vis: 0.84, precip: null,  precipRate: 0,    wind: 0.22, turb: 0.20, lightning: 0,    sat: 1.06, exposure: 1.04, time: 'dawn' },
-  sunrise:      { name: 'Sunrise',        cloud: 0.50, fog: 0.72, vis: 0.86, precip: null,  precipRate: 0,    wind: 0.28, turb: 0.24, lightning: 0,    sat: 1.10, exposure: 1.00, time: 'sunrise' },
-  goldenHour:   { name: 'Golden Hour',    cloud: 0.38, fog: 0.50, vis: 0.92, precip: null,  precipRate: 0,    wind: 0.26, turb: 0.22, lightning: 0,    sat: 1.18, exposure: 1.04, time: 'goldenHour' },
-  sunset:       { name: 'Sunset',         cloud: 0.45, fog: 0.55, vis: 0.90, precip: null,  precipRate: 0,    wind: 0.30, turb: 0.25, lightning: 0,    sat: 1.14, exposure: 1.02, time: 'sunset' },
-  dusk:         { name: 'Dusk',           cloud: 0.52, fog: 0.62, vis: 0.84, precip: null,  precipRate: 0,    wind: 0.30, turb: 0.28, lightning: 0,    sat: 1.02, exposure: 1.10, time: 'dusk' },
-  night:        { name: 'Night',          cloud: 0.42, fog: 0.55, vis: 0.80, precip: null,  precipRate: 0,    wind: 0.32, turb: 0.30, lightning: 0,    sat: 0.94, exposure: 1.18, time: 'night' },
-  neonNight:    { name: 'Neon Night',     cloud: 0.62, fog: 0.86, vis: 0.64, precip: null,   precipRate: 0,    wind: 0.40, turb: 0.38, lightning: 0,    sat: 1.22, exposure: 1.22, time: 'night', tint: 0x5a3aff, wet: 0, neon: 1 },
+  dawn:         { name: 'Dawn',           cloud: 0.44, fog: 0.74, vis: 0.84, precip: null,  precipRate: 0,    wind: 0.20, turb: 0.18, lightning: 0,    sat: 1.06, exposure: 1.04, time: 'dawn', grip: 0.98 },
+  sunrise:      { name: 'Sunrise',        cloud: 0.50, fog: 0.68, vis: 0.86, precip: null,  precipRate: 0,    wind: 0.26, turb: 0.22, lightning: 0,    sat: 1.10, exposure: 1.00, time: 'sunrise', grip: 0.99 },
+  goldenHour:   { name: 'Golden Hour',    cloud: 0.38, fog: 0.48, vis: 0.92, precip: null,  precipRate: 0,    wind: 0.24, turb: 0.20, lightning: 0,    sat: 1.18, exposure: 1.04, time: 'goldenHour', grip: 1.00 },
+  sunset:       { name: 'Sunset',         cloud: 0.45, fog: 0.52, vis: 0.90, precip: null,  precipRate: 0,    wind: 0.28, turb: 0.23, lightning: 0,    sat: 1.14, exposure: 1.02, time: 'sunset', grip: 1.00 },
+  dusk:         { name: 'Dusk',           cloud: 0.52, fog: 0.60, vis: 0.84, precip: null,  precipRate: 0,    wind: 0.28, turb: 0.26, lightning: 0,    sat: 1.02, exposure: 1.10, time: 'dusk', grip: 0.98 },
+  night:        { name: 'Night',          cloud: 0.42, fog: 0.52, vis: 0.80, precip: null,  precipRate: 0,    wind: 0.30, turb: 0.28, lightning: 0,    sat: 0.94, exposure: 1.18, time: 'night', grip: 0.96 },
+  neonNight:    { name: 'Neon Night',     cloud: 0.62, fog: 0.84, vis: 0.64, precip: null,  precipRate: 0,    wind: 0.38, turb: 0.36, lightning: 0,    sat: 1.22, exposure: 1.22, time: 'night', tint: 0x5a3aff, wet: 0.25, neon: 1, grip: 0.94 },
 };
 export const WEATHER_IDS = Object.keys(WEATHER);
 
 /**
- * The order the WEATHER tab lists states in. `random` is not a weather state —
- * it is the instruction to draw one from the location's pool, and it is the
- * shipping default.
+ * The order the WEATHER tab lists states in. CLEAR leads because it is the
+ * shipping default; `random` is not a weather state — it is the instruction to
+ * draw one from the location's pool.
  */
 export const WEATHER_MENU = [
-  'random',
-  'clear', 'brightSun', 'partlyCloudy', 'cloudy', 'overcast', 'darkClouds',
+  'clear', 'brightSun', 'partlyCloudy', 'cloudy', 'overcast', 'darkClouds', 'heatHaze',
   'floatingClouds', 'suspendedClouds', 'fog', 'fogBank',
   'dawn', 'sunrise', 'goldenHour', 'sunset', 'dusk', 'night', 'neonNight',
-  'lightRain', 'heavyRain', 'snow', 'heavySnow', 'storm', 'thunderstorm', 'dustStorm',
+  'mistRain', 'lightRain', 'heavyRain', 'storm', 'thunderstorm',
+  'snow', 'heavySnow', 'blizzard', 'frozenFog', 'dustStorm',
+  'random',
 ];
 
 /** Sun elevation/azimuth + colour identity per time of day. */
@@ -816,68 +747,86 @@ export const TIME_OF_DAY = {
 };
 
 /* ===========================================================================
- * TRACK SEGMENTS
+ * COASTER SEGMENTS
  * ------------------------------------------------------------------------
- * The procedural route is a sequence of these. Each describes how heading,
- * pitch, corridor radius and content density evolve over its length. The
- * generator enforces `minAlt`, curvature limits and corridor clearance so an
- * impossible route can never be produced.
+ * The procedural road is a sequence of these. Each describes how heading,
+ * gradient, BANK, deck width and content density evolve over its length. The
+ * generator samples the terrain heightfield while it builds and enforces
+ * clearance, curvature limits and a reserved racing line, so an impossible
+ * road can never be produced — every one of them is driveable, and the hard
+ * ones are hard because of the speed they want, not because they are broken.
+ *
+ * `turn` is radians of heading change over the whole segment, and it is
+ * DELIBERATELY LARGE: this is a rollercoaster, and a road you can see the end
+ * of is a road with nothing on it. `roll` is full barrel rotations — a value
+ * of 1 is a complete inversion, which the car drives through without any
+ * special case because it is bound to the deck rather than to gravity.
+ * `bank` is how hard the deck leans into its own corner.
  * ======================================================================== */
 
 export const SEGMENTS = [
-  { id: 'straight',    name: 'Sky Corridor',        w: 12, turn: [0, 0.10],   pitch: [-0.04, 0.04], radius: [1.0, 1.25], nodes: 8,  speed: 1.10, obst: 0.7, rings: 1.2, risk: 0.4 },
-  { id: 'highway',     name: 'Aerial Highway',      w: 9,  turn: [0, 0.16],   pitch: [-0.03, 0.03], radius: [1.5, 1.9],  nodes: 10, speed: 1.20, obst: 0.5, rings: 1.5, risk: 0.25 },
-  { id: 'sweeper',     name: 'Long Sweeper',        w: 11, turn: [0.28, 0.55],pitch: [-0.05, 0.05], radius: [1.0, 1.2],  nodes: 10, speed: 1.0,  obst: 0.8, rings: 1.1, risk: 0.5 },
-  { id: 'chicane',     name: 'Chicane',             w: 8,  turn: [0.55, 0.95],pitch: [-0.06, 0.06], radius: [0.78, 0.95],nodes: 8,  speed: 0.86, obst: 1.0, rings: 0.9, risk: 0.75 },
-  { id: 'canyonRun',   name: 'Narrow Canyon',       w: 7,  turn: [0.30, 0.75],pitch: [-0.08, 0.02], radius: [0.5, 0.68], nodes: 9,  speed: 0.9,  obst: 1.3, rings: 0.8, risk: 0.95, lowAlt: true },
-  { id: 'climb',       name: 'Vertical Climb',      w: 6,  turn: [0, 0.22],   pitch: [0.22, 0.42],  radius: [0.9, 1.15], nodes: 7,  speed: 0.95, obst: 0.6, rings: 1.3, risk: 0.5 },
-  { id: 'dive',        name: 'Power Dive',          w: 6,  turn: [0, 0.22],   pitch: [-0.44, -0.24],radius: [0.9, 1.15], nodes: 7,  speed: 1.25, obst: 0.9, rings: 1.3, risk: 0.7 },
-  { id: 'spiral',      name: 'Spiral',              w: 5,  turn: [0.9, 1.35], pitch: [-0.10, 0.16], radius: [0.72, 0.9], nodes: 12, speed: 0.82, obst: 0.9, rings: 1.4, risk: 0.85, roll: 1.0 },
-  { id: 'corkscrew',   name: 'Corkscrew',           w: 4,  turn: [0.7, 1.15], pitch: [-0.16, 0.22], radius: [0.66, 0.85],nodes: 12, speed: 0.85, obst: 0.8, rings: 1.6, risk: 0.9, roll: 1.6 },
-  { id: 'tunnel',      name: 'Aerial Tunnel',       w: 5,  turn: [0.1, 0.35], pitch: [-0.06, 0.06], radius: [0.42, 0.55],nodes: 8,  speed: 1.05, obst: 1.1, rings: 1.0, risk: 1.0, tunnel: true },
-  { id: 'cloudTunnel', name: 'Cloud Tunnel',        w: 6,  turn: [0.15, 0.45],pitch: [-0.08, 0.10], radius: [0.7, 0.95], nodes: 9,  speed: 1.0,  obst: 0.7, rings: 1.2, risk: 0.7, cloudDense: true },
-  { id: 'cityRun',     name: 'City Corridor',       w: 7,  turn: [0.25, 0.7], pitch: [-0.06, 0.06], radius: [0.55, 0.8], nodes: 10, speed: 0.92, obst: 1.4, rings: 0.9, risk: 0.95, lowAlt: true, urban: true },
-  { id: 'towerWeave',  name: 'Tower Weave',         w: 5,  turn: [0.6, 1.05], pitch: [-0.10, 0.14], radius: [0.6, 0.82], nodes: 10, speed: 0.88, obst: 1.5, rings: 1.0, risk: 1.05, urban: true },
-  { id: 'bridgeSpan',  name: 'Sky Bridge Span',     w: 5,  turn: [0.05, 0.25],pitch: [-0.05, 0.05], radius: [0.8, 1.0],  nodes: 8,  speed: 1.05, obst: 1.2, rings: 1.1, risk: 0.8, structure: 'bridge' },
-  { id: 'gateArray',   name: 'Energy Gate Array',   w: 7,  turn: [0.1, 0.4],  pitch: [-0.08, 0.10], radius: [0.85, 1.1], nodes: 9,  speed: 1.0,  obst: 0.6, rings: 2.2, risk: 0.6, gates: true },
-  { id: 'islandField', name: 'Floating Islands',    w: 6,  turn: [0.3, 0.8],  pitch: [-0.12, 0.14], radius: [0.75, 1.0], nodes: 10, speed: 0.95, obst: 1.35, rings: 1.1, risk: 0.9, islands: true },
-  { id: 'stormCell',   name: 'Storm Cell',          w: 4,  turn: [0.35, 0.85],pitch: [-0.14, 0.16], radius: [0.7, 0.95], nodes: 10, speed: 0.9,  obst: 1.0, rings: 1.0, risk: 1.1, storm: true },
-  { id: 'lowPass',     name: 'Low Altitude Run',    w: 5,  turn: [0.2, 0.6],  pitch: [-0.12, 0.06], radius: [0.62, 0.85],nodes: 9,  speed: 1.05, obst: 1.25, rings: 1.0, risk: 1.1, lowAlt: true, forceLow: true },
-  { id: 'highSpeed',   name: 'High Altitude Sprint',w: 6,  turn: [0, 0.12],   pitch: [0.02, 0.14],  radius: [1.3, 1.7],  nodes: 9,  speed: 1.35, obst: 0.4, rings: 1.4, risk: 0.35, forceHigh: true },
-  { id: 'splitRoute',  name: 'Route Split',         w: 6,  turn: [0.15, 0.5], pitch: [-0.08, 0.10], radius: [1.1, 1.45], nodes: 9,  speed: 1.0,  obst: 0.9, rings: 1.2, risk: 0.7, split: true },
-  { id: 'shortcut',    name: 'High-Risk Shortcut',  w: 3,  turn: [0.4, 0.9],  pitch: [-0.16, 0.12], radius: [0.45, 0.62],nodes: 7,  speed: 1.1,  obst: 1.6, rings: 1.3, risk: 1.4, shortcut: true },
-  { id: 'debrisField', name: 'Debris Field',        w: 4,  turn: [0.2, 0.55], pitch: [-0.10, 0.10], radius: [0.8, 1.05], nodes: 9,  speed: 0.95, obst: 1.8, rings: 0.8, risk: 1.25 },
+  { id: 'straight',    name: 'Sky Straight',        w: 8,  turn: [0, 0.14],   pitch: [-0.05, 0.05], radius: [1.05, 1.30], nodes: 9,  speed: 1.15, obst: 0.7, rings: 1.2, risk: 0.35, bank: 0.1 },
+  { id: 'highway',     name: 'Elevated Highway',    w: 7,  turn: [0, 0.22],   pitch: [-0.04, 0.04], radius: [1.45, 1.80], nodes: 11, speed: 1.22, obst: 0.5, rings: 1.5, risk: 0.22, bank: 0.2 },
+  { id: 'sweeper',     name: 'Banked Sweeper',      w: 11, turn: [0.55, 1.05],pitch: [-0.07, 0.07], radius: [1.0, 1.25],  nodes: 12, speed: 1.02, obst: 0.8, rings: 1.1, risk: 0.5,  bank: 1.0 },
+  { id: 'hairpin',     name: 'Sky Hairpin',         w: 8,  turn: [1.9, 2.75], pitch: [-0.08, 0.06], radius: [0.72, 0.92], nodes: 13, speed: 0.68, obst: 0.9, rings: 0.9, risk: 0.95, bank: 1.3 },
+  { id: 'chicane',     name: 'Chicane',             w: 9,  turn: [0.8, 1.35], pitch: [-0.07, 0.07], radius: [0.78, 0.98], nodes: 10, speed: 0.84, obst: 1.0, rings: 0.9, risk: 0.75, bank: 0.8, snake: 1 },
+  { id: 'esses',       name: 'Sky Esses',           w: 8,  turn: [1.1, 1.9],  pitch: [-0.09, 0.09], radius: [0.80, 1.02], nodes: 14, speed: 0.86, obst: 0.9, rings: 1.0, risk: 0.85, bank: 1.1, snake: 2 },
+  { id: 'canyonRun',   name: 'Canyon Run',          w: 7,  turn: [0.6, 1.3],  pitch: [-0.10, 0.03], radius: [0.55, 0.72], nodes: 11, speed: 0.90, obst: 1.3, rings: 0.8, risk: 1.0,  bank: 0.9, lowAlt: true },
+  { id: 'climb',       name: 'Lift Hill',           w: 7,  turn: [0, 0.34],   pitch: [0.30, 0.52],  radius: [0.92, 1.15], nodes: 9,  speed: 0.86, obst: 0.6, rings: 1.3, risk: 0.5,  bank: 0.2, lift: true },
+  { id: 'drop',        name: 'Vertical Drop',       w: 8,  turn: [0, 0.30],   pitch: [-0.72, -0.42],radius: [0.92, 1.15], nodes: 8,  speed: 1.40, obst: 0.9, rings: 1.3, risk: 0.8,  bank: 0.2, drop: true },
+  { id: 'camelback',   name: 'Camelback',           w: 7,  turn: [0.1, 0.40], pitch: [-0.30, 0.30], radius: [1.0, 1.25],  nodes: 12, speed: 1.10, obst: 0.7, rings: 1.4, risk: 0.6,  bank: 0.3, humps: 3 },
+  { id: 'spiral',      name: 'Helix',               w: 7,  turn: [2.6, 3.9],  pitch: [-0.16, 0.22],  radius: [0.72, 0.92], nodes: 16, speed: 0.80, obst: 0.9, rings: 1.4, risk: 0.9,  bank: 1.5, roll: 0.25 },
+  { id: 'corkscrew',   name: 'Corkscrew',           w: 6,  turn: [1.2, 2.1],  pitch: [-0.18, 0.26], radius: [0.68, 0.88], nodes: 15, speed: 0.86, obst: 0.8, rings: 1.6, risk: 1.0,  bank: 1.2, roll: 1.0 },
+  { id: 'barrelRoll',  name: 'Barrel Roll',         w: 5,  turn: [0.3, 0.9],  pitch: [-0.10, 0.14], radius: [0.72, 0.92], nodes: 13, speed: 1.0,  obst: 0.5, rings: 1.5, risk: 0.95, bank: 0.6, roll: 1.0, invert: true },
+  { id: 'loop',        name: 'Vertical Loop',       w: 4,  turn: [0.05, 0.30],pitch: [-0.12, 0.14], radius: [0.78, 0.96], nodes: 14, speed: 1.05, obst: 0.35,rings: 1.8, risk: 1.05, bank: 0.4, roll: 2.0, invert: true },
+  { id: 'tunnel',      name: 'Sky Tunnel',          w: 6,  turn: [0.25, 0.7], pitch: [-0.07, 0.07], radius: [0.50, 0.66], nodes: 10, speed: 1.05, obst: 1.1, rings: 1.0, risk: 0.95, bank: 0.7, tunnel: true },
+  { id: 'cloudTunnel', name: 'Cloud Bank Run',      w: 6,  turn: [0.35, 0.9], pitch: [-0.10, 0.12], radius: [0.72, 0.98], nodes: 11, speed: 1.0,  obst: 0.7, rings: 1.2, risk: 0.7,  bank: 0.9, cloudDense: true },
+  { id: 'cityRun',     name: 'City Weave',          w: 7,  turn: [0.7, 1.5],  pitch: [-0.08, 0.08], radius: [0.58, 0.80], nodes: 12, speed: 0.92, obst: 1.4, rings: 0.9, risk: 1.0,  bank: 1.0, lowAlt: true, urban: true },
+  { id: 'towerWeave',  name: 'Tower Weave',         w: 6,  turn: [1.2, 2.1],  pitch: [-0.12, 0.16], radius: [0.60, 0.82], nodes: 13, speed: 0.86, obst: 1.5, rings: 1.0, risk: 1.10, bank: 1.2, urban: true, snake: 2 },
+  { id: 'bridgeSpan',  name: 'Long Span',           w: 6,  turn: [0.05, 0.30],pitch: [-0.06, 0.06], radius: [0.82, 1.02], nodes: 9,  speed: 1.10, obst: 1.2, rings: 1.1, risk: 0.7,  bank: 0.2, structure: 'bridge' },
+  { id: 'gateArray',   name: 'Boost Gate Array',    w: 7,  turn: [0.2, 0.6],  pitch: [-0.10, 0.12], radius: [0.88, 1.12], nodes: 10, speed: 1.0,  obst: 0.6, rings: 2.2, risk: 0.55, bank: 0.6, gates: true },
+  { id: 'islandField', name: 'Floating Islands',    w: 6,  turn: [0.6, 1.4],  pitch: [-0.14, 0.16], radius: [0.75, 1.0],  nodes: 12, speed: 0.95, obst: 1.35,rings: 1.1, risk: 0.9,  bank: 1.0, islands: true },
+  { id: 'stormCell',   name: 'Storm Cell',          w: 4,  turn: [0.7, 1.5],  pitch: [-0.16, 0.18], radius: [0.70, 0.95], nodes: 12, speed: 0.9,  obst: 1.0, rings: 1.0, risk: 1.15, bank: 1.1, storm: true },
+  { id: 'lowPass',     name: 'Low Deck Run',        w: 5,  turn: [0.45, 1.1], pitch: [-0.14, 0.08], radius: [0.62, 0.85], nodes: 11, speed: 1.05, obst: 1.25,rings: 1.0, risk: 1.1,  bank: 1.0, lowAlt: true, forceLow: true },
+  { id: 'highSpeed',   name: 'High Deck Sprint',    w: 6,  turn: [0, 0.18],   pitch: [0.02, 0.16],  radius: [1.25, 1.65], nodes: 10, speed: 1.38, obst: 0.4, rings: 1.4, risk: 0.32, bank: 0.15, forceHigh: true },
+  { id: 'splitRoute',  name: 'Deck Split',          w: 6,  turn: [0.3, 0.9],  pitch: [-0.10, 0.12], radius: [1.10, 1.45], nodes: 10, speed: 1.0,  obst: 0.9, rings: 1.2, risk: 0.7,  bank: 0.7, split: true },
+  { id: 'shortcut',    name: 'High-Risk Shortcut',  w: 3,  turn: [0.9, 1.8],  pitch: [-0.20, 0.14], radius: [0.44, 0.60], nodes: 9,  speed: 1.1,  obst: 1.6, rings: 1.3, risk: 1.4,  bank: 1.3, shortcut: true },
+  { id: 'debrisField', name: 'Debris Field',        w: 4,  turn: [0.4, 1.0],  pitch: [-0.12, 0.12], radius: [0.80, 1.05], nodes: 11, speed: 0.95, obst: 1.8, rings: 0.8, risk: 1.25, bank: 0.8 },
 ];
 export const SEGMENTS_BY_ID = Object.fromEntries(SEGMENTS.map((s) => [s.id, s]));
 
 /* ===========================================================================
  * SPECIAL POWERS  (NUM 1 .. NUM 5)
+ * ------------------------------------------------------------------------
+ * The same five powers on the same five keys with the same cooldowns and
+ * durations they have always had. What each one does to a car is what has
+ * changed, not when you reach for it.
  * ======================================================================== */
 
 export const POWERS = [
   {
-    id: 'powerflight', slot: 1, name: 'POWER FLIGHT', short: 'PWR', icon: 'lift',
-    desc: 'Floods the airframe with lift. Gravity stops pulling, hard turns stop costing energy and the route ahead lights up. The recovery button when a line has gone wrong.',
+    id: 'powerflight', slot: 1, name: 'MAG-LOCK', short: 'MAG', icon: 'maglock',
+    desc: 'Energises the deck plates under the car. Gravity stops pulling you off the outside of a corner, hard direction changes stop costing speed and the road ahead lights up. The recovery button when a line has gone wrong.',
     cooldown: 20, duration: 7.0, color: 0x39f5ff,
   },
   {
     id: 'turbo', slot: 2, name: 'TURBO SPEED', short: 'TRB', icon: 'turbo',
-    desc: 'Dumps the reserve into the reheat stage. Extreme acceleration and a raised speed ceiling, at the cost of turn authority.',
+    desc: 'Dumps the reserve into the nitrous stage. Extreme acceleration and a raised speed ceiling, at the cost of steering authority — it will take you to 500 km/h and it will not help you turn there.',
     cooldown: 25, duration: 6.0, color: 0xff8a3a,
   },
   {
-    id: 'maneuver', slot: 3, name: 'COMBAT MANEUVERS', short: 'MNV', icon: 'maneuver',
-    desc: 'Combat trim: near-instant control response, far higher roll and G limits, and the airspace around you seems to slow while you thread it.',
+    id: 'maneuver', slot: 3, name: 'DRIFT TRIM', short: 'DFT', icon: 'drift',
+    desc: 'Competition trim: near-instant steering response, far higher grip and slide limits, and the road seems to slow down while you thread it.',
     cooldown: 30, duration: 5.0, color: 0x8fd6ff,
   },
   {
-    id: 'shield', slot: 4, name: 'AERIAL SHIELD', short: 'SHD', icon: 'shield',
-    desc: 'Projects a hardened collision envelope. Impacts are absorbed instead of damaging the hull.',
+    id: 'shield', slot: 4, name: 'IMPACT SHIELD', short: 'SHD', icon: 'shield',
+    desc: 'Projects a hardened collision envelope around the chassis. Barriers, debris and rival contact are absorbed instead of damaging the car.',
     cooldown: 40, duration: 8.0, color: 0x5fe4ff,
   },
   {
     id: 'phase', slot: 5, name: 'PHASE SHIFT', short: 'PHS', icon: 'phase',
-    desc: 'Desynchronises the airframe so it passes cleanly through soft obstacles, debris and energy barriers.',
+    desc: 'Desynchronises the chassis so it passes cleanly through soft obstacles, debris and energy barriers.',
     cooldown: 45, duration: 5.0, color: 0xb478ff,
   },
 ];
@@ -886,15 +835,14 @@ export const POWERS_BY_ID = Object.fromEntries(POWERS.map((p) => [p.id, p]));
 /* ===========================================================================
  * DIFFICULTY
  * ------------------------------------------------------------------------
- * Difficulty changes *behaviour*, not just AI top speed: obstacle density,
- * route complexity, recovery windows, weather severity and traffic all move.
+ * Difficulty changes *behaviour*, not just rival top speed: obstacle density,
+ * road complexity, recovery windows, weather severity and traffic all move.
+ * HARD is the shipping default.
  *
- * SQUADRON SIZE is one of those behaviours. It used to be a flat hundred-plus
- * in every mode at every setting, which made Hard and Legendary the same wall
- * of airframes and left no room for the ladder to mean anything. It is now a
- * per-difficulty number — thirty on Hard — and the count climbs with the
- * setting rather than with nothing at all. `COMBAT.minEnemies` is the fallback
- * for a caller that has no difficulty to hand; the director prefers this.
+ * PACK SIZE is one of those behaviours. It is a per-difficulty number — thirty
+ * on Hard — and the count climbs with the setting rather than with nothing at
+ * all. `COMBAT.minEnemies` is the fallback for a caller that has no difficulty
+ * to hand; the director prefers this.
  * ======================================================================== */
 
 export const DIFFICULTIES = {
@@ -903,50 +851,51 @@ export const DIFFICULTIES = {
     aiSkill: 0.52, aiAggression: 0.30, aiSpeed: 0.86, aiMistake: 0.22, aiPowerUse: 0.3, aiRubberband: 0.5,
     obstacleDensity: 0.55, trafficDensity: 0.5, routeComplexity: 0.4, weatherSeverity: 0.5,
     turbulence: 0.5, damageScale: 0.6, recoveryWindow: 2.2, rewardMult: 1.0, aiCount: 5, timeBonus: 1.35,
-    squadron: 16,
+    squadron: 16, gripBonus: 1.10,
   },
   hard: {
-    name: 'HARD', order: 1, desc: 'Rivals defend position and the route stops being polite.',
+    name: 'HARD', order: 1, desc: 'Rivals defend position and the road stops being polite.',
     aiSkill: 0.66, aiAggression: 0.48, aiSpeed: 0.93, aiMistake: 0.14, aiPowerUse: 0.5, aiRubberband: 0.42,
     obstacleDensity: 0.78, trafficDensity: 0.72, routeComplexity: 0.62, weatherSeverity: 0.72,
     turbulence: 0.72, damageScale: 0.8, recoveryWindow: 1.8, rewardMult: 1.35, aiCount: 6, timeBonus: 1.18,
-    squadron: 30,
+    squadron: 30, gripBonus: 1.0,
   },
   elite: {
-    name: 'ELITE', order: 2, desc: 'The championship standard. Intelligent rivals, dense airspace, real consequences.',
+    name: 'ELITE', order: 2, desc: 'The championship standard. Intelligent rivals, dense road, real consequences.',
     aiSkill: 0.79, aiAggression: 0.62, aiSpeed: 1.0, aiMistake: 0.08, aiPowerUse: 0.7, aiRubberband: 0.34,
     obstacleDensity: 1.0, trafficDensity: 0.95, routeComplexity: 0.82, weatherSeverity: 0.9,
     turbulence: 0.9, damageScale: 1.0, recoveryWindow: 1.5, rewardMult: 1.75, aiCount: 7, timeBonus: 1.0,
-    squadron: 46,
+    squadron: 46, gripBonus: 0.96,
   },
   master: {
     name: 'MASTER', order: 3, desc: 'Rivals read your line and close the door before you commit to it.',
     aiSkill: 0.89, aiAggression: 0.76, aiSpeed: 1.06, aiMistake: 0.04, aiPowerUse: 0.85, aiRubberband: 0.24,
     obstacleDensity: 1.25, trafficDensity: 1.15, routeComplexity: 0.94, weatherSeverity: 1.05,
     turbulence: 1.05, damageScale: 1.25, recoveryWindow: 1.2, rewardMult: 2.3, aiCount: 7, timeBonus: 0.9,
-    squadron: 64,
+    squadron: 64, gripBonus: 0.92,
   },
   legendary: {
-    name: 'LEGENDARY', order: 4, desc: 'No mistakes, no mercy, no clean air. Very few pilots finish.',
+    name: 'LEGENDARY', order: 4, desc: 'No mistakes, no mercy, no clean deck. Very few drivers finish.',
     aiSkill: 0.97, aiAggression: 0.92, aiSpeed: 1.12, aiMistake: 0.015, aiPowerUse: 1.0, aiRubberband: 0.16,
     obstacleDensity: 1.55, trafficDensity: 1.35, routeComplexity: 1.0, weatherSeverity: 1.2,
     turbulence: 1.2, damageScale: 1.5, recoveryWindow: 0.95, rewardMult: 3.2, aiCount: 7, timeBonus: 0.82,
-    squadron: 84,
+    squadron: 84, gripBonus: 0.88,
   },
 };
 export const DIFFICULTY_ORDER = ['normal', 'hard', 'elite', 'master', 'legendary'];
 
 /**
- * How many hostile airframes a sortie fields.
+ * How many hostile cars a pursuit fields.
  *
- * The combat director and the Story briefing card both need this number, and
- * a briefing that promises thirty while the director flies fifty is worse than
- * no briefing at all — so both call this rather than each doing the arithmetic.
+ * The pursuit director and the Story briefing card both need this number, and
+ * a briefing that promises thirty while the director drives fifty is worse
+ * than no briefing at all — so both call this rather than each doing the
+ * arithmetic.
  *
  * @param diff    a DIFFICULTIES key, or the preset object itself
- * @param pressure a Story mission's pressure multiplier; 1 everywhere else
- * @returns {{min: number, max: number}} the floor the airspace is topped back
- *   up to, and the ceiling waves may grow it to
+ * @param pressure a Story chapter's pressure multiplier; 1 everywhere else
+ * @returns {{min: number, max: number}} the floor the road is topped back up
+ *   to, and the ceiling waves may grow it to
  */
 export function squadronSize(diff, pressure = 1) {
   const d = typeof diff === 'string' ? DIFFICULTIES[diff] : diff;
@@ -959,27 +908,98 @@ export function squadronSize(diff, pressure = 1) {
 
 /* ===========================================================================
  * GAME MODES
+ * ------------------------------------------------------------------------
+ * Eleven of them, and they are genuinely different shapes rather than the same
+ * race with a different number attached: an endless run, a story, a race, a
+ * championship, a knockout, a stunt board, a survival clock, a time attack, a
+ * pursuit, a top-speed run and a free roam.
  * ======================================================================== */
 
 export const MODES = {
   endless: {
-    id: 'endless', name: 'ENDLESS FLIGHT', tag: null,
-    desc: 'An infinite procedurally streamed sky route that escalates for as long as you survive. Distance and score are everything.',
+    id: 'endless', name: 'ENDLESS SKY RUN', tag: 'DEFAULT',
+    desc: 'An infinite procedurally generated rollercoaster road that escalates for as long as you stay on it. New corners, new drops, new inversions and a new landscape underneath, every single launch. Distance and score are everything.',
     hasLaps: false, hasRivals: true, hasTimer: false, escalates: true, failOnDamage: true, primary: 'distance',
+    objectives: [
+      'Stay on the deck — the drop off either rail is the run',
+      'Chain checkpoints and boost gates to hold the multiplier',
+      'The road gets tighter, faster and more inverted the further you get',
+      'Nitrous regenerates; the hull does not',
+    ],
+    gameOver: [
+      'Chassis destroyed',
+      'Falling off the road and hitting the ground',
+      'Engine overheat — 15 seconds above 425 km/h',
+      'Head-on impact with a barrier or a structure',
+    ],
+  },
+  story: {
+    id: 'story', name: 'STORY MODE', tag: 'NEW',
+    desc: 'Fifteen chapters in three acts, driven in order. Each one is a full sortie — a transit, a first contact, a skill phase and a hold — of about half an hour, over a venue and a weather system chosen for the chapter rather than drawn at random. Objectives are briefed before you launch and advance one phase at a time on the HUD.',
+    hasLaps: false, hasRivals: false, hasTimer: false, escalates: true, failOnDamage: true,
+    combat: true, noRings: false, story: true, primary: 'kills',
+    mandatory: ['kills'],
+    objectives: [
+      'Drive the chapter phases in order — each one unlocks the next',
+      'The phase objective and its progress are always on the HUD',
+      'Hold a target lock before launching; guided rounds need it',
+      'Clearing the last phase clears the chapter and unlocks the next',
+    ],
+    gameOver: [
+      'Chassis destroyed by enemy fire',
+      'Falling off the road, or a head-on with a structure',
+      'Engine overheat — 15 seconds above 425 km/h',
+      'Stopped dead on the deck under fire',
+    ],
   },
   quick: {
     id: 'quick', name: 'QUICK RACE', tag: null,
-    desc: 'One standalone race against a full grid over a freshly generated route. Finish as high up the order as you can.',
+    desc: 'One standalone race against a full grid over a freshly generated road. Two laps of a circuit nobody has ever driven before, including the rivals. Finish as high up the order as you can.',
     hasLaps: true, laps: 2, hasRivals: true, hasTimer: false, escalates: false, failOnDamage: true, primary: 'position',
   },
-  campaign: {
-    id: 'campaign', name: 'CAMPAIGN', tag: null,
-    desc: 'Nine chapters across the whole circuit, each with its own venue, rival grid and objective. Beat the chapter to unlock the next.',
+  championship: {
+    id: 'championship', name: 'CHAMPIONSHIP', tag: null,
+    desc: 'Nine rounds across the whole circuit, each with its own venue, weather, grid and target finish. Beat the round to unlock the next.',
     hasLaps: true, laps: 2, hasRivals: true, hasTimer: false, escalates: false, failOnDamage: true, primary: 'position',
+  },
+  elimination: {
+    id: 'elimination', name: 'ELIMINATION', tag: 'NEW',
+    desc: 'Every thirty seconds the car at the back of the field is out. Then the clock resets and it happens again. There is no finish line — there is only not being last when the horn goes.',
+    hasLaps: false, hasRivals: true, hasTimer: true, startTime: 30, escalates: true, failOnDamage: true,
+    elimination: true, eliminationInterval: 30, primary: 'position',
+    objectives: [
+      'Do not be last when the horn sounds',
+      'The interval resets after every knockout — it does not get longer',
+      'The field shrinks; the road does not get easier',
+      'Outlast every rival on the grid to clear it',
+    ],
+    gameOver: [
+      'Eliminated at the back of the field',
+      'Chassis destroyed, or a fall from the road',
+      'Engine overheat — 15 seconds above 425 km/h',
+    ],
+  },
+  stunt: {
+    id: 'stunt', name: 'STUNT RUN', tag: 'NEW',
+    desc: 'No rivals and no finish line — just the road and a scoreboard. Inversions, corkscrews, air time, held drifts and passes close enough to take paint all feed one multiplier, and touching anything at all resets it.',
+    hasLaps: false, hasRivals: false, hasTimer: false, escalates: true, failOnDamage: true,
+    stunt: true, primary: 'stunts',
+    mandatory: ['stunts'],
+    objectives: [
+      'Score inversions, air time, held drifts and near misses',
+      'Everything feeds one multiplier — contact resets it to x1',
+      'A stunt is only banked once you land clean',
+      'The road escalates: more to hit, and more to hit it with',
+    ],
+    gameOver: [
+      'Chassis destroyed',
+      'Falling off the road and hitting the ground',
+      'Engine overheat — 15 seconds above 425 km/h',
+    ],
   },
   survival: {
     id: 'survival', name: 'SURVIVAL', tag: null,
-    desc: 'The airspace closes in around you. Obstacle density, traffic, weather and rival pressure climb until the hull gives out.',
+    desc: 'The road closes in around you. Deck width, obstacle density, traffic, weather and rival pressure climb until the car gives out.',
     hasLaps: false, hasRivals: true, hasTimer: false, escalates: true, aggressive: true, failOnDamage: true, primary: 'time',
   },
   timeattack: {
@@ -987,178 +1007,141 @@ export const MODES = {
     desc: 'A countdown you extend by hitting checkpoints. Every gate buys seconds, every mistake costs them.',
     hasLaps: false, hasRivals: false, hasTimer: true, startTime: 45, escalates: true, failOnDamage: true, primary: 'checkpoints',
   },
-  battle: {
-    id: 'battle', name: 'ENDLESS BATTLE', tag: 'DEFAULT',
-    desc: 'Open airspace, no gates and no rings — just hostile fighters. Guns, missiles, laser-guided rounds, grenades and RPGs, with unlimited ammunition. Enemy waves get faster, sharper and better organised the longer you last.',
+  pursuit: {
+    id: 'pursuit', name: 'ENDLESS PURSUIT', tag: null,
+    desc: 'Open road and a hostile pack. Bolt cannons, rail slugs, seeker rockets, cluster charges and heavy rockets, with unlimited ammunition. Enemy waves get faster, sharper and better organised the longer you last.',
     hasLaps: false, hasRivals: false, hasTimer: false, escalates: true, failOnDamage: true,
     combat: true, noRings: true, primary: 'kills',
     mandatory: ['kills'],
     objectives: [
-      'Destroy hostile fighters — every kill escalates the next wave',
+      'Wreck hostile cars — every kill escalates the next wave',
       'Hold a target lock before launching; guided rounds need it',
-      'Stay alive: your hull does not regenerate between waves',
+      'Stay alive: your chassis does not repair between waves',
       'Waves grow in size, accuracy and formation discipline',
     ],
     gameOver: [
-      'Hull destroyed by enemy fire',
-      'Ground impact, or collision with a building or structure',
-      'Engine overheat — 60 seconds above Mach 24',
-      'Shot down while stalled below Mach 2',
-      'Leaving the combat airspace for more than 20 seconds',
+      'Chassis destroyed by enemy fire',
+      'Falling off the road, or a head-on with a structure',
+      'Engine overheat — 15 seconds above 425 km/h',
+      'Stopped dead on the deck under fire',
+      'Leaving the pursuit corridor for more than 20 seconds',
     ],
   },
-  endlessrace: {
-    id: 'endlessrace', name: 'ENDLESS RACE', tag: 'NEW',
-    desc: 'A hostile top-speed run. The same full weapon set as Battle, but the pack is the enemy — it starts ahead of you and holds Mach 24. Dry you lose ground, on nitrous you hold station, and only nitrous and Turbo together will take you past them.',
+  topspeed: {
+    id: 'topspeed', name: 'TOP SPEED RUN', tag: null,
+    desc: 'A hostile top-speed run. The same full weapon set as Pursuit, but the pack is the enemy — it starts ahead of you and holds 445 km/h. Dry you lose ground, on nitrous you hold station, and only nitrous and Turbo together will take you past them.',
     hasLaps: false, hasRivals: true, hasTimer: false, escalates: true, failOnDamage: true,
     combat: true, speedFocus: true, primary: 'distance',
-    // Aerobatics are not optional here — these are dealt before the random draw.
-    mandatory: ['rolls', 'loops', 'turns', 'machhold'],
+    // Stunt work is not optional here — these are dealt before the random draw.
+    mandatory: ['rolls', 'loops', 'drifts', 'speedhold'],
     objectives: [
-      'Hold Mach 22 or above — speed is scored every second',
-      'Complete the mandatory manoeuvre set: rolls, loops, flips and hard turns',
-      'Run the pack down — it starts 7-10 km ahead and holds Mach 24',
-      'Shoot down pursuers that close inside gun range',
+      'Hold 300 km/h or above — speed is scored every second',
+      'Complete the mandatory stunt set: inversions, loops and held drifts',
+      'Run the pack down — it starts 1.4-2.2 km ahead and holds 445 km/h',
+      'Wreck pursuers that close inside gun range',
     ],
     gameOver: [
-      'Hull destroyed by enemy fire',
-      'Ground impact, or collision with a building or structure',
-      'Engine overheat — 60 seconds above Mach 24',
-      'Dropping below Mach 4 for more than 12 seconds',
-      'Falling 23 km behind the lead enemy for more than 15 seconds',
-    ],
-  },
-  story: {
-    id: 'story', name: 'STORY MODE', tag: 'NEW',
-    desc: 'Fifteen missions in three acts, flown in order. Each one is a full sortie — a transit, a first contact, an escalation and a hold — of about half an hour, over a venue and a weather system chosen for the mission rather than drawn at random. Objectives are briefed before you launch and advance one phase at a time on the HUD.',
-    hasLaps: false, hasRivals: false, hasTimer: false, escalates: true, failOnDamage: true,
-    combat: true, noRings: true, story: true, primary: 'kills',
-    mandatory: ['kills'],
-    objectives: [
-      'Fly the mission phases in order — each one unlocks the next',
-      'The phase objective and its progress are always on the HUD',
-      'Hold a target lock before launching; guided rounds need it',
-      'Clearing the last phase clears the mission and unlocks the next',
-    ],
-    gameOver: [
-      'Hull destroyed by enemy fire',
-      'Ground impact, or collision with a building or structure',
-      'Engine overheat — 60 seconds above Mach 24',
-      'Shot down while stalled below Mach 2',
+      'Chassis destroyed by enemy fire',
+      'Falling off the road, or a head-on with a structure',
+      'Engine overheat — 15 seconds above 425 km/h',
+      'Dropping below 80 km/h for more than 12 seconds',
+      'Falling 4.6 km behind the lead car for more than 15 seconds',
     ],
   },
   free: {
-    id: 'free', name: 'FREE FLIGHT', tag: null,
-    desc: 'No timer, no rivals, no failure state. Explore the generated venue, learn an airframe, practise the gate work.',
+    id: 'free', name: 'FREE ROAM', tag: null,
+    desc: 'No timer, no rivals, no failure state. Explore the generated venue, learn a car, learn what an inversion feels like at four hundred.',
     hasLaps: false, hasRivals: false, hasTimer: false, escalates: false, failOnDamage: false, primary: 'distance',
   },
 };
-export const MODE_ORDER = ['battle', 'story', 'endless', 'endlessrace', 'quick', 'campaign', 'survival', 'timeattack', 'free'];
+export const MODE_ORDER = [
+  'endless', 'story', 'quick', 'championship', 'elimination', 'stunt',
+  'survival', 'timeattack', 'pursuit', 'topspeed', 'free',
+];
 
 /* ===========================================================================
  * WEAPONS
  * ------------------------------------------------------------------------
- * Every airframe carries the full set with unlimited ammunition — the limit
- * is the reload timer, not a magazine. `guided` rounds need a target lock
- * before they will launch; unguided ones fly the pipper.
+ * Every car carries the full set with unlimited ammunition — the limit is the
+ * reload timer, not a magazine. `guided` rounds need a target lock before they
+ * will launch; unguided ones fly the pipper.
+ *
+ * REACH is at car scale. The pack runs a kilometre or two up the road, not
+ * fifty, so a gun ladder of 2-4 km and a heavy ladder of 5-9 km is the whole
+ * fight rather than a rounding error in it. `range` is the distance the round
+ * is credited to cross and `life` is derived from it against the muzzle
+ * velocity, so the two can never disagree.
+ *
+ * ACCURACY. The hit test is a swept segment rather than a point sample: a bolt
+ * covering thirty metres in a frame can no longer step straight over the car
+ * it was aimed at.
  * ======================================================================== */
 
 export const WEAPONS = [
-  /* ---- guns -------------------------------------------------------------
-   * Four barrels with genuinely different characters rather than four names
-   * for the same thing: a general-purpose autocannon, a fast weak minigun, a
-   * slow heavy cannon that hurts, and a hitscan-fast plasma repeater. The
-   * whole set cycles on one key, so switching mid-merge is a single press.
-   *
-   * REACH. Every gun now carries an explicit `range` — the distance the round
-   * is credited to cross — and `life` is derived from it against the muzzle
-   * velocity rather than being a separate number to keep in step. The ladder
-   * is FIVE TIMES what it was: at Mach 30 closure a six-kilometre gun was one
-   * second of firing window, which is why gunnery felt like it never
-   * connected. Both muzzle velocity and time of flight carry part of the
-   * increase, because range bought entirely with `life` gives you a slow round
-   * that arrives after the target has gone.
-   *
-   * ACCURACY. Dispersion is halved across the board and the hit test is a
-   * swept segment rather than a point sample, so a round travelling 90 m in a
-   * frame can no longer step straight over the fighter it was aimed at. That
-   * one fix is most of what "the guns do not hit anything" was.
-   * -------------------------------------------------------------------- */
+  /* ---- guns ---- */
   {
-    id: 'gun', name: 'Autocannon', short: 'GUN', icon: 'gun', heavy: false,
-    damage: 20, speed: 3400, life: 8.4, cooldown: 0.075, spread: 0.005,
-    guided: false, radius: 34, color: 0xfff0a8, tracer: true, barrels: 2,
-    range: 28000,
-    desc: '25 mm autocannon. 28 km. Balanced rate and punch.',
+    id: 'gun', name: 'Bolt Cannon', short: 'BLT', icon: 'gun', heavy: false,
+    damage: 20, speed: 900, life: 3.2, cooldown: 0.075, spread: 0.005,
+    guided: false, radius: 7, color: 0xfff0a8, tracer: true, barrels: 2,
+    range: 2800,
+    desc: '25 mm bolt cannon. 2.8 km. Balanced rate and punch.',
   },
   {
-    id: 'minigun', name: 'Minigun', short: 'MIN', icon: 'gun', heavy: false,
-    damage: 9, speed: 3000, life: 7.0, cooldown: 0.030, spread: 0.010,
-    guided: false, radius: 30, color: 0xffd070, tracer: true, barrels: 2,
-    range: 21000,
-    desc: 'Rotary minigun. 21 km. Enormous rate, wide cone, low damage per round.',
+    id: 'minigun', name: 'Spitfire Repeater', short: 'SPT', icon: 'gun', heavy: false,
+    damage: 9, speed: 820, life: 2.6, cooldown: 0.030, spread: 0.010,
+    guided: false, radius: 6, color: 0xffd070, tracer: true, barrels: 2,
+    range: 2100,
+    desc: 'Rotary repeater. 2.1 km. Enormous rate, wide cone, low damage per round.',
   },
   {
-    id: 'heavygun', name: 'Heavy Cannon', short: 'HVY', icon: 'gun', heavy: false,
-    damage: 58, speed: 3900, life: 10.0, cooldown: 0.24, spread: 0.0022,
-    guided: false, radius: 42, color: 0xffa03c, tracer: true, barrels: 1,
-    range: 39000,
-    desc: '40 mm cannon. 39 km. Slow, tight, and it hurts.',
+    id: 'heavygun', name: 'Rail Slug', short: 'RAI', icon: 'gun', heavy: false,
+    damage: 58, speed: 1250, life: 3.2, cooldown: 0.24, spread: 0.0022,
+    guided: false, radius: 9, color: 0xffa03c, tracer: true, barrels: 1,
+    range: 4000,
+    desc: '40 mm rail slug. 4.0 km. Slow, tight, and it hurts.',
   },
   {
     id: 'plasma', name: 'Plasma Repeater', short: 'PLS', icon: 'gun', heavy: false,
-    damage: 34, speed: 5600, life: 6.0, cooldown: 0.13, spread: 0.0011,
-    guided: false, radius: 38, color: 0x7ff0ff, tracer: true, barrels: 2,
-    range: 33000,
-    desc: 'Charged bolts. 33 km, and almost no lead required at this velocity.',
+    damage: 34, speed: 1600, life: 2.2, cooldown: 0.13, spread: 0.0011,
+    guided: false, radius: 8, color: 0x7ff0ff, tracer: true, barrels: 2,
+    range: 3400,
+    desc: 'Charged bolts. 3.4 km, and almost no lead required at this velocity.',
   },
   /* ---- heavy weapons ----------------------------------------------------
-   * The four heavies are a RANGE LADDER, now SEVEN TIMES its old length:
-   * 56 / 70 / 84 / 105 km. `range` is the launch authority — the furthest the
-   * round is credited to reach — and it is what the lock gate in combat.js
-   * measures against before it will let the weapon off the rail. `life` is
-   * then derived to match: a round that claims 105 km must still be alive when
-   * it gets there, so life >= range / speed with a margin for the manoeuvring a
-   * lead-pursuit intercept actually costs. Motor velocities are raised with the
-   * reach, or a 105 km shot is a round the target simply outruns.
-   *
-   * Damage and blast are also seven times what they were. A hit from any of
-   * these is now decisive against any airframe in the game, which is the
-   * point: at this reach a heavy is a committed, slow-reloading decision, not
-   * chip damage. Hostile-launched rounds are scaled back by
-   * `COMBAT.enemyWeaponScale` — see the note there.
-   *
-   * Guided rounds also carry `precision`, which tightens the terminal seeker.
-   * The laser is the reference weapon: highest precision, longest reach, and
-   * the tightest turn rate, at the cost of the longest reload on the ladder.
+   * A RANGE LADDER: 5 / 6.5 / 7.5 / 9 km. `range` is the launch authority and
+   * it is what the lock gate in combat.js measures against before it will let
+   * the weapon off the rail. Damage and blast are decisive — a hit from any of
+   * these ends a hostile car — because at this reload a heavy is a committed
+   * decision rather than chip damage. Hostile-launched rounds are scaled back
+   * by `COMBAT.enemyWeaponScale`.
    * -------------------------------------------------------------------- */
   {
-    id: 'missile', name: 'Missile', short: 'MSL', icon: 'missile', heavy: true,
-    damage: 364, speed: 3400, life: 20.0, cooldown: 1.5, spread: 0,
-    guided: true, turnRate: 3.4, radius: 90, blast: 1260, color: 0xff9a4a,
-    range: 56000, precision: 0.80,
-    desc: 'Heat-seeking missile. 56 km. Needs a lock.',
+    id: 'missile', name: 'Seeker Rocket', short: 'SKR', icon: 'missile', heavy: true,
+    damage: 364, speed: 620, life: 10.0, cooldown: 1.5, spread: 0,
+    guided: true, turnRate: 3.4, radius: 16, blast: 120, color: 0xff9a4a,
+    range: 5000, precision: 0.80,
+    desc: 'Heat-seeking rocket. 5.0 km. Needs a lock.',
   },
   {
-    id: 'laser', name: 'Laser-Guided Missile', short: 'LGM', icon: 'missile', heavy: true,
-    damage: 532, speed: 4200, life: 30.0, cooldown: 2.6, spread: 0,
-    guided: true, turnRate: 6.2, radius: 86, blast: 1155, color: 0x66e8ff, beam: true,
-    range: 105000, precision: 1.00,
-    desc: 'Beam-riding missile. 105 km, laser-guided precision.',
+    id: 'laser', name: 'Lance Beam', short: 'LNC', icon: 'missile', heavy: true,
+    damage: 532, speed: 980, life: 11.0, cooldown: 2.6, spread: 0,
+    guided: true, turnRate: 6.2, radius: 15, blast: 110, color: 0x66e8ff, beam: true,
+    range: 9000, precision: 1.00,
+    desc: 'Beam-riding lance. 9.0 km, laser-guided precision.',
   },
   {
-    id: 'grenade', name: 'Air Grenade', short: 'GRN', icon: 'missile', heavy: true,
-    damage: 434, speed: 2600, life: 32.0, cooldown: 1.9, spread: 0.012,
-    guided: true, turnRate: 2.2, radius: 130, blast: 2240, color: 0x9dff6a,
-    range: 70000, precision: 0.62,
-    desc: 'Guided cluster charge. 70 km, widest blast on the rail.',
+    id: 'grenade', name: 'Cluster Charge', short: 'CLU', icon: 'missile', heavy: true,
+    damage: 434, speed: 480, life: 15.0, cooldown: 1.9, spread: 0.012,
+    guided: true, turnRate: 2.2, radius: 22, blast: 210, color: 0x9dff6a,
+    range: 6500, precision: 0.62,
+    desc: 'Guided cluster charge. 6.5 km, widest blast on the rack.',
   },
   {
-    id: 'rpg', name: 'RPG', short: 'RPG', icon: 'missile', heavy: true,
-    damage: 644, speed: 3600, life: 28.0, cooldown: 2.8, spread: 0.004,
-    guided: true, turnRate: 2.8, radius: 106, blast: 1820, color: 0xff5a3c, smoke: true,
-    range: 84000, precision: 0.72,
-    desc: 'Heavy guided rocket. 84 km, enormous damage.',
+    id: 'rpg', name: 'Heavy Rocket', short: 'HVR', icon: 'missile', heavy: true,
+    damage: 644, speed: 700, life: 12.0, cooldown: 2.8, spread: 0.004,
+    guided: true, turnRate: 2.8, radius: 19, blast: 175, color: 0xff5a3c, smoke: true,
+    range: 7500, precision: 0.72,
+    desc: 'Heavy guided rocket. 7.5 km, enormous damage.',
   },
 ];
 export const WEAPONS_BY_ID = Object.fromEntries(WEAPONS.map((w) => [w.id, w]));
@@ -1169,287 +1152,204 @@ export const GUN_ORDER = ['gun', 'minigun', 'heavygun', 'plasma'];
 
 export const COMBAT = {
   /* ---- targeting --------------------------------------------------------
-   * The seeker is deliberately generous. At Mach 22 a 26° cone and a 5 km
-   * range means a target crosses the whole envelope in under a second, so a
-   * lock could barely be acquired before it broke — and a lock you cannot hold
-   * is a weapon you cannot use. The cone is wider, the range far longer, and
-   * once acquired the lock is *sticky*: it keeps tracking through a much wider
-   * cone than it needed to acquire, so a hard break turn no longer throws it.
+   * The seeker is deliberately generous. The road bends, so a target three
+   * hundred metres ahead can be forty degrees off the nose while still being
+   * directly in front of you along the deck — and a lock you cannot hold is a
+   * weapon you cannot use. The cone is wide, and once acquired the lock is
+   * *sticky*: it keeps tracking through a much wider cone than it needed to
+   * acquire, so a hairpin no longer throws it.
    * -------------------------------------------------------------------- */
-  lockConeDeg: 38,             // half-angle to ACQUIRE a lock
-  lockHoldDeg: 62,             // half-angle to KEEP one — hysteresis
-  /* The seeker has to see at least as far as the longest weapon can reach, or
-   * the 105 km round could never be launched at its own rated range. */
-  lockRange: 112000,           // m — furthest a lock will hold
+  lockConeDeg: 44,             // half-angle to ACQUIRE a lock
+  lockHoldDeg: 72,             // half-angle to KEEP one — hysteresis
+  lockRange: 9600,             // m — furthest a lock will hold
   lockTime: 0.55,              // s of continuous tracking to acquire
   lockDecay: 0.8,              // how fast a broken lock bleeds away
-  /* ---- gunnery ----------------------------------------------------------
-   * A lead-pursuit assist on the cannons. Solving deflection by eye at Mach 22
-   * closure is not a skill test, it is a lottery: the lead angle is tens of
-   * degrees and changes faster than a human can track. The assist only bites
-   * once the pipper is already near the target, so aiming still matters. */
+  /* ---- gunnery ---- */
   gunAssist: 0.94,             // how far the burst is bent toward the solution
   gunAssistDeg: 26,            // half-angle in which the assist applies at all
   /** Furthest the pipper will take a gun solution. Follows the belt's reach. */
-  gunRange: 12000,
+  gunRange: 2600,
   enemyHealth: 100,
   playerHitFlash: 0.35,
   waveInterval: 26,            // s between reinforcement waves
   /* ---- hostile weapon scaling -------------------------------------------
-   * The WEAPONS table is the PLAYER's arsenal, and it is now enormous: a
-   * single missile carries 364 damage inside a 1.26 km blast. Hostiles fire
-   * from the same table, and a squadron of a hundred aircraft each throwing
-   * kilometre-wide warheads at a 100-hull airframe is not a fight, it is a
-   * coin flip on the first merge. Rounds NOT launched by the player are scaled
-   * by this on the way in, so the player's guns and missiles hit exactly as
-   * hard as the table says while the return fire stays survivable.
+   * The WEAPONS table is the PLAYER's rack. Hostiles fire from the same table,
+   * and a pack of thirty cars each throwing a 644-damage rocket at a 100-hull
+   * chassis is not a fight, it is a coin flip on the first contact. Rounds NOT
+   * launched by the player are scaled by this on the way in.
    * -------------------------------------------------------------------- */
   enemyWeaponScale: 0.14,
   /** Hostile splash reach, as a fraction of the round's rated blast. */
   enemyBlastScale: 0.30,
-  /* ---- squadron size ----------------------------------------------------
-   * The floor the director tops the airspace back up to as kills come in, so
-   * the fight never thins out into a chase. This is a FALLBACK: the real
-   * number comes from `DIFFICULTIES[x].squadron` — thirty on Hard, climbing
-   * with the setting — and this is only used when a caller has no difficulty
-   * to hand. It matches Elite, the middle of the ladder.
-   *
-   * `headroom` is how far above the floor the squadron is allowed to grow as
-   * waves stack. Keeping it a ratio rather than a second absolute number means
-   * the whole ladder scales with one edit per rung.
-   * -------------------------------------------------------------------- */
+  /* ---- pack size ---- */
   minEnemies: 46,
   headroom: 1.3,
-  /* Absolute ceiling on live hostile AIRFRAMES, whatever a Story mission's
-   * pressure asks for. The per-frame cost of a hostile is bounded already —
-   * only `enemyDrawBudget` of them are ever meshes — but each one still owns an
-   * afterburner, a power shell and a trail ribbon at construction. */
   hardCap: 120,
-  /* ---- how hard Story pressure pushes the count -------------------------
-   * A mission's `pressure` runs to 2.35, and multiplying the squadron by it
-   * outright puts the late missions straight back into the two-hundred-airframe
-   * territory the difficulty ladder exists to avoid. Pressure therefore moves
-   * the count at HALF strength — a 2.35x mission fields 1.68x the airframes —
-   * while continuing to drive AI skill and aggression at full strength, which
-   * is where a mission should be getting harder anyway. */
   pressureCount: 0.5,
-  /* ---- drawing a hundred aircraft ---------------------------------------
-   * The simulation is cheap: an enemy is a few dozen scalars advanced in path
-   * space. The MESH is not — six draw calls, a trail ribbon and an afterburner
-   * each. With hostiles spread 7-10 km apart most of them are far outside the
-   * distance at which a fighter is more than a pixel, so beyond this range the
-   * visual is switched off entirely while the aircraft keeps flying, keeps
-   * shooting and keeps showing on the radar. The count on the HUD is the real
-   * count; the draw call budget is not.
+  /* ---- drawing a big pack -----------------------------------------------
+   * The simulation is cheap: a hostile is a few dozen scalars advanced in path
+   * space. The MESH is not. Beyond this range the visual is switched off
+   * entirely while the car keeps driving, keeps shooting and keeps showing on
+   * the radar. The count on the HUD is the real count; the draw budget is not.
    * -------------------------------------------------------------------- */
-  enemyDrawRange: 26000,       // m — beyond this a hostile is simulated, not drawn
+  enemyDrawRange: 4200,        // m — beyond this a hostile is simulated, not drawn
   enemyDrawBudget: 28,         // hard cap on hostile meshes drawn at once
-  /* ---- keeping the rank a rank ------------------------------------------
-   * The formation lays out where they START; this is what stops them ending
-   * up in the same cubic metre. Every hostile is pursuing the same aircraft,
-   * so without a separation term the whole rank converges on the player's
-   * offsets and arrives as one point. Each fighter pushes off any neighbour
-   * closer than `spreadMin` and stops caring past `spreadMax`.
-   *
-   * The band is now matched to the formation's own `lane` spacing — 1 to 3 km
-   * between neighbours — so separation holds the line the formation drew
-   * rather than pulling it wider than it was laid out.
-   *
-   * The check is strided rather than exhaustive: eighty aircraft each testing
-   * seventy-nine neighbours every frame is thousands of distance computations
-   * for a force that changes slowly. `spreadSamples` peers per frame, on a
-   * rotating offset, converges to the same lattice.
+  /* ---- keeping the pack a pack -------------------------------------------
+   * The formation lays out where they START; this is what stops them ending up
+   * in the same cubic metre. Every hostile is chasing the same car, so without
+   * a separation term the whole pack converges on the player's offsets and
+   * arrives as one point. The band is matched to the formation's own `lane`
+   * spacing, so separation holds the line the formation drew rather than
+   * pulling it wider than it was laid out.
    * -------------------------------------------------------------------- */
-  /* Ranks per block before the formation stacks instead of deepening. See
-   * EnemyFighter.formationOffset — this is what keeps an eighty-four ship
-   * squadron inside the spawn ceiling instead of trailing out of it. */
   formationRanks: 6,
-  formationStack: 760,         // m of altitude between one block and the next
-  spreadMin: 900,              // m — closer than this and they push apart
-  spreadMax: 2600,             // m — past this a neighbour is not a neighbour
+  formationStack: 42,          // m of vertical stacking between blocks
+  spreadMin: 26,               // m — closer than this and they push apart
+  spreadMax: 130,              // m — past this a neighbour is not a neighbour
   spreadForce: 2.2,            // how hard the push is, in offset metres/second
-  spreadSamples: 14,           // peers each fighter checks per frame
+  spreadSamples: 14,           // peers each car checks per frame
   /** Seconds after a kill before that slot is refilled. */
   respawnDelay: 3.5,
   /* ---- approach geometry ------------------------------------------------
    * Hostiles ALWAYS arrive ahead of the player, never behind, and always
-   * between `spawnAheadMin` and `spawnAheadMax` along the route. Being bounced
+   * between `spawnAheadMin` and `spawnAheadMax` along the road. Being bounced
    * from behind before you have built any speed is not a hard merge, it is a
-   * coin flip you lose — and at Mach 25 closure a hostile that spawns behind
-   * you is on your tail before the countdown banner has faded.
+   * coin flip you lose.
    *
-   * The OPENING wave is placed at exactly `spawnAheadMin` — seven kilometres,
-   * dead ahead, the whole squadron on one front. There is nothing to gain from
-   * scattering the first contact of a sortie across a three-kilometre band:
-   * the player wants to see what they are flying into. Reinforcements after it
-   * draw from the full seven-to-ten window, so later waves arrive with some
-   * variety rather than materialising on a line.
+   * The OPENING wave is placed at exactly `spawnAheadMin` — the whole pack on
+   * one front, so the player can see what they are driving into.
+   * Reinforcements draw from the full window.
    * -------------------------------------------------------------------- */
   approach: { head: 0.34, side: 0.26, diagonal: 0.24, vertical: 0.16 },
-  spawnAheadMin: 7000,         // m — closest a hostile may ever appear
-  spawnAheadMax: 10000,        // m — furthest
-  /* ---- the settle-in window ---------------------------------------------
-   * Hostiles hold fire for this long at the start of a sortie. Spawning them
-   * far enough away is not by itself enough time: they carry rounds rated for
-   * fifty kilometres, so without this the first missile is off the rail while
-   * the player is still at zero on the runway clock. For these seconds they
-   * are visible, they manoeuvre, they close — and they do not shoot. It is the
-   * difference between a fight starting and a fight ambushing you.
-   * -------------------------------------------------------------------- */
+  spawnAheadMin: 1400,         // m — closest a hostile may ever appear
+  spawnAheadMax: 2200,         // m — furthest
+  /* ---- the settle-in window ---- */
   engageDelay: 22,             // s of held fire at the start of a run
   /** Pursuit is this fraction of normal while the hold is running. */
   engageHoldPursuit: 0.35,
-  /* Hard ceiling on where a hostile may be placed along the route. The
-   * formation slot's own along-track offset is applied on top of the spawn
-   * window, so this is what stops a deep slot in a long shape landing over the
-   * horizon. It is also the number the out-run rule is measured against — see
-   * `outrunGap`, which is why it is a named constant rather than a multiple
-   * written inline at the one call site. */
-  spawnAheadCeil: 14000,
-  /* ---- ENDLESS RACE: being out-run ---------------------------------------
-   * The pack spawns AHEAD — that is the premise of the mode, you are chasing
-   * it — so the gap that counts as losing has to be measured from where the
-   * game itself puts them, not from zero. A fixed six kilometres was smaller
-   * than the seven-to-ten-kilometre spawn window, which meant the race was
-   * lost on its first frame, every time, before the player had moved.
-   *
-   * `outrunGap` is therefore DERIVED rather than written down: whatever the
-   * spawn envelope becomes, the fail distance stays clear of it by
-   * `outrunMargin`. The two can no longer disagree.
+  /** Hard ceiling on where a hostile may be placed along the road. */
+  spawnAheadCeil: 3000,
+  /* ---- TOP SPEED RUN: being out-run ---------------------------------------
+   * The pack spawns AHEAD — that is the premise of the mode — so the gap that
+   * counts as losing has to be measured from where the game itself puts them.
+   * `outrunGap` is DERIVED rather than written down: whatever the spawn
+   * envelope becomes, the fail distance stays clear of it by `outrunMargin`.
    * -------------------------------------------------------------------- */
-  outrunMargin: 9000,          // m clear of the furthest legal spawn
+  outrunMargin: 1600,          // m clear of the furthest legal spawn
   outrunGrace: 20,             // s before the rule arms at all
   outrunTime: 15,              // s beyond the gap before the run ends
   outrunClear: 0.72,           // fraction of the gap that clears the warning
-  /** The gap, in metres, at which the squadron has genuinely out-run you. */
+  /** The gap, in metres, at which the pack has genuinely out-run you. */
   get outrunGap() { return this.spawnAheadCeil + this.outrunMargin; },
-  /* ---- ENDLESS RACE: the pace of the pack --------------------------------
-   * Hostiles used to be given 1.42x their airframe's top speed in this mode,
-   * which put the whole squadron at Mach 28-30 against a player airframe that
-   * tops out around Mach 22 dry. Nothing the player could do closed that: the
-   * gap opened whatever they flew, so the race was lost on a long enough
-   * timescale no matter what.
-   *
-   * The pack is now capped at the player's NITROUS ceiling. That turns the
-   * speed ladder into the gameplay of the mode: dry you lose ground, on
-   * nitrous you hold station, and on nitrous AND Turbo together — the only
-   * route to Mach 30 — you close. Slower airframes stay slower; this is a
-   * ceiling on the leader, not a speed everyone is given.
+  /* ---- TOP SPEED RUN: the pace of the pack --------------------------------
+   * The pack is capped at the player's NITROUS ceiling. That turns the speed
+   * ladder into the gameplay of the mode: dry you lose ground, on nitrous you
+   * hold station, and on nitrous AND Turbo together — the only route to 500 —
+   * you close. Slower cars stay slower; this is a ceiling on the leader, not a
+   * speed everyone is given.
    * -------------------------------------------------------------------- */
-  paceMach: 24.5,
+  paceKmh: 445,
   /* ---- resupply ----------------------------------------------------------
-   * A hull that only ever goes down turns a long sortie into a countdown you
-   * cannot influence: play well for six minutes and you are still on the same
-   * downward line, just further along it. A pod is the one lever the player
-   * has over that, and it is deliberately not generous.
-   *
-   * It is EARNED, two ways. Kill `podStreak` hostiles and one is released;
-   * otherwise one comes anyway every `podInterval` seconds so a bad run is
-   * not left with nothing. Either way it drops ahead of the aircraft and lives
-   * for `podLife` — thirty seconds, which at combat speed is a real detour and
-   * a real decision, because turning for it means turning away from the fight.
+   * A chassis that only ever goes down turns a long run into a countdown you
+   * cannot influence. A repair pod is the one lever the player has over that,
+   * and it is deliberately not generous: kill `podStreak` hostiles and one is
+   * released, otherwise one comes anyway every `podInterval` seconds. Either
+   * way it drops ahead on the deck and lives for `podLife`.
    * -------------------------------------------------------------------- */
   podStreak: 4,                // kills that release one
   podInterval: 115,            // s — one arrives anyway on this cadence
-  podLife: 30,                 // s the pod stays in the air before it is gone
-  podHeal: 34,                 // hull points restored, as a percentage
-  podAhead: 2600,              // m ahead of the player it materialises
-  podRadius: 240,              // m — how close you have to fly to take it
+  podLife: 30,                 // s the pod stays on the deck before it is gone
+  podHeal: 34,                 // chassis points restored, as a percentage
+  podAhead: 700,               // m ahead of the player it materialises
+  podRadius: 26,               // m — how close you have to drive to take it
   podWarn: 10,                 // s left at which the HUD starts counting down
-  /** Enemy liveries — the recolours the same three airframes are issued in. */
+  /** Enemy liveries — the recolours the same four bodies are issued in. */
   liveries: [
     0x2fd96b, 0x3aa0ff, 0xff5fb0, 0xffd63a, 0xff8a26, 0x1b1d22,
     0x9b5cff, 0x00d6c4, 0xd63a3a, 0xc9d2dc,
   ],
 };
 
-
 /* ===========================================================================
  * STORY MODE
  * ------------------------------------------------------------------------
- * Fifteen missions, in three acts, flown in order. This is the only mode with
- * a fixed shape: every other mode in the game is a generator with a scoreboard
- * attached, and none of them can build a sortie that ESCALATES — that opens
- * quietly, turns, and finishes somewhere you did not expect to be.
+ * Fifteen chapters, in three acts, driven in order. This is the only mode with
+ * a fixed shape: every other mode is a generator with a scoreboard attached,
+ * and none of them can build a run that ESCALATES — that opens quietly, turns,
+ * and finishes somewhere you did not expect to be.
  *
- * HOW A MISSION IS BUILT
+ * HOW A CHAPTER IS BUILT
  *
- * A mission is a list of PHASES flown back to back without a loading screen.
+ * A chapter is a list of PHASES driven back to back without a loading screen.
  * Each phase is one measurable goal against the same `metrics` object every
  * other mode already fills in, so nothing here needs a bespoke tracker:
  *
- *   kills       hostiles destroyed          time      seconds survived
- *   distance    metres flown                machTime  seconds held above blur Mach
- *   manoeuvres  named manoeuvres flown      rolls     full-axis rolls
- *   turns       hard turns                  loops     loops and flips
- *   nearMisses  close passes on structures  topMach   highest Mach reached
+ *   kills       hostiles wrecked            time      seconds survived
+ *   distance    metres driven               speedTime seconds held above 300
+ *   stunts      stunts banked               rolls     full inversions driven
+ *   turns       hard corners taken flat     loops     vertical loops cleared
+ *   nearMisses  close passes                topKmh    highest speed reached
+ *   drifts      held drifts banked          airTime   seconds off the deck
  *
- * Phase goals are CUMULATIVE within a mission — a phase that asks for 40 kills
+ * Phase goals are CUMULATIVE within a chapter — a phase that asks for 40 kills
  * after one that asked for 25 wants 40 total, not 65 more — because that is
  * what the HUD can honestly show as one bar filling.
  *
- * LENGTH. The brief is 25-30 minutes per mission and the numbers below are
- * sized for it rather than guessed. At the tuning point the game ships with, a
- * competent pilot in the middle of a hundred-ship squadron kills roughly one
- * hostile every 12-16 seconds once the merge has developed, and covers about
- * 2 km/s at cruise. A five-phase mission asking for 90 kills is therefore
- * something like twenty minutes of fighting plus the transit and survival
- * phases around it. `estMinutes` records the intent so the menu can state it
- * and so anyone retuning the numbers can see what they were aimed at.
+ * LENGTH. The brief is 25-30 minutes per chapter and the numbers are sized for
+ * it rather than guessed. `estMinutes` records the intent so the menu can state
+ * it and so anyone retuning the numbers can see what they were aimed at.
  *
- * DIFFICULTY comes from three places, and all three climb across the fifteen:
- * the difficulty preset (rival skill, damage, weather severity), the venue
- * (Emerald Delta is forgiving, Neon Megacity is not), and `pressure` — a
- * multiplier on the squadron floor, applied at `COMBAT.pressureCount` strength
- * so late missions put more airframes in the sky without undoing the ladder
- * the difficulty setting establishes. See `squadronSize`.
+ * DIFFICULTY comes from three places and all three climb across the fifteen:
+ * the difficulty preset, the venue (Green Valley is forgiving, Dense Ice
+ * Mountains is not), and `pressure` — a multiplier on the pack floor applied at
+ * `COMBAT.pressureCount` strength. See `squadronSize`.
  * ======================================================================== */
 
-/** One phase of a mission. `text` is what the HUD shows while it is live. */
+/** One phase of a chapter. `text` is what the HUD shows while it is live. */
 const P = (id, text, metric, value, hint = '') => ({ id, text, metric, value, hint });
 
 export const STORY = [
-  /* ================= ACT I — THE DELTA ==================================
-   * Learning the aircraft and the war, over the friendliest airspace on the
-   * circuit. The threat is real from the first mission but the sky is wide,
-   * the weather is clear and the ground is a long way down.
+  /* ================= ACT I — THE VALLEY ==================================
+   * Learning the car and the circuit, over the friendliest road on it. The
+   * threat is real from the first chapter but the deck is wide, the weather is
+   * clear and the ground is a long way down.
    * =================================================================== */
   {
-    id: 1, act: 1, actName: 'THE DELTA', name: 'FIRST LIGHT',
-    biome: 'forest', weather: 'sunrise', time: 'sunrise', diff: 'normal',
+    id: 1, act: 1, actName: 'THE VALLEY', name: 'FIRST LIGHT',
+    biome: 'valley', weather: 'sunrise', time: 'sunrise', diff: 'normal',
     pressure: 0.55, reward: 2400, estMinutes: 26,
-    tagline: 'A patrol that stopped answering.',
-    situation: 'Delta Control lost contact with the dawn patrol ninety minutes ago, somewhere over the eastern channel beds. You are the nearest airframe. Go and find out what happened to them.',
-    intel: 'Expect nothing. That is what the last three sorties expected.',
-    orders: 'Fly the channel, hold the airspace when it turns, and come home.',
+    tagline: 'A convoy that stopped answering.',
+    situation: 'Valley Control lost the dawn convoy ninety minutes ago somewhere on the eastern span, out over the channel beds. You are the nearest car on the network. Go and find out what happened to it.',
+    intel: 'Expect nothing. That is what the last three runs expected.',
+    orders: 'Drive the eastern span, hold the road when it turns, and come home.',
     phases: [
-      P(1, 'Fly the eastern channel and make contact', 'distance', 26000,
-        'Hold the throttle up. The beds run east — follow them.'),
+      P(1, 'Drive the eastern span and make contact', 'distance', 14000,
+        'Hold the throttle down. The span runs east — follow the deck.'),
       P(2, 'Engage the hostiles that find you', 'kills', 18,
-        'Left mouse is guns. Right mouse launches, and needs a lock first.'),
-      P(3, 'Hold the airspace for four minutes', 'time', 600,
-        'They will keep coming. Keep your hull.'),
-      P(4, 'Break the first wing — 45 confirmed', 'kills', 45,
-        'Use the missiles. At this reach you can kill before the merge.'),
-      P(5, 'Clear the channel — 70 confirmed', 'kills', 70,
+        'Left mouse is the guns. Right mouse launches, and needs a lock first.'),
+      P(3, 'Hold the span for four minutes', 'time', 600,
+        'They will keep coming. Keep your chassis.'),
+      P(4, 'Break the first pack — 45 confirmed', 'kills', 45,
+        'Use the rockets. At this reach you can kill before they are alongside.'),
+      P(5, 'Clear the span — 70 confirmed', 'kills', 70,
         'Finish it. Nothing hostile leaves the beds.'),
     ],
   },
   {
-    id: 2, act: 1, actName: 'THE DELTA', name: 'THE TERRACES',
-    biome: 'forest', weather: 'overcast', time: 'morning', diff: 'normal',
+    id: 2, act: 1, actName: 'THE VALLEY', name: 'THE TERRACES',
+    biome: 'valley', weather: 'overcast', time: 'morning', diff: 'normal',
     pressure: 0.70, reward: 3000, estMinutes: 27,
     tagline: 'They are not raiding. They are surveying.',
-    situation: 'The wreck you found was not shot down in a dogfight — it was shot down from behind, at range, by something that knew exactly where it would be. Somebody is mapping this valley.',
-    intel: 'Hostile flights are working the terrace viaducts in spread pairs. They break the moment they are engaged.',
-    orders: 'Work the terraces. Do not let a single flight finish its run.',
+    situation: 'The wreck you found was not run off the road in a fight — it was shot from behind, at range, by something that knew exactly where the deck would put it. Somebody is mapping this valley.',
+    intel: 'Hostile pairs are working the terrace viaduct section. They break the moment they are engaged.',
+    orders: 'Work the terraces. Do not let a single pair finish its run.',
     phases: [
-      P(1, 'Reach the terrace viaducts', 'distance', 22000,
-        'The viaducts are the tall structures on the hill shoulders.'),
-      P(2, 'Break up the survey flights — 30 confirmed', 'kills', 30,
+      P(1, 'Reach the terrace viaducts', 'distance', 12000,
+        'The viaducts are the tall pylon runs on the hill shoulders.'),
+      P(2, 'Break up the survey pairs — 30 confirmed', 'kills', 30,
         'Kill the leader and the rest scatter. Take them while they are scattered.'),
-      P(3, 'Fly 12 hard manoeuvres while engaged', 'manoeuvres', 12,
-        'Q and E roll the airframe. A and D bank it. Both count.'),
+      P(3, 'Bank 12 stunts while engaged', 'stunts', 12,
+        'Inversions, air time and held drifts all count. Land clean to bank one.'),
       P(4, 'Survive the response — six minutes', 'time', 900,
         'They know you are here now.'),
       P(5, 'Clear the terraces — 75 confirmed', 'kills', 75,
@@ -1457,41 +1357,41 @@ export const STORY = [
     ],
   },
   {
-    id: 3, act: 1, actName: 'THE DELTA', name: 'HOLLOW VALE',
+    id: 3, act: 1, actName: 'THE VALLEY', name: 'HOLLOW VALE',
     biome: 'village', weather: 'goldenHour', time: 'goldenHour', diff: 'normal',
     pressure: 0.85, reward: 3600, estMinutes: 28,
-    tagline: 'Low, slow, and over somebody\'s house.',
-    situation: 'The survey flights were mapping approach lanes into the Vale. Whatever is coming, it is coming through farmland, and there are people underneath it.',
-    intel: 'You will be fighting low. The ground is close and it does not move.',
-    orders: 'Hold the Vale. Stay off the ground while you do it.',
+    tagline: 'Low, fast, and over somebody\'s house.',
+    situation: 'The survey pairs were mapping the approach spans into the Vale. Whatever is coming is coming in over farmland, and there are people underneath it.',
+    intel: 'You will be fighting on the low deck. The ground is close and it does not move.',
+    orders: 'Hold the Vale. Stay on the road while you do it.',
     phases: [
-      P(1, 'Take up station over the Vale', 'distance', 18000,
+      P(1, 'Take up station over the Vale', 'distance', 10000,
         'The windmill ridge is the marker.'),
       P(2, 'Intercept the first push — 25 confirmed', 'kills', 25,
-        'They are coming in low. Look down.'),
+        'They are coming in under the deck. Look down.'),
       P(3, 'Thread 20 close passes on the structures', 'nearMisses', 20,
-        'Fly close to the buildings without touching them. Close is the point.'),
+        'Drive close to the buildings without touching them. Close is the point.'),
       P(4, 'Hold for six minutes', 'time', 900,
         'Do not chase them out of the valley. Hold.'),
       P(5, 'Break the push — 80 confirmed', 'kills', 80,
-        'Send the rest home without an aircraft.'),
+        'Send the rest home without a car.'),
     ],
   },
   {
-    id: 4, act: 1, actName: 'THE DELTA', name: 'THE LONG CHASE',
+    id: 4, act: 1, actName: 'THE VALLEY', name: 'THE LONG CHASE',
     biome: 'desert', weather: 'brightSun', time: 'noon', diff: 'hard',
     pressure: 0.95, reward: 4400, estMinutes: 29,
     tagline: 'One of them ran. Follow it.',
-    situation: 'A single hostile broke off west across the Ashfall Flats at full reheat. It is going somewhere. Follow it, and try not to lose it in the dust.',
-    intel: 'Nothing out there but mesa and wadi. Sightlines are enormous, and so are theirs.',
+    situation: 'A single hostile broke west across the Delta flats on full nitrous. It is going somewhere. Follow it, and try not to lose it in the dust.',
+    intel: 'Nothing out there but mesa and dry bed. Sightlines are enormous, and so are theirs.',
     orders: 'Stay with it. Whatever it leads you to, engage.',
     phases: [
-      P(1, 'Run it down — 60 km across the flats', 'distance', 60000,
-        'Nitrous is Space. Turbo Speed on NUM 2 doubles it.'),
-      P(2, 'Hold Mach 22 or better for two minutes', 'machTime', 120,
-        'Keep the throttle up. Watch the heat above Mach 24.'),
+      P(1, 'Run it down — 30 km across the flats', 'distance', 30000,
+        'Nitrous is Space. TURBO SPEED on NUM 2 doubles it.'),
+      P(2, 'Hold 300 km/h or better for two minutes', 'speedTime', 120,
+        'Keep it pinned. Watch the heat above 425.'),
       P(3, 'Engage what it led you to — 35 confirmed', 'kills', 35,
-        'That is a lot more than one aircraft.'),
+        'That is a lot more than one car.'),
       P(4, 'Survive the ambush — five minutes', 'time', 780,
         'They knew you were following. Of course they did.'),
       P(5, 'Fight clear — 85 confirmed', 'kills', 85,
@@ -1499,66 +1399,66 @@ export const STORY = [
     ],
   },
   {
-    id: 5, act: 1, actName: 'THE DELTA', name: 'ASHFALL',
+    id: 5, act: 1, actName: 'THE VALLEY', name: 'ASHFALL',
     biome: 'desert', weather: 'dustStorm', time: 'afternoon', diff: 'hard',
     pressure: 1.10, reward: 5200, estMinutes: 30,
-    tagline: 'A staging field, and a storm on top of it.',
-    situation: 'The chase ended at a dispersal field under a rolling dust front. This is where the survey flights were coming from. Take it apart before the storm closes it to you as well.',
+    tagline: 'A staging yard, and a storm on top of it.',
+    situation: 'The chase ended at a deck yard under a rolling dust front. This is where the survey cars were coming from. Take it apart before the storm closes it to you as well.',
     intel: 'Visibility will be almost nothing. Your radar is not affected. Use it.',
-    orders: 'Destroy the field\'s air cover. Act One ends here.',
+    orders: 'Destroy the yard\'s escort. Act One ends here.',
     phases: [
-      P(1, 'Penetrate the dust front', 'distance', 24000,
-        'Fly the instruments. The radar is bottom left.'),
-      P(2, 'Suppress the alert flight — 30 confirmed', 'kills', 30,
-        'They are already airborne.'),
-      P(3, 'Fly 18 manoeuvres inside the storm', 'manoeuvres', 18,
-        'Turbulence is worse in here. Fly through it.'),
-      P(4, 'Hold the field for eight minutes', 'time', 1140,
-        'The whole base is scrambling now.'),
-      P(5, 'Destroy the air cover — 95 confirmed', 'kills', 95,
-        'Every airframe on this field.'),
+      P(1, 'Penetrate the dust front', 'distance', 12000,
+        'Drive the instruments. The radar is bottom left.'),
+      P(2, 'Suppress the alert pack — 30 confirmed', 'kills', 30,
+        'They are already rolling.'),
+      P(3, 'Bank 18 stunts inside the storm', 'stunts', 18,
+        'Crosswind is worse in here. Drive through it.'),
+      P(4, 'Hold the yard for eight minutes', 'time', 1140,
+        'The whole depot is scrambling now.'),
+      P(5, 'Destroy the escort — 95 confirmed', 'kills', 95,
+        'Every car on this yard.'),
     ],
   },
 
-  /* ================= ACT II — THE HIGH GROUND ============================
+  /* ================= ACT II — THE HIGH DECK =============================
    * The war stops being a mystery and becomes a campaign. Harder venues,
-   * worse weather, and a squadron that has clearly been told about you.
+   * worse weather, and a pack that has clearly been told about you.
    * =================================================================== */
   {
-    id: 6, act: 2, actName: 'THE HIGH GROUND', name: 'THE CANOPY',
-    biome: 'jungle', weather: 'fogBank', time: 'morning', diff: 'hard',
+    id: 6, act: 2, actName: 'THE HIGH DECK', name: 'THE CANOPY',
+    biome: 'forest', weather: 'fogBank', time: 'morning', diff: 'hard',
     pressure: 1.20, reward: 6000, estMinutes: 28,
     tagline: 'Karst towers, fog, and no horizon.',
-    situation: 'The dispersal field was resupplied from the Verdant Canopy. The route runs between limestone towers a wingspan apart, under cloud that sits on the deck all morning.',
+    situation: 'The deck yard was resupplied through the Forest Basin. The road runs between limestone towers barely a deck-width apart, under cloud that sits on the canopy all morning.',
     intel: 'The towers are solid and they are taller than you think. The gaps between them are real.',
-    orders: 'Follow the supply route through the karst and cut it.',
+    orders: 'Follow the supply road through the karst and cut it.',
     phases: [
-      P(1, 'Enter the karst field', 'distance', 20000,
+      P(1, 'Enter the karst field', 'distance', 10000,
         'Between the towers, not over them. Over them is where they are watching.'),
       P(2, 'Thread 30 close passes between the towers', 'nearMisses', 30,
-        'Arches and gaps are flyable. Solid rock is not.'),
-      P(3, 'Cut the supply flights — 40 confirmed', 'kills', 40,
-        'They cannot manoeuvre in here either.'),
-      P(4, 'Hold the route for seven minutes', 'time', 1020,
+        'Arches and gaps are driveable. Solid rock is not.'),
+      P(3, 'Cut the supply runs — 40 confirmed', 'kills', 40,
+        'They cannot change direction in here either.'),
+      P(4, 'Hold the road for seven minutes', 'time', 1020,
         'Nothing gets through.'),
-      P(5, 'Close the route — 90 confirmed', 'kills', 90,
+      P(5, 'Close the road — 90 confirmed', 'kills', 90,
         'Permanently.'),
     ],
   },
   {
-    id: 7, act: 2, actName: 'THE HIGH GROUND', name: 'SILT AND SALT',
-    biome: 'mudwater', weather: 'clear', time: 'afternoon', diff: 'hard',
+    id: 7, act: 2, actName: 'THE HIGH DECK', name: 'SILT AND SALT',
+    biome: 'desert', weather: 'clear', time: 'afternoon', diff: 'hard',
     pressure: 1.30, reward: 6800, estMinutes: 29,
-    tagline: 'Nowhere to hide on a floor this flat.',
-    situation: 'Their forward radar sits on the Silt Pans, strung along the old barrage walls. Flat ground, no relief, no cover, and a horizon that goes on forever in every direction.',
+    tagline: 'Nowhere to hide on a deck this straight.',
+    situation: 'Their forward radar sits out on the pans, strung along the barrage walls under a road with a fifteen kilometre sightline in both directions.',
     intel: 'You will be visible from the moment you arrive. So will they.',
     orders: 'Break the radar picket and everything defending it.',
     phases: [
-      P(1, 'Cross the pans to the barrage line', 'distance', 30000,
-        'Stay low. It will not help, but stay low anyway.'),
+      P(1, 'Cross the pans to the barrage line', 'distance', 16000,
+        'Flat out. It will not help, but flat out anyway.'),
       P(2, 'Break the picket — 35 confirmed', 'kills', 35,
-        'Long-range work. The laser round reaches 105 km.'),
-      P(3, 'Hold Mach 22 for three minutes under fire', 'machTime', 180,
+        'Long-range work. The Lance Beam reaches 9 km.'),
+      P(3, 'Hold 300 km/h for three minutes under fire', 'speedTime', 180,
         'Speed is the only cover out here.'),
       P(4, 'Survive the counter-sweep — eight minutes', 'time', 1140,
         'They have nothing else to do today.'),
@@ -1567,39 +1467,39 @@ export const STORY = [
     ],
   },
   {
-    id: 8, act: 2, actName: 'THE HIGH GROUND', name: 'WHITE SILENCE',
+    id: 8, act: 2, actName: 'THE HIGH DECK', name: 'WHITE SILENCE',
     biome: 'ice', weather: 'heavySnow', time: 'noon', diff: 'elite',
     pressure: 1.40, reward: 8000, estMinutes: 30,
     tagline: 'The only cold place on the circuit, and they chose it.',
-    situation: 'Glacier Reach. A whiteout, a shelf wall a kilometre high, and a hostile wing that has been waiting up here since before any of this started.',
-    intel: 'Whiteout means whiteout. You will see the ice when you are on it.',
-    orders: 'Find the wing and destroy it. All of it.',
+    situation: 'The Ice Mountains. A whiteout, a shelf wall a kilometre high, and a hostile pack that has been waiting up here since before any of this started.',
+    intel: 'The deck is glazed. Everything you know about braking is wrong up here.',
+    orders: 'Find the pack and destroy it. All of it.',
     phases: [
-      P(1, 'Reach the shelf wall', 'distance', 26000,
-        'The wall runs across your track. Do not fly into it.'),
+      P(1, 'Reach the shelf wall', 'distance', 13000,
+        'The wall runs across your road. Do not drive into it.'),
       P(2, 'First contact — 30 confirmed', 'kills', 30,
         'They are above you. They are always above you up here.'),
-      P(3, 'Fly 12 full-axis rolls in the engagement', 'rolls', 12,
-        'Q and E. All the way round, both times.'),
+      P(3, 'Drive 12 full inversions in the engagement', 'rolls', 12,
+        'The barrel rolls and corkscrews on this section. All the way round.'),
       P(4, 'Hold the shelf for nine minutes', 'time', 1320,
-        'Watch your hull. Nothing regenerates.'),
-      P(5, 'Destroy the wing — 105 confirmed', 'kills', 105,
-        'This is the one that has been killing patrols.'),
+        'Watch your chassis. Nothing repairs.'),
+      P(5, 'Destroy the pack — 105 confirmed', 'kills', 105,
+        'This is the one that has been killing convoys.'),
     ],
   },
   {
-    id: 9, act: 2, actName: 'THE HIGH GROUND', name: 'TITAN PASS',
-    biome: 'mountain', weather: 'fog', time: 'morning', diff: 'elite',
+    id: 9, act: 2, actName: 'THE HIGH DECK', name: 'TITAN PASS',
+    biome: 'ice', weather: 'frozenFog', time: 'morning', diff: 'elite',
     pressure: 1.50, reward: 9200, estMinutes: 30,
-    tagline: 'A pass barely wider than a wingspan.',
-    situation: 'Their reinforcement route crosses the Titan Range through a single pass. Two and a half kilometres of vertical relief on both sides and fog filling the bottom of it.',
-    intel: 'The pass is flyable. The mountain is not. There is no third option.',
+    tagline: 'A pass barely wider than the deck.',
+    situation: 'Their reinforcement road crosses the range through a single pass. Two and a half kilometres of vertical relief on both sides and frozen fog filling the bottom of it.',
+    intel: 'The pass is driveable. The mountain is not. There is no third option.',
     orders: 'Hold the pass. Nothing crosses it while you are alive.',
     phases: [
-      P(1, 'Climb to the pass', 'distance', 24000,
+      P(1, 'Climb to the pass', 'distance', 12000,
         'Up. Then keep going up.'),
       P(2, 'Meet the first crossing — 35 confirmed', 'kills', 35,
-        'They will come through in trail. Take the queue apart.'),
+        'They will come through in single file. Take the queue apart.'),
       P(3, 'Thread 35 close passes in the pass itself', 'nearMisses', 35,
         'The walls are the difficulty here, not the enemy.'),
       P(4, 'Hold the pass for nine minutes', 'time', 1320,
@@ -1609,49 +1509,49 @@ export const STORY = [
     ],
   },
   {
-    id: 10, act: 2, actName: 'THE HIGH GROUND', name: 'THE CITADEL',
-    biome: 'fortress', weather: 'thunderstorm', time: 'dusk', diff: 'elite',
+    id: 10, act: 2, actName: 'THE HIGH DECK', name: 'THE STORM ROUND',
+    biome: 'village', weather: 'thunderstorm', time: 'dusk', diff: 'elite',
     pressure: 1.65, reward: 11000, estMinutes: 30,
-    tagline: 'The oldest venue on the circuit, at its worst.',
-    situation: 'Everything you have destroyed since the Delta was staged out of Citadel Siege. The curtain walls are eight hundred years old, the storm sitting on them is the only weather on this circuit that can hurt you, and the wing inside is their best.',
-    intel: 'Lightning, wind shear and flying debris. The storm is a participant.',
-    orders: 'Break the Citadel wing. Act Two ends here.',
+    tagline: 'The only place on the circuit that rains, at its worst.',
+    situation: 'Everything you have destroyed since the Valley was staged out of the village yards. The stone spans are three hundred years old, the storm sitting on them is the only weather on this circuit that can genuinely hurt you, and the pack inside is their best.',
+    intel: 'Lightning, wind shear, standing water and flying debris. The storm is a participant.',
+    orders: 'Break the village pack. Act Two ends here.',
     phases: [
-      P(1, 'Fight into the storm cell', 'distance', 22000,
-        'It gets worse the further in you go.'),
-      P(2, 'Engage the curtain wall flights — 40 confirmed', 'kills', 40,
-        'They know the gaps in the stonework. You do not, yet.'),
-      P(3, 'Fly 25 manoeuvres inside the cell', 'manoeuvres', 25,
-        'Rolls, loops, hard turns. All of them count.'),
-      P(4, 'Hold inside the walls for ten minutes', 'time', 1500,
+      P(1, 'Fight into the storm cell', 'distance', 11000,
+        'It gets worse the further in you go. The deck stops giving anything back.'),
+      P(2, 'Engage the yard runs — 40 confirmed', 'kills', 40,
+        'They know where the grip is. You do not, yet.'),
+      P(3, 'Bank 25 stunts inside the cell', 'stunts', 25,
+        'Inversions, air, drifts. All of them count.'),
+      P(4, 'Hold inside the yards for ten minutes', 'time', 1500,
         'This is their ground and they are not leaving it.'),
-      P(5, 'Break the wing — 120 confirmed', 'kills', 120,
-        'Then get out before the storm closes.'),
+      P(5, 'Break the pack — 120 confirmed', 'kills', 120,
+        'Then get out before the storm closes the spans.'),
     ],
   },
 
   /* ================= ACT III — TERMINAL VELOCITY =========================
    * The last five. Maximum difficulty, maximum pressure, and the fights
-   * finally happen at the top of the envelope where the airframe was always
-   * meant to live.
+   * finally happen at the top of the envelope where the car was always meant
+   * to live.
    * =================================================================== */
   {
     id: 11, act: 3, actName: 'TERMINAL VELOCITY', name: 'MERIDIAN',
     biome: 'city', weather: 'sunset', time: 'sunset', diff: 'master',
     pressure: 1.80, reward: 13000, estMinutes: 29,
-    tagline: 'The line runs between the buildings, not above them.',
-    situation: 'They have reached Meridian Sprawl. Twelve million people underneath a fight that is now happening at Mach 25 between glass towers.',
-    intel: 'Twin-tower pairs have a plaza between them wide enough to fly through. Most other things do not.',
+    tagline: 'The road runs between the buildings, not over them.',
+    situation: 'They have reached the city. Twelve million people underneath a fight that is now happening at 450 km/h between glass towers.',
+    intel: 'Twin-tower pairs have a plaza span between them wide enough to take. Most other things do not.',
     orders: 'Clear the sprawl. Keep it between the towers.',
     phases: [
-      P(1, 'Enter the downtown corridor', 'distance', 20000,
-        'Down among them. Height is what they are watching for.'),
+      P(1, 'Enter the downtown weave', 'distance', 10000,
+        'Down among them. The high deck is what they are watching.'),
       P(2, 'Break the first sweep — 40 confirmed', 'kills', 40,
         'Use the buildings. They will not follow you through a gap.'),
       P(3, 'Thread 40 close passes between the towers', 'nearMisses', 40,
         'The gaps are real. The glass is not a suggestion.'),
       P(4, 'Hold the sprawl for ten minutes', 'time', 1500,
-        'Every airframe they have left is coming here.'),
+        'Every car they have left is coming here.'),
       P(5, 'Clear the sprawl — 125 confirmed', 'kills', 125,
         'Over the city. Do it cleanly.'),
     ],
@@ -1660,38 +1560,38 @@ export const STORY = [
     id: 12, act: 3, actName: 'TERMINAL VELOCITY', name: 'REDLINE',
     biome: 'desert', weather: 'goldenHour', time: 'goldenHour', diff: 'master',
     pressure: 1.90, reward: 14500, estMinutes: 28,
-    tagline: 'Above Mach 24 the engine is on a clock.',
-    situation: 'Their last transport wing is running for open airspace at the top of its envelope. You cannot catch it without going past the redline, and past the redline you have sixty seconds before the engine lets go.',
-    intel: 'Mach 24 is the thermal limit. Backing off cools it — slowly. Budget it.',
-    orders: 'Catch the wing. Spend the heat carefully.',
+    tagline: 'Above 425 the engine is on a clock.',
+    situation: 'Their last transport run is going for open road at the top of its envelope. You cannot catch it without going past the redline, and past the redline you have fifteen seconds before the block lets go.',
+    intel: '425 km/h is the thermal limit. Backing off cools it — slowly. Budget it.',
+    orders: 'Catch the run. Spend the heat carefully.',
     phases: [
-      P(1, 'Open the pursuit — 80 km', 'distance', 80000,
-        'Turbo Speed doubles the nitrous. NUM 2.'),
-      P(2, 'Hold Mach 22 or better for five minutes', 'machTime', 300,
+      P(1, 'Open the pursuit — 40 km', 'distance', 40000,
+        'TURBO SPEED doubles the nitrous. NUM 2.'),
+      P(2, 'Hold 300 km/h or better for five minutes', 'speedTime', 300,
         'This is the phase the engine hates.'),
-      P(3, 'Reach Mach 29', 'topMach', 29,
-        'The ceiling is Mach 30. Go and touch it.'),
+      P(3, 'Reach 480 km/h', 'topKmh', 480,
+        'The ceiling is 500. Go and touch it.'),
       P(4, 'Destroy the escort — 60 confirmed', 'kills', 60,
         'They are as fast as you are. They cannot turn like you.'),
-      P(5, 'Destroy the wing — 115 confirmed', 'kills', 115,
-        'Nothing lands.'),
+      P(5, 'Destroy the run — 115 confirmed', 'kills', 115,
+        'Nothing arrives.'),
     ],
   },
   {
     id: 13, act: 3, actName: 'TERMINAL VELOCITY', name: 'NIGHT OVER NEON',
-    biome: 'neon', weather: 'neonNight', time: 'night', diff: 'master',
+    biome: 'city', weather: 'neonNight', time: 'night', diff: 'master',
     pressure: 2.00, reward: 16000, estMinutes: 30,
     tagline: 'Every surface is a light source and every reflection lies.',
-    situation: 'Neon Megacity, at night, in the rain of light that passes for weather here. Their command element is somewhere in the middle of it and is not going to announce itself.',
+    situation: 'The city at night, in the wet-light that passes for weather down there. Their command element is somewhere in the middle of it and is not going to announce itself.',
     intel: 'You will not be able to trust your eyes. Trust the radar and the lock tone.',
     orders: 'Find the command element. Destroy everything around it first.',
     phases: [
-      P(1, 'Enter the neon grid', 'distance', 22000,
-        'Follow the arterials. They glow for a reason.'),
+      P(1, 'Enter the neon grid', 'distance', 11000,
+        'Follow the arterial spans. They glow for a reason.'),
       P(2, 'Strip the escort — 45 confirmed', 'kills', 45,
-        'The command element does not fly without one.'),
-      P(3, 'Fly 20 full-axis rolls in the grid', 'rolls', 20,
-        'Rolling is how you break a lock in here.'),
+        'The command element does not move without one.'),
+      P(3, 'Drive 20 full inversions in the grid', 'rolls', 20,
+        'Rolling through the corkscrews is how you break a lock in here.'),
       P(4, 'Hold the grid for eleven minutes', 'time', 1620,
         'They will spend everything to protect this.'),
       P(5, 'Destroy the command element — 130 confirmed', 'kills', 130,
@@ -1699,43 +1599,43 @@ export const STORY = [
     ],
   },
   {
-    id: 14, act: 3, actName: 'TERMINAL VELOCITY', name: 'THE LAST FIELD',
-    biome: 'fortress', weather: 'storm', time: 'dawn', diff: 'legendary',
+    id: 14, act: 3, actName: 'TERMINAL VELOCITY', name: 'THE LAST YARD',
+    biome: 'village', weather: 'storm', time: 'dawn', diff: 'legendary',
     pressure: 2.15, reward: 19000, estMinutes: 30,
     tagline: 'Everything they have left, in one place.',
-    situation: 'What is left of their air arm has consolidated back at the Citadel. Every airframe that survived the Delta, the Canopy, the Pans, the Reach, the Pass, Meridian and Neon is on that field or above it.',
+    situation: 'What is left of their fleet has consolidated back at the village yards. Every car that survived the Valley, the Canopy, the Pans, the Ice, the Pass, Meridian and Neon is on that deck or heading for it.',
     intel: 'There is no clever way to do this one.',
     orders: 'Destroy it.',
     phases: [
-      P(1, 'Fight your way in', 'distance', 24000,
+      P(1, 'Fight your way in', 'distance', 12000,
         'They are expecting you this time.'),
       P(2, 'Break the outer screen — 45 confirmed', 'kills', 45,
         'The screen is thick. Go through it, not round.'),
-      P(3, 'Fly 30 manoeuvres in the fight', 'manoeuvres', 30,
+      P(3, 'Bank 30 stunts in the fight', 'stunts', 30,
         'Everything you have learned.'),
-      P(4, 'Hold over the field for twelve minutes', 'time', 1740,
+      P(4, 'Hold over the yards for twelve minutes', 'time', 1740,
         'The longest hold of the war.'),
-      P(5, 'Destroy the air arm — 140 confirmed', 'kills', 140,
+      P(5, 'Destroy the fleet — 140 confirmed', 'kills', 140,
         'All of it.'),
     ],
   },
   {
     id: 15, act: 3, actName: 'TERMINAL VELOCITY', name: 'ALPHA',
-    biome: 'neon', weather: 'darkClouds', time: 'night', diff: 'legendary',
+    biome: 'city', weather: 'darkClouds', time: 'night', diff: 'legendary',
     pressure: 2.35, reward: 30000, estMinutes: 30,
     tagline: 'The last one. Everything, at the top of the envelope.',
-    situation: 'One airframe left on their side, and it is the same class as yours. Same ceiling, same reheat, same reach. It has been flying against you since the Delta and it has learned everything you did.',
-    intel: 'It will reverse onto you. It will roll out of your gun solution. It will not make a mistake.',
+    situation: 'One car left on their side, and it is the same class as yours. Same ceiling, same bottle, same reach. It has been driving against you since the Valley and it has learned everything you did.',
+    intel: 'It will brake later than you. It will take the inside on the inversions. It will not make a mistake.',
     orders: 'End it.',
     phases: [
-      P(1, 'Make the merge', 'distance', 18000,
-        'It is coming to you. Do not turn early.'),
+      P(1, 'Make the merge', 'distance', 9000,
+        'It is coming to you. Do not turn in early.'),
       P(2, 'Survive the first pass — 40 confirmed', 'kills', 40,
         'It did not come alone.'),
-      P(3, 'Reach Mach 30', 'topMach', 30,
+      P(3, 'Reach 500 km/h', 'topKmh', 500,
         'The ceiling. Nothing above this.'),
       P(4, 'Hold for twelve minutes', 'time', 1740,
-        'It is waiting for your hull to run out.'),
+        'It is waiting for your chassis to run out.'),
       P(5, 'Finish it — 150 confirmed', 'kills', 150,
         'Everything, at the top of the envelope.'),
     ],
@@ -1745,25 +1645,25 @@ export const STORY = [
 export const STORY_BY_ID = Object.fromEntries(STORY.map((m) => [m.id, m]));
 /** The three acts, for the menu's section headers. */
 export const STORY_ACTS = [
-  { act: 1, name: 'THE DELTA', desc: 'Learning the aircraft, and the war.' },
-  { act: 2, name: 'THE HIGH GROUND', desc: 'It stops being a mystery and becomes a campaign.' },
+  { act: 1, name: 'THE VALLEY', desc: 'Learning the car, and the war.' },
+  { act: 2, name: 'THE HIGH DECK', desc: 'It stops being a mystery and becomes a campaign.' },
   { act: 3, name: 'TERMINAL VELOCITY', desc: 'The last five, at the top of the envelope.' },
 ];
 
 /* ===========================================================================
- * CAMPAIGN
+ * CHAMPIONSHIP
  * ======================================================================== */
 
 export const CAMPAIGN = [
-  { id: 1, name: 'FIRST LIGHT',      biome: 'village',  weather: 'sunrise',      diff: 'normal', laps: 1, goal: { type: 'position', value: 3 }, reward: 1200, desc: 'A shakedown run over the vale. Finish on the podium.' },
-  { id: 2, name: 'CHANNEL RUN',      biome: 'forest',   weather: 'overcast',     diff: 'normal', laps: 2, goal: { type: 'position', value: 2 }, reward: 1600, desc: 'Down the delta beds under a low ceiling. Second or better.' },
-  { id: 3, name: 'GLASS CANYONS',    biome: 'city',     weather: 'sunset',       diff: 'hard',   laps: 2, goal: { type: 'position', value: 2 }, reward: 2200, desc: 'Between the towers at golden hour.' },
-  { id: 4, name: 'DRY THUNDER',      biome: 'desert',   weather: 'dustStorm',    diff: 'hard',   laps: 2, goal: { type: 'position', value: 1 }, reward: 3000, desc: 'Zero visibility across the flats. Win it.' },
-  { id: 5, name: 'WHITE SILENCE',    biome: 'ice',      weather: 'heavySnow',    diff: 'elite',  laps: 2, goal: { type: 'position', value: 2 }, reward: 3800, desc: 'Whiteout over the glacier shelf.' },
-  { id: 6, name: 'THE CITADEL',      biome: 'fortress', weather: 'thunderstorm', diff: 'elite',  laps: 2, goal: { type: 'position', value: 1 }, reward: 5000, desc: 'Boss race. The circuit\'s oldest venue, at its worst.', boss: true },
-  { id: 7, name: 'SALT LINE',        biome: 'mudwater', weather: 'goldenHour',   diff: 'master', laps: 2, goal: { type: 'position', value: 1 }, reward: 6400, desc: 'Barrage walls and pylon runs across the pans.' },
-  { id: 8, name: 'SPIRE ASCENT',     biome: 'mountain', weather: 'fog',          diff: 'master', laps: 2, goal: { type: 'position', value: 1 }, reward: 8000, desc: 'Vertical racing through kilometre-deep passes.' },
-  { id: 9, name: 'ALPHA FINAL',      biome: 'neon',     weather: 'neonNight',    diff: 'legendary', laps: 3, goal: { type: 'position', value: 1 }, reward: 15000, desc: 'The championship decider. Everything you have.', boss: true },
+  { id: 1, name: 'VALLEY OPENER',    biome: 'valley',  weather: 'sunrise',      diff: 'normal', laps: 1, goal: { type: 'position', value: 3 }, reward: 1200, desc: 'A shakedown round down the length of the basin. Finish on the podium.' },
+  { id: 2, name: 'CHANNEL RUN',      biome: 'valley',  weather: 'overcast',     diff: 'normal', laps: 2, goal: { type: 'position', value: 2 }, reward: 1600, desc: 'The low deck over the dry channels under a flat ceiling. Second or better.' },
+  { id: 3, name: 'GLASS CANYONS',    biome: 'city',    weather: 'sunset',       diff: 'hard',   laps: 2, goal: { type: 'position', value: 2 }, reward: 2200, desc: 'Between the towers at golden hour.' },
+  { id: 4, name: 'DRY THUNDER',      biome: 'desert',  weather: 'dustStorm',    diff: 'hard',   laps: 2, goal: { type: 'position', value: 1 }, reward: 3000, desc: 'Zero visibility across the flats. Win it.' },
+  { id: 5, name: 'WHITE SILENCE',    biome: 'ice',     weather: 'heavySnow',    diff: 'elite',  laps: 2, goal: { type: 'position', value: 2 }, reward: 3800, desc: 'Whiteout on a glazed deck over the glacier shelf.' },
+  { id: 6, name: 'THE STORM ROUND',  biome: 'village', weather: 'thunderstorm', diff: 'elite',  laps: 2, goal: { type: 'position', value: 1 }, reward: 5000, desc: 'Boss round. The only rain on the circuit, at its worst.', boss: true },
+  { id: 7, name: 'BASIN CUT',        biome: 'forest',  weather: 'fogBank',      diff: 'master', laps: 2, goal: { type: 'position', value: 1 }, reward: 6400, desc: 'Karst towers, fog and a deck you cannot see the end of.' },
+  { id: 8, name: 'SUMMIT ASCENT',    biome: 'ice',     weather: 'frozenFog',    diff: 'master', laps: 2, goal: { type: 'position', value: 1 }, reward: 8000, desc: 'Vertical racing through kilometre-deep passes on no grip at all.' },
+  { id: 9, name: 'ALPHA FINAL',      biome: 'city',    weather: 'neonNight',    diff: 'legendary', laps: 3, goal: { type: 'position', value: 1 }, reward: 15000, desc: 'The championship decider. Everything you have.', boss: true },
 ];
 
 /* ===========================================================================
@@ -1771,31 +1671,33 @@ export const CAMPAIGN = [
  * ======================================================================== */
 
 export const OBJECTIVE_POOL = [
-  { id: 'dist',      text: (v) => `Fly ${(v / 1000).toFixed(0)} km`,              metric: 'distance',   values: [8000, 14000, 22000, 32000], reward: 1.0, modes: ['endless', 'survival', 'free', 'timeattack'] },
-  { id: 'checks',    text: (v) => `Clear ${v} checkpoints`,                       metric: 'checkpoints', values: [10, 18, 28, 40],            reward: 1.0, modes: ['endless', 'survival', 'timeattack', 'quick', 'campaign'] },
-  { id: 'rings',     text: (v) => `Pass through ${v} race rings`,                 metric: 'rings',      values: [25, 45, 70, 100],           reward: 0.9, modes: ['endless', 'survival', 'free', 'timeattack', 'quick'] },
-  { id: 'nearmiss',  text: (v) => `Score ${v} near misses`,                       metric: 'nearMisses', values: [10, 20, 35, 55],            reward: 1.2, modes: ['endless', 'survival', 'quick', 'campaign'] },
-  { id: 'overtake',  text: (v) => `Overtake ${v} rival aircraft`,                 metric: 'overtakes',  values: [5, 10, 18, 28],             reward: 1.3, modes: ['endless', 'survival', 'quick', 'campaign'] },
-  { id: 'topspeed',  text: (v) => `Reach Mach ${v}`,                              metric: 'topMach',    values: [12, 18, 23, 28],            reward: 1.1, modes: ['endless', 'survival', 'free', 'timeattack', 'quick', 'endlessrace'] },
-  /* ---- combat (Endless Battle / Endless Race) ---- */
-  { id: 'kills',     text: (v) => `Shoot down ${v} enemy fighters`,               metric: 'kills',      values: [4, 9, 16, 26],              reward: 1.5, modes: ['battle', 'endlessrace'] },
-  { id: 'missiles',  text: (v) => `Land ${v} guided-weapon hits`,                 metric: 'missiles',   values: [3, 7, 12, 20],              reward: 1.4, modes: ['battle', 'endlessrace'] },
-  { id: 'gunhits',   text: (v) => `Score ${v} cannon hits`,                       metric: 'hits',       values: [30, 70, 120, 200],          reward: 1.1, modes: ['battle', 'endlessrace'] },
-  { id: 'nodamage',  text: (v) => `Destroy ${v} enemies without taking a hit`,    metric: 'cleanKills', values: [2, 4, 7, 11],               reward: 1.9, modes: ['battle'] },
-  /* ---- manoeuvres (mandatory in Endless Race) ---- */
-  { id: 'rolls',     text: (v) => `Complete ${v} full aileron rolls`,             metric: 'rolls',      values: [3, 6, 11, 18],              reward: 1.2, modes: ['endlessrace', 'battle', 'free'] },
-  { id: 'loops',     text: (v) => `Fly ${v} complete loops`,                      metric: 'loops',      values: [2, 4, 7, 11],               reward: 1.4, modes: ['endlessrace', 'battle', 'free'] },
-  { id: 'turns',     text: (v) => `Pull ${v} hard turns above 6 G`,               metric: 'turns',      values: [6, 12, 20, 32],             reward: 1.2, modes: ['endlessrace', 'battle'] },
-  { id: 'machhold',  text: (v) => `Hold Mach 22+ for ${v} seconds`,               metric: 'machTime',   values: [20, 45, 80, 130],           reward: 1.5, modes: ['endlessrace'] },
-  { id: 'survive',   text: (v) => `Survive ${Math.round(v / 60)} minutes`,        metric: 'time',       values: [180, 300, 480, 720],        reward: 1.25, modes: ['endless', 'survival'] },
-  { id: 'combo',     text: (v) => `Build a x${v} combo`,                          metric: 'maxCombo',   values: [8, 14, 22, 32],             reward: 1.15, modes: ['endless', 'survival', 'quick'] },
-  { id: 'clean',     text: (v) => `Clear ${v} checkpoints without a collision`,   metric: 'cleanStreak', values: [6, 10, 16, 24],            reward: 1.4, modes: ['endless', 'survival', 'timeattack', 'quick', 'campaign'] },
-  { id: 'powers',    text: (v) => `Land ${v} effective power activations`,        metric: 'powerUses',  values: [4, 8, 14, 20],              reward: 1.0, modes: ['endless', 'survival', 'quick', 'campaign'] },
-  { id: 'shortcut',  text: (v) => `Commit to ${v} high-risk shortcuts`,           metric: 'shortcuts',  values: [2, 4, 7, 11],               reward: 1.5, modes: ['endless', 'survival', 'quick'] },
-  { id: 'highalt',   text: (v) => `Hold above 3000 m for ${v} seconds`,           metric: 'highAltTime', values: [20, 45, 80, 130],          reward: 1.1, modes: ['endless', 'free', 'survival'] },
-  { id: 'lowalt',    text: (v) => `Hold below 250 m for ${v} seconds`,            metric: 'lowAltTime', values: [15, 32, 60, 95],            reward: 1.45, modes: ['endless', 'survival', 'free'] },
-  { id: 'podium',    text: () => 'Finish on the podium',                          metric: 'positionInv', values: [3],                        reward: 1.3, modes: ['quick', 'campaign'] },
-  { id: 'win',       text: () => 'Win the race',                                  metric: 'positionInv', values: [1],                        reward: 1.8, modes: ['quick', 'campaign'] },
+  { id: 'dist',      text: (v) => `Drive ${(v / 1000).toFixed(0)} km`,               metric: 'distance',   values: [4000, 8000, 14000, 22000],  reward: 1.0, modes: ['endless', 'survival', 'free', 'timeattack', 'stunt'] },
+  { id: 'checks',    text: (v) => `Clear ${v} checkpoints`,                          metric: 'checkpoints', values: [10, 18, 28, 40],           reward: 1.0, modes: ['endless', 'survival', 'timeattack', 'quick', 'championship', 'elimination'] },
+  { id: 'rings',     text: (v) => `Pass through ${v} boost gates`,                   metric: 'rings',      values: [25, 45, 70, 100],           reward: 0.9, modes: ['endless', 'survival', 'free', 'timeattack', 'quick', 'stunt'] },
+  { id: 'nearmiss',  text: (v) => `Score ${v} near misses`,                          metric: 'nearMisses', values: [10, 20, 35, 55],            reward: 1.2, modes: ['endless', 'survival', 'quick', 'championship', 'stunt', 'elimination'] },
+  { id: 'overtake',  text: (v) => `Overtake ${v} rival cars`,                        metric: 'overtakes',  values: [5, 10, 18, 28],             reward: 1.3, modes: ['endless', 'survival', 'quick', 'championship', 'elimination'] },
+  { id: 'topspeed',  text: (v) => `Reach ${v} km/h`,                                 metric: 'topKmh',     values: [280, 360, 430, 490],        reward: 1.1, modes: ['endless', 'survival', 'free', 'timeattack', 'quick', 'topspeed'] },
+  /* ---- stunt work ---- */
+  { id: 'rolls',     text: (v) => `Drive ${v} full inversions`,                      metric: 'rolls',      values: [3, 6, 11, 18],              reward: 1.2, modes: ['topspeed', 'pursuit', 'free', 'stunt', 'endless'] },
+  { id: 'loops',     text: (v) => `Clear ${v} vertical loops`,                       metric: 'loops',      values: [2, 4, 7, 11],               reward: 1.4, modes: ['topspeed', 'pursuit', 'free', 'stunt', 'endless'] },
+  { id: 'drifts',    text: (v) => `Bank ${v} held drifts`,                           metric: 'drifts',     values: [6, 12, 20, 32],             reward: 1.2, modes: ['topspeed', 'pursuit', 'stunt', 'endless', 'quick'] },
+  { id: 'airtime',   text: (v) => `Spend ${v} seconds off the deck`,                 metric: 'airTime',    values: [8, 16, 28, 45],             reward: 1.35, modes: ['stunt', 'endless', 'free', 'survival'] },
+  { id: 'stunts',    text: (v) => `Bank ${v} stunts`,                                metric: 'stunts',     values: [12, 25, 45, 70],            reward: 1.4, modes: ['stunt', 'endless', 'free'] },
+  { id: 'speedhold', text: (v) => `Hold 300 km/h+ for ${v} seconds`,                 metric: 'speedTime',  values: [20, 45, 80, 130],           reward: 1.5, modes: ['topspeed', 'endless'] },
+  /* ---- combat (Endless Pursuit / Top Speed Run) ---- */
+  { id: 'kills',     text: (v) => `Wreck ${v} hostile cars`,                         metric: 'kills',      values: [4, 9, 16, 26],              reward: 1.5, modes: ['pursuit', 'topspeed'] },
+  { id: 'missiles',  text: (v) => `Land ${v} guided-weapon hits`,                    metric: 'missiles',   values: [3, 7, 12, 20],              reward: 1.4, modes: ['pursuit', 'topspeed'] },
+  { id: 'gunhits',   text: (v) => `Score ${v} cannon hits`,                          metric: 'hits',       values: [30, 70, 120, 200],          reward: 1.1, modes: ['pursuit', 'topspeed'] },
+  { id: 'nodamage',  text: (v) => `Wreck ${v} hostiles without taking a hit`,        metric: 'cleanKills', values: [2, 4, 7, 11],               reward: 1.9, modes: ['pursuit'] },
+  { id: 'survive',   text: (v) => `Survive ${Math.round(v / 60)} minutes`,           metric: 'time',       values: [180, 300, 480, 720],        reward: 1.25, modes: ['endless', 'survival', 'elimination', 'stunt'] },
+  { id: 'combo',     text: (v) => `Build a x${v} combo`,                             metric: 'maxCombo',   values: [8, 14, 22, 32],             reward: 1.15, modes: ['endless', 'survival', 'quick', 'stunt'] },
+  { id: 'clean',     text: (v) => `Clear ${v} checkpoints without contact`,          metric: 'cleanStreak', values: [6, 10, 16, 24],            reward: 1.4, modes: ['endless', 'survival', 'timeattack', 'quick', 'championship'] },
+  { id: 'powers',    text: (v) => `Land ${v} effective power activations`,           metric: 'powerUses',  values: [4, 8, 14, 20],              reward: 1.0, modes: ['endless', 'survival', 'quick', 'championship', 'elimination'] },
+  { id: 'shortcut',  text: (v) => `Commit to ${v} high-risk shortcuts`,              metric: 'shortcuts',  values: [2, 4, 7, 11],               reward: 1.5, modes: ['endless', 'survival', 'quick', 'stunt'] },
+  { id: 'highalt',   text: (v) => `Hold above 1500 m for ${v} seconds`,              metric: 'highAltTime', values: [20, 45, 80, 130],          reward: 1.1, modes: ['endless', 'free', 'survival'] },
+  { id: 'lowalt',    text: (v) => `Hold below 300 m of clear air for ${v} seconds`,  metric: 'lowAltTime', values: [15, 32, 60, 95],            reward: 1.45, modes: ['endless', 'survival', 'free'] },
+  { id: 'podium',    text: () => 'Finish on the podium',                             metric: 'positionInv', values: [3],                        reward: 1.3, modes: ['quick', 'championship'] },
+  { id: 'win',       text: () => 'Win the race',                                     metric: 'positionInv', values: [1],                        reward: 1.8, modes: ['quick', 'championship'] },
 ];
 
 /* ===========================================================================
@@ -1803,130 +1705,132 @@ export const OBJECTIVE_POOL = [
  * ======================================================================== */
 
 export const ACHIEVEMENTS = [
-  { id: 'firstflight', name: 'First Flight',       desc: 'Complete your first run.',                       check: (s) => s.totalRuns >= 1,             reward: 500 },
+  { id: 'firstrun',    name: 'Green Light',        desc: 'Complete your first run.',                       check: (s) => s.totalRuns >= 1,             reward: 500 },
   { id: 'centurion',   name: 'Centurion',          desc: 'Clear 100 checkpoints in total.',                check: (s) => s.totalCheckpoints >= 100,    reward: 800 },
-  { id: 'marathon',    name: 'Long Haul',          desc: 'Fly 250 km across all runs.',                    check: (s) => s.totalDistance >= 250000,    reward: 1200 },
-  { id: 'sonic',       name: 'Sonic',              desc: 'Reach Mach 20.',                                 check: (s) => (s.bestMach || 0) >= 20,      reward: 1000 },
-  { id: 'mach20',      name: 'Terminal Velocity',  desc: 'Touch the Mach 30 ceiling.',                     check: (s) => (s.bestMach || 0) >= 29.8,    reward: 3000 },
-  { id: 'acesuit',     name: 'Ace',                desc: 'Shoot down 5 enemy fighters in one sortie.',     check: (s) => (s.bestKills || 0) >= 5,      reward: 1500 },
-  { id: 'topgun',      name: 'Top Gun',            desc: 'Shoot down 100 enemy fighters in total.',        check: (s) => (s.totalKills || 0) >= 100,   reward: 4000 },
+  { id: 'marathon',    name: 'Long Haul',          desc: 'Drive 250 km across all runs.',                  check: (s) => s.totalDistance >= 250000,    reward: 1200 },
+  { id: 'fourhundred', name: 'Four Hundred',       desc: 'Reach 400 km/h.',                                check: (s) => (s.bestKmh || 0) >= 400,      reward: 1000 },
+  { id: 'terminal',    name: 'Terminal Velocity',  desc: 'Touch the 500 km/h ceiling.',                    check: (s) => (s.bestKmh || 0) >= 499,      reward: 3000 },
+  { id: 'inverted',    name: 'Inverted',           desc: 'Drive 50 full inversions.',                      check: (s) => (s.totalRolls || 0) >= 50,    reward: 1400 },
+  { id: 'acesuit',     name: 'Ace',                desc: 'Wreck 5 hostile cars in one run.',               check: (s) => (s.bestKills || 0) >= 5,      reward: 1500 },
+  { id: 'topgun',      name: 'Enforcer',           desc: 'Wreck 100 hostile cars in total.',               check: (s) => (s.totalKills || 0) >= 100,   reward: 4000 },
   { id: 'threader',    name: 'Needle Threader',    desc: 'Record 250 near misses.',                        check: (s) => s.totalNearMisses >= 250,     reward: 1400 },
   { id: 'untouchable', name: 'Untouchable',        desc: 'Clear 20 checkpoints in one run without contact.',check: (s) => s.bestCleanStreak >= 20,      reward: 2000 },
-  { id: 'overtaker',   name: 'Overtaker',          desc: 'Overtake 100 rival aircraft.',                   check: (s) => s.totalOvertakes >= 100,      reward: 1600 },
+  { id: 'overtaker',   name: 'Overtaker',          desc: 'Overtake 100 rival cars.',                       check: (s) => s.totalOvertakes >= 100,      reward: 1600 },
   { id: 'combolord',   name: 'Chain Reaction',     desc: 'Build a x30 combo.',                             check: (s) => s.bestCombo >= 30,            reward: 2200 },
   { id: 'survivor',    name: 'Survivor',           desc: 'Survive 10 minutes in a single run.',            check: (s) => s.bestSurvivalTime >= 600,    reward: 2500 },
-  { id: 'tourist',     name: 'Circuit Tourist',    desc: 'Race in 10 different venues.',                   check: (s) => Object.keys(s.biomesVisited || {}).length >= 10, reward: 1800 },
+  { id: 'tourist',     name: 'Circuit Tourist',    desc: 'Race at every venue on the roster.',             check: (s) => Object.keys(s.biomesVisited || {}).length >= 6, reward: 1800 },
   { id: 'podiumist',   name: 'Podium Regular',     desc: 'Finish on the podium 10 times.',                 check: (s) => s.podiums >= 10,              reward: 2000 },
   { id: 'legend',      name: 'Legend',             desc: 'Win a race on Legendary difficulty.',            check: (s) => s.legendaryWins >= 1,         reward: 6000 },
-  { id: 'collector',   name: 'Hangar Complete',    desc: 'Unlock every airframe.',                         check: (s, save) => AIRCRAFT.every((a) => a.unlock.type === 'default' || (save.unlocked || []).includes(a.id)), reward: 5000 },
-  { id: 'champion',    name: 'Circuit Champion',   desc: 'Complete the campaign.',                         check: (s, save) => (save.campaignProgress || 0) >= CAMPAIGN.length, reward: 10000 },
-  { id: 'actone',      name: 'The Delta',          desc: 'Clear Act I of Story Mode.',                     check: (s, save) => (save.storyProgress || 0) >= 5,  reward: 4000 },
-  { id: 'acttwo',      name: 'The High Ground',    desc: 'Clear Act II of Story Mode.',                    check: (s, save) => (save.storyProgress || 0) >= 10, reward: 9000 },
-  { id: 'storydone',   name: 'Terminal Velocity',  desc: 'Clear all fifteen Story missions.',              check: (s, save) => (save.storyProgress || 0) >= STORY.length, reward: 25000 },
+  { id: 'collector',   name: 'Garage Complete',    desc: 'Unlock every car.',                              check: (s, save) => CARS.every((c) => c.unlock.type === 'default' || (save.unlocked || []).includes(c.id)), reward: 5000 },
+  { id: 'champion',    name: 'Circuit Champion',   desc: 'Win the championship.',                          check: (s, save) => (save.campaignProgress || 0) >= CAMPAIGN.length, reward: 10000 },
+  { id: 'actone',      name: 'The Valley',         desc: 'Clear Act I of Story Mode.',                     check: (s, save) => (save.storyProgress || 0) >= 5,  reward: 4000 },
+  { id: 'acttwo',      name: 'The High Deck',      desc: 'Clear Act II of Story Mode.',                    check: (s, save) => (save.storyProgress || 0) >= 10, reward: 9000 },
+  { id: 'storydone',   name: 'Terminal Velocity',  desc: 'Clear all fifteen Story chapters.',              check: (s, save) => (save.storyProgress || 0) >= STORY.length, reward: 25000 },
 ];
 
 /* ===========================================================================
  * INPUT
+ * ------------------------------------------------------------------------
+ * A car, not an aircraft. W and S are the throttle and the brake, A and D are
+ * the steering, Q and E lean the body into a manual drift, Space is the
+ * nitrous and F is the handbrake. Everything is rebindable.
  * ======================================================================== */
 
 export const DEFAULT_BINDINGS = {
-  pitchUp:    ['KeyW', 'ArrowUp'],
-  pitchDown:  ['KeyS', 'ArrowDown'],
-  leanLeft:   ['KeyA', 'ArrowLeft'],
-  leanRight:  ['KeyD', 'ArrowRight'],
-  rollLeft:   ['KeyQ'],
-  rollRight:  ['KeyE'],
-  throttleUp: ['ShiftLeft', 'ShiftRight'],
-  brake:      ['KeyF', 'ControlLeft', 'KeyH'],
+  accelerate: ['KeyW', 'ArrowUp'],
+  brake:      ['KeyS', 'ArrowDown'],
+  steerLeft:  ['KeyA', 'ArrowLeft'],
+  steerRight: ['KeyD', 'ArrowRight'],
+  leanLeft:   ['KeyQ'],
+  leanRight:  ['KeyE'],
+  handbrake:  ['KeyF', 'ControlLeft'],
   boost:      ['Space'],
   power1:     ['Numpad1', 'Digit1'],
   power2:     ['Numpad2', 'Digit2'],
   power3:     ['Numpad3', 'Digit3'],
   power4:     ['Numpad4', 'Digit4'],
   power5:     ['Numpad5', 'Digit5'],
-  // Guns and missiles are on the mouse; the keys stay bound as an alternative.
+  // Guns and rockets are on the mouse; the keys stay bound as an alternative.
   fireGun:      ['KeyG'],
   fireWeapon:   ['KeyR'],
   cycleGun:     ['Numpad8', 'Digit8'],
   cycleWeapon:  ['Numpad9', 'Digit9'],
   cycleTarget:  ['KeyT'],
   // One key per heavy weapon. Pressing it selects that weapon AND fires it, so
-  // picking a missile and launching it is a single action rather than three.
-  // R stays as "fire whatever is selected" for anyone who prefers that.
+  // picking a rocket and launching it is a single action rather than three.
   weaponMissile: ['KeyZ'],
   weaponLaser:   ['KeyX'],
   weaponGrenade: ['KeyV'],
   weaponRpg:     ['KeyB'],
   pause:      ['Escape'],
-  /* F is the air brake — it is the key a pilot reaches for to slow down, and
-   * it is worth more there than on a window toggle. Fullscreen keeps F11,
-   * which is what a browser uses for it anyway. */
   fullscreen: ['F11'],
-  // One key, one press: C toggles between Chase and First Person.
+  // One key, one press: C cycles Chase, Bonnet and Cockpit.
   camera:     ['KeyC'],
+  lookBack:   ['KeyH'],
   debug:      ['F8'],
 };
 
 export const BINDING_LABELS = {
-  pitchUp: 'Pitch Up / Climb', pitchDown: 'Pitch Down / Dive',
-  leanLeft: 'Lean / Turn Left', leanRight: 'Lean / Turn Right',
-  rollLeft: 'Bank Left', rollRight: 'Bank Right',
-  throttleUp: 'Throttle Up', brake: 'Air Brake / Slow Down', boost: 'Nitrous Boost',
-  fireGun: 'Fire Guns (or Left Mouse)', fireWeapon: 'Launch Missile (or Right Mouse)',
-  cycleGun: 'Next Gun Type', cycleWeapon: 'Next Missile Type',
+  accelerate: 'Throttle', brake: 'Brake / Reverse',
+  steerLeft: 'Steer Left', steerRight: 'Steer Right',
+  leanLeft: 'Lean / Drift Left', leanRight: 'Lean / Drift Right',
+  handbrake: 'Handbrake', boost: 'Nitrous Boost',
+  fireGun: 'Fire Guns (or Left Mouse)', fireWeapon: 'Launch Rocket (or Right Mouse)',
+  cycleGun: 'Next Gun Type', cycleWeapon: 'Next Rocket Type',
   cycleTarget: 'Change Target',
-  weaponMissile: 'Missile — select and fire',
-  weaponLaser: 'Laser-Guided Missile — select and fire',
-  weaponGrenade: 'Air Grenade — select and fire',
-  weaponRpg: 'RPG — select and fire',
-  power1: 'Power 1 — Power Flight', power2: 'Power 2 — Turbo Speed',
-  power3: 'Power 3 — Combat Maneuvers', power4: 'Power 4 — Aerial Shield',
+  weaponMissile: 'Seeker Rocket — select and fire',
+  weaponLaser: 'Lance Beam — select and fire',
+  weaponGrenade: 'Cluster Charge — select and fire',
+  weaponRpg: 'Heavy Rocket — select and fire',
+  power1: 'Power 1 — Mag-Lock', power2: 'Power 2 — Turbo Speed',
+  power3: 'Power 3 — Drift Trim', power4: 'Power 4 — Impact Shield',
   power5: 'Power 5 — Phase Shift',
-  pause: 'Pause', fullscreen: 'Fullscreen', camera: 'Camera View', debug: 'Debug Overlay',
+  pause: 'Pause', fullscreen: 'Fullscreen', camera: 'Camera View',
+  lookBack: 'Look Behind', debug: 'Debug Overlay',
 };
 
 /* ---------------------------------------------------------------------------
  * HUD CONTROL LEGEND
  * ------------------------------------------------------------------------
- * Three groups rather than one long strip: FLIGHT (green), COMBAT (red) and
- * SYSTEM (blue). Colour-coding by purpose is what makes a nineteen-key legend
- * scannable — the eye goes to the right box before it reads a single cap.
- * `icon` names resolve against the ICONS table in ui.js.
+ * Three groups rather than one long strip: DRIVE (red), COMBAT (amber) and
+ * SYSTEM (steel). Colour-coding by purpose is what makes an eighteen-key
+ * legend scannable — the eye goes to the right box before it reads a single
+ * cap. `icon` names resolve against the ICONS table in ui.js.
  * ------------------------------------------------------------------------ */
 export const CONTROL_GROUPS = [
   {
-    id: 'flight', name: 'FLIGHT', tone: 'green',
+    id: 'flight', name: 'DRIVE', tone: 'red',
     items: [
-      { action: 'pitchUp', short: 'Climb', icon: 'climb' },
-      { action: 'pitchDown', short: 'Dive', icon: 'dive' },
-      { action: 'leanLeft', short: 'Left', icon: 'leanL' },
-      { action: 'leanRight', short: 'Right', icon: 'leanR' },
-      { action: 'rollLeft', short: 'Roll L', icon: 'rollL' },
-      { action: 'rollRight', short: 'Roll R', icon: 'rollR' },
-      { action: 'throttleUp', short: 'Thrust', icon: 'throttle' },
-      { action: 'brake', short: 'Slow', icon: 'brake' },
+      { action: 'accelerate', short: 'Throttle', icon: 'throttle' },
+      { action: 'brake', short: 'Brake', icon: 'brake' },
+      { action: 'steerLeft', short: 'Left', icon: 'steerL' },
+      { action: 'steerRight', short: 'Right', icon: 'steerR' },
+      { action: 'leanLeft', short: 'Drift L', icon: 'driftL' },
+      { action: 'leanRight', short: 'Drift R', icon: 'driftR' },
+      { action: 'handbrake', short: 'Handbrake', icon: 'handbrake' },
       { action: 'boost', short: 'Nitrous', icon: 'turbo' },
     ],
   },
   {
-    id: 'combat', name: 'COMBAT', tone: 'red', combat: true,
+    id: 'combat', name: 'COMBAT', tone: 'amber', combat: true,
     items: [
       { action: 'fireGun', short: 'Guns', icon: 'gun', keyOverride: 'LMB' },
       { action: 'fireWeapon', short: 'Launch', icon: 'launch', keyOverride: 'RMB' },
       { action: 'cycleGun', short: 'Gun', icon: 'gun' },
-      { action: 'cycleWeapon', short: 'Missile', icon: 'missile' },
-      { action: 'weaponMissile', short: 'MSL', icon: 'missile' },
-      { action: 'weaponLaser', short: 'LGM', icon: 'laser' },
-      { action: 'weaponGrenade', short: 'GRN', icon: 'grenade' },
-      { action: 'weaponRpg', short: 'RPG', icon: 'rpg' },
+      { action: 'cycleWeapon', short: 'Rocket', icon: 'missile' },
+      { action: 'weaponMissile', short: 'SKR', icon: 'missile' },
+      { action: 'weaponLaser', short: 'LNC', icon: 'laser' },
+      { action: 'weaponGrenade', short: 'CLU', icon: 'grenade' },
+      { action: 'weaponRpg', short: 'HVR', icon: 'rpg' },
       { action: 'cycleTarget', short: 'Target', icon: 'lock' },
     ],
   },
   {
-    id: 'system', name: 'SYSTEM', tone: 'blue',
+    id: 'system', name: 'SYSTEM', tone: 'steel',
     items: [
-      { action: 'power1', short: 'Powers', icon: 'lift', keyOverride: '1-5' },
+      { action: 'power1', short: 'Powers', icon: 'maglock', keyOverride: '1-5' },
       { action: 'camera', short: 'Camera', icon: 'camera' },
+      { action: 'lookBack', short: 'Look Back', icon: 'lookback' },
       { action: 'fullscreen', short: 'Full', icon: 'expand' },
       { action: 'pause', short: 'Pause', icon: 'pause' },
     ],
@@ -1947,20 +1851,24 @@ export const SCORE = {
   overtake: 400,
   shortcut: 750,
   perfectCheckpoint: 150,     // dead-centre bonus
-  distancePerKm: 120,
-  speedBonusPerSec: 14,       // awarded above 90% of max speed
+  distancePerKm: 240,
+  speedBonusPerSec: 14,       // awarded above 90% of top speed
   comboStep: 0.06,            // multiplier gained per combo tick
   comboMax: 4.0,
   comboDecay: 4.5,            // seconds of no scoring before combo drops
   collisionPenalty: -300,
   missedCheckpoint: -500,
+  /* ---- stunts ---- */
+  inversion: 420,             // a full barrel roll or corkscrew, landed clean
+  loopClear: 640,             // a vertical loop
+  driftBank: 180,             // a held drift, banked on exit
+  airPerSec: 220,             // seconds off the deck
   /* ---- combat ---- */
   gunHit: 25,
   weaponHit: 90,
   kill: 1400,
   killAssist: 300,
-  manoeuvre: 260,             // a completed roll, loop or flip
-  machHoldPerSec: 45,         // scored per second at Mach 22+
+  speedHoldPerSec: 45,        // scored per second above 300 km/h
 };
 
 export const CREDITS = { perScore: 0.045, perObjective: 350, dailyBonus: 900, podium: [900, 550, 320] };
@@ -1969,28 +1877,27 @@ export const CREDITS = { perScore: 0.045, perObjective: 350, dailyBonus: 900, po
  * DEFAULTS / STORAGE
  * ======================================================================== */
 
-export const STORAGE_KEY = 'alpha_aircraft_race_3d_save_v1';
+export const STORAGE_KEY = 'alpha_sky_car_race_3d_save_v1';
 
 export const DEFAULT_SAVE = {
   version: 1,
   onboarded: false,
   credits: 0,
-  unlocked: ['raptor', 'falcon'],
-  selectedAircraft: 'raptor',
-  selectedMode: 'battle',
-  /** Highest story mission cleared. 0 means only mission 1 is available. */
+  /** TWO cars unlocked, THREE earned. */
+  unlocked: ['apex', 'vulcan'],
+  selectedCar: 'apex',
+  selectedMode: 'endless',
+  /** Highest story chapter cleared. 0 means only chapter 1 is available. */
   storyProgress: 0,
   selectedDifficulty: 'hard',
-  selectedLocation: 'forest',
-  /* `random` is not a weather state — it is the instruction to draw one from
-   * the selected location's own pool at launch. It is the shipping default. */
-  selectedWeather: 'sunset',
+  selectedLocation: 'valley',
+  selectedWeather: 'clear',
   campaignProgress: 0,
   achievements: [],
   dailyState: { date: null, completed: false, best: 0 },
   settings: {
     /* null means "never chosen". The opening preset is then resolved per device
-       by DEFAULTS.graphicsFor() — Extreme on a landscape phone, Medium on a
+       by DEFAULTS.graphicsFor() — Extreme on a landscape phone, High on a
        desktop. A stored string is an explicit choice and is never overridden. */
     graphics: null,
     resolutionScale: 1.0,
@@ -2008,7 +1915,7 @@ export const DEFAULT_SAVE = {
     sfxVolume: 0.9,
     environmentVolume: 0.8,
     cameraSensitivity: 1.0,
-    flightSensitivity: 1.0,
+    steerSensitivity: 1.0,
     vibration: true,
     guidance: true,
     reducedMotion: false,
@@ -2017,8 +1924,8 @@ export const DEFAULT_SAVE = {
     hudScale: 1.0,
     /* Reference panels, both CLOSED out of the box on every device. The
      * control legend and the weapons/objective block are worth reading for the
-     * first few runs and then permanently in front of the sky; each has its own
-     * dial on the HUD, and this remembers what the pilot chose. */
+     * first few runs and then permanently in front of the road; each has its
+     * own dial on the HUD, and this remembers what the driver chose. */
     panelFlight: false,
     panelCombat: false,
     touchControls: true,
@@ -2028,32 +1935,31 @@ export const DEFAULT_SAVE = {
   stats: {
     totalRuns: 0, totalDistance: 0, totalCheckpoints: 0, totalNearMisses: 0, totalOvertakes: 0,
     totalRings: 0, totalScore: 0, totalTime: 0, podiums: 0, wins: 0, legendaryWins: 0, crashes: 0,
-    bestScore: 0, bestDistance: 0, bestSpeedKmh: 0, bestMach: 0, bestCombo: 0, bestCleanStreak: 0,
+    bestScore: 0, bestDistance: 0, bestSpeedKmh: 0, bestKmh: 0, bestCombo: 0, bestCleanStreak: 0,
     bestSurvivalTime: 0, bestLapTime: 0, biomesVisited: {}, modeRuns: {},
-    totalKills: 0, bestKills: 0, totalManoeuvres: 0,
+    totalKills: 0, bestKills: 0, totalStunts: 0, totalRolls: 0, totalDrifts: 0, totalAirTime: 0,
   },
   records: {},
 };
 
 export const DEFAULTS = {
-  mode: 'battle',
+  /** ENDLESS SKY RUN — the mode that shows what this game is in one launch. */
+  mode: 'endless',
+  /** HARD by default. Rivals defend position and the road stops being polite. */
   difficulty: 'hard',
-  /* Emerald Delta is the shipping venue: the widest corridors, the softest
-   * terrain and the only weather pool with no state that takes the horizon
-   * away, so a first launch shows the game at its most readable.
+  /* GREEN VALLEY is the shipping venue: the widest deck, the softest terrain
+   * and the only weather pool with no state that takes the horizon away, so a
+   * first launch shows the game at its most readable.
    *
-   * These are the defaults for every mode that flies the menu loadout —
-   * Battle, Endless, Endless Race, Quick, Survival, Time Attack, Free Flight.
-   * Campaign chapters and Story missions carry their OWN venue and weather,
-   * because a campaign where all nine chapters are the same place at the same
-   * time of day is not a campaign. */
-  location: 'forest',
-  /* Sunset. Every venue can now fly it, so the default is honourable wherever
-   * the player takes it, and it is the state that shows the world best: a low
-   * sun rakes the terrain, throws long shadows off the structures, and lights
-   * reheat plumes and tracer against a sky that is not flat blue. */
-  weather: 'sunset',
-  aircraft: 'raptor',
+   * These are the defaults for every mode that drives the menu loadout.
+   * Championship rounds and Story chapters carry their OWN venue and weather,
+   * because a championship where all nine rounds are the same place at the
+   * same time of day is not a championship. */
+  location: 'valley',
+  /** CLEAR. Every venue can drive it, and it is the state that shows the road,
+   * the drop and the land underneath without qualification. */
+  weather: 'clear',
+  car: 'apex',
   /* ---- graphics ---------------------------------------------------------
    * The default quality is PLATFORM-DEPENDENT, so it is resolved rather than
    * fixed. A phone held in landscape is a deliberate, committed play session on
@@ -2062,9 +1968,9 @@ export const DEFAULTS = {
    * 60-120 FPS band by moving the ladder underneath the preset, so a desktop no
    * longer has to be defended against with a conservative default — if the
    * machine cannot hold High, the governor sheds detail rather than the player
-   * having to. Portrait gets Extreme as well now: the game is landscape-only
-   * and portrait shows a rotate prompt, so the preset chosen there is really
-   * the one the first landscape frame will be drawn at. */
+   * having to. Portrait gets Extreme as well: the game is landscape-only and
+   * portrait shows a rotate prompt, so the preset chosen there is really the
+   * one the first landscape frame will be drawn at. */
   graphics: 'high',
   graphicsMobileLandscape: 'extreme',
   graphicsMobilePortrait: 'extreme',
@@ -2074,7 +1980,7 @@ export const DEFAULTS = {
    * the game. Kept here beside the values it chooses between so there is one
    * place to reason about the policy.
    * @param {{mobile:boolean, landscape:boolean}} device
-   * @returns {string} a key of GRAPHICS
+   * @returns {string} a key of QUALITY_PRESETS
    */
   graphicsFor({ mobile, landscape }) {
     if (!mobile) return this.graphicsDesktop;
@@ -2087,31 +1993,38 @@ export const DEFAULTS = {
  * ======================================================================== */
 
 export const LOADING_STAGES = [
-  'Booting flight systems',
-  'Generating sky route',
+  'Booting drive systems',
+  'Surveying the valley floor',
   'Raising terrain',
+  'Casting support pylons',
+  'Laying the coaster deck',
+  'Painting lane markings',
   'Seeding environment',
   'Building cloud layers',
-  'Assembling airframes',
-  'Briefing rival pilots',
+  'Rolling out the garage',
+  'Briefing rival drivers',
   'Calibrating weather',
+  'Warming tyres',
   'Priming effects',
   'Compiling shaders',
   'Arming HUD',
-  'Ready',
+  'Grid ready',
 ];
 
 export const TIPS = [
-  'A and D bank the aircraft — that is how you turn. Q and E lean it sideways without changing heading.',
-  'The chevrons ahead are the line. Green means you are on it; red means you are outside the corridor.',
-  'You turn harder slow than fast. Braking into a tight gate chain is genuinely quicker than powering through.',
-  'Power Flight (NUM 1) cancels gravity and the energy cost of turning. Use it to save a line, not to go faster.',
-  'Combat Maneuvers (NUM 3) doubles your control authority for five seconds. Worth saving for a gate you cannot make.',
-  'Aerial Shield (NUM 4) before a debris field is worth more than boosting through it.',
-  'Boost rings top the meter back up. Chain them through the long sweepers.',
+  'A and D move you ACROSS the deck. The road decides where you are going — you decide which part of it you are on.',
+  'The chevrons ahead are the racing line. Green means you are on it; red means you are about to be off the road.',
+  'Brake BEFORE the banking, not in it. A hairpin at 400 is a hairpin you leave over the rail.',
+  'Mag-Lock (NUM 1) clamps you to the deck and kills the cost of changing direction. Use it to save a line, not to go faster.',
+  'Drift Trim (NUM 3) doubles your steering authority for five seconds. Worth saving for a corner you cannot make.',
+  'Impact Shield (NUM 4) before a debris field is worth more than nitrous through it.',
+  'Boost gates top the bottle back up. Chain them through the long sweepers.',
+  'A corkscrew is driven flat. Lift halfway round and gravity finishes the job for you.',
   'Near misses feed the combo multiplier. Risk pays, right up until it does not.',
   'Cutting a checkpoint dead-centre awards a precision bonus.',
-  'C cycles the camera. First person is the fastest view once you trust the chevrons.',
+  'C cycles the camera. The bonnet view is the fastest one once you trust the chevrons.',
   'High-risk shortcuts are always narrower than they look. Commit early or not at all.',
-  'Damage does not regenerate mid-run. Trade paint sparingly.',
+  'Damage does not repair mid-run. Trade paint sparingly.',
+  'Nitrous alone reaches 445. Only nitrous AND Turbo Speed together reach 500.',
+  'Above 425 km/h the engine is on a fifteen-second clock. Back off and it cools — slowly.',
 ];

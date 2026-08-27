@@ -1,8 +1,8 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — combat.js
+ * ALPHA SKY CAR RACE 3D — combat.js
  * ---------------------------------------------------------------------------
- * Air-to-air combat: weapons, projectiles, target locking and hostile fighter
- * squadrons. Used by Endless Battle and Endless Race.
+ * Combat racing: weapons, projectiles, target locking and the hostile pack.
+ * Used by Endless Pursuit, Top Speed Run and Story Mode.
  *
  * Design notes
  * ------------
@@ -10,18 +10,20 @@
  *   the fight is about position and lock discipline, not counting rounds.
  * · Cannon rounds are drawn from one InstancedMesh (hundreds can be alive at
  *   once). Heavy rounds are far fewer and get real meshes plus ribbon trails.
- * · Enemies extend the existing AIRacer, which already flies the corridor in
- *   path space with archetypes, mistakes and rubber-banding. Combat behaviour
- *   is layered on top of that rather than replacing it, so hostiles stay in
- *   the playable airspace and inherit the difficulty tuning already in place.
+ * · Enemies extend AIRacer, which already drives the deck in track space with
+ *   archetypes, mistakes and rubber-banding. Combat behaviour is layered on
+ *   top of that rather than replacing it, so hostiles stay ON THE ROAD — the
+ *   one place either car can be — and inherit the difficulty tuning already in
+ *   place. That constraint is what makes a fight here different from a
+ *   dogfight: there is no vertical to hide in, only lanes.
  *
- * Aircraft frame convention (shared with renderer.js / player.js):
- *   nose = local -Z · up = local +Y · right wing = local +X
+ * Car frame convention (shared with renderer.js / player.js):
+ *   nose = local -Z · roof = local +Y · right = local +X
  */
 
 import * as THREE from 'three';
 import {
-  WEAPONS_BY_ID, HEAVY_ORDER, GUN_ORDER, COMBAT, SCORE, PHYSICS, MACH, AIRCRAFT_BY_ID,
+  WEAPONS_BY_ID, HEAVY_ORDER, GUN_ORDER, COMBAT, SCORE, PHYSICS, SPEED, CARS_BY_ID,
   squadronSize, RNG, clamp, clamp01, lerp, damp, TAU,
 } from './config.js';
 import { AIRacer } from './ai.js';
@@ -178,7 +180,7 @@ class HealthPod {
     const green = 0x53ff9c;
     // The crate.
     const body = new THREE.Mesh(
-      new THREE.BoxGeometry(30, 30, 30),
+      new THREE.BoxGeometry(3.4, 3.4, 3.4),
       new THREE.MeshStandardMaterial({
         color: 0x14301f, emissive: green, emissiveIntensity: 0.5,
         metalness: 0.3, roughness: 0.55,
@@ -189,27 +191,27 @@ class HealthPod {
     const crossMat = new THREE.MeshBasicMaterial({ color: green, toneMapped: false });
     for (const [rx, ry] of [[0, 0], [0, Math.PI / 2], [0, Math.PI], [0, -Math.PI / 2],
                             [Math.PI / 2, 0], [-Math.PI / 2, 0]]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(21, 6.5, 1.4), crossMat);
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(6.5, 21, 1.4), crossMat);
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.74, 0.16), crossMat);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.74, 2.4, 0.16), crossMat);
       for (const m of [arm, leg]) {
-        m.position.set(0, 0, 15.6);
+        m.position.set(0, 0, 1.77);
         const pivot = new THREE.Group();
         pivot.rotation.set(rx, ry, 0);
         pivot.add(m);
         this.group.add(pivot);
       }
     }
-    /* The beacon. A pod is thirty metres across and the airspace is measured
-     * in kilometres, so without a column of light above it the pod is
-     * invisible from anywhere it would be useful to see it from. */
+    /* The beacon. A pod is three metres across on a road two kilometres long,
+     * so without a column of light above it the pod is invisible from anywhere
+     * it would be useful to see it from. */
     const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(11, 26, 1400, 10, 1, true),
+      new THREE.CylinderGeometry(1.2, 3.0, 160, 10, 1, true),
       new THREE.MeshBasicMaterial({
         color: green, transparent: true, opacity: 0.20, side: THREE.DoubleSide,
         depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false,
       }),
     );
-    beam.position.y = 700;
+    beam.position.y = 80;
     this.beam = beam;
     this.group.add(beam);
     this.group.renderOrder = 6;
@@ -328,7 +330,7 @@ export class WeaponGuide {
  *   · a livery recolour drawn from COMBAT.liveries
  *   · gun and heavy-weapon engagement with its own lock timer
  *   · formation slots, so a wave flies as a unit rather than a swarm
- *   · evasive and offensive manoeuvres scaled by difficulty
+ *   · evasive and offensive stunts scaled by difficulty
  * ======================================================================== */
 
 /* ===========================================================================
@@ -357,21 +359,24 @@ export class WeaponGuide {
  *            into a straight diagonal without bending it
  * ======================================================================== */
 const FORMATIONS = {
-  /* Line abreast — one straight rank, and the one the brief describes. */
-  line:    { row: 5, lane: 1600, rank: 1100, stagger: 0 },
-  /* The same rank opened to the top of the band: still straight, more sky. */
-  wide:    { row: 4, lane: 2400, rank: 1200, stagger: 0 },
-  /* Echelon — a straight diagonal. Every aircraft on one bearing from the
-   * next, so the whole rank has a clear shot down the line. */
-  echelon: { row: 4, lane: 1500, rank: 1000, stagger: 560 },
-  /* Column — narrow ranks, one behind another. Deep rather than wide. */
-  column:  { row: 3, lane: 1900, rank: 900,  stagger: 0 },
-  /* Broad front — the widest rank that still holds together as one line. */
-  front:   { row: 6, lane: 1200, rank: 1150, stagger: 0 },
+  /* Line abreast — one rank across the deck, and the one the brief describes.
+   * `lane` is in metres ACROSS a road fifty metres wide, so these are lanes in
+   * the literal sense rather than the kilometre spacings an air formation
+   * used: five cars abreast on a wide deck is exactly what it sounds like. */
+  line:    { row: 4, lane: 9,  rank: 34, stagger: 0 },
+  /* The same rank opened right out to the rails. */
+  wide:    { row: 5, lane: 11, rank: 38, stagger: 0 },
+  /* Echelon — a diagonal. Every car on one bearing from the next, so the
+   * whole rank has a clear shot down the line. */
+  echelon: { row: 4, lane: 8,  rank: 30, stagger: 16 },
+  /* Column — two abreast, one rank behind another. Deep rather than wide. */
+  column:  { row: 2, lane: 7,  rank: 26, stagger: 0 },
+  /* Broad front — the widest rank the deck will take. */
+  front:   { row: 6, lane: 7,  rank: 36, stagger: 0 },
 };
 const FORMATION_IDS = Object.keys(FORMATIONS);
 
-export class EnemyFighter extends AIRacer {
+export class EnemyCar extends AIRacer {
   constructor(render, world, spec, archetype, difficulty, index, seed, opts = {}) {
     super(render, world, spec, archetype, difficulty, index, seed);
     const D = difficulty;
@@ -414,8 +419,8 @@ export class EnemyFighter extends AIRacer {
      * so a thirteen-kilometre engage range meant most of the squadron was
      * outside its own firing window for the whole sortie — which reads as a
      * squadron that will not fight. */
-    this.engageRange = lerp(24000, 48000, D.aiSkill) * (1 + tier * 0.2);
-    this.gunOpenRange = lerp(5000, 9000, D.aiSkill);
+    this.engageRange = lerp(2200, 4400, D.aiSkill) * (1 + tier * 0.2);
+    this.gunOpenRange = lerp(700, 1500, D.aiSkill);
     this.evasion = clamp01(lerp(0.25, 0.85, D.aiSkill) + tier * 0.2);
     // Gun discipline: a poor pilot needs the pipper almost on the target, a good
     // one will take a deflection shot. This is the cone, in cosine.
@@ -424,9 +429,9 @@ export class EnemyFighter extends AIRacer {
     this.gunTimer = this.rng.float(0.4, 2.4);
     this.heavyTimer = this.rng.float(2.5, 7.0);
     this.lockProgress = 0;
-    this.manoeuvre = 0;              // seconds left in the current manoeuvre
-    this.manoeuvreKind = null;
-    this.manoeuvreTimer = this.rng.float(3, 10);
+    this.stunt = 0;              // seconds left in the current stunt
+    this.stuntKind = null;
+    this.stuntTimer = this.rng.float(3, 10);
     /* --- the reversal ------------------------------------------------------
      * `uTurn` counts down a committed 180. Nothing else may interrupt it: a
      * half-finished reversal is an aircraft flying sideways. `uTurnCooldown`
@@ -438,23 +443,19 @@ export class EnemyFighter extends AIRacer {
     this.formationId = opts.formation || 'finger';
     this.tier = opts.tier || 0;
 
-    // Top speed for a hostile is the same envelope the player flies. In the
-    // speed-focused mode they are allowed all the way to the Mach 30 ceiling.
-    /* Endless Race: the pack is capped at the player's nitrous ceiling rather
-     * than given half again its own top speed. At 1.42x every hostile ran
-     * Mach 28-30 against an airframe that does Mach 22 dry, so the gap opened
-     * whatever the player flew and the race was unwinnable on a long enough
+    /* Top Speed Run: the pack is capped at the player's NITROUS ceiling rather
+     * than given half again its own top speed. Any faster and the gap opens
+     * whatever the player drives, and the race is unwinnable on a long enough
      * timescale. Capped here, the speed ladder becomes the mode: dry loses
      * ground, nitrous holds station, nitrous and Turbo together close. */
     this.topSpeed = opts.speedFocus
-      ? Math.min(MACH.msPerMach * COMBAT.paceMach, this.topSpeed * 1.42)
-      : Math.min(MACH.maxMs, this.topSpeed);
+      ? Math.min(SPEED.ms(COMBAT.paceKmh), this.topSpeed * 1.42)
+      : Math.min(SPEED.maxMs, this.topSpeed);
 
-    /* A hostile is not a racer and does not belong in the corridor. The
-     * corridor cap would pull a formation spread over seven kilometres back
-     * onto the centre line within a second of spawning, which is exactly the
-     * saturated blob the spread exists to prevent. */
-    this.offsetCap = 90000;
+    /* A hostile is still on the road — there is nowhere else to be — but it is
+     * allowed right out to the rails rather than being held on the racing line
+     * the way a rival is, so a pack genuinely spans the deck. */
+    this.offsetCap = null;
     this.drawRange = COMBAT.enemyDrawRange;
     /* The slot this fighter holds, in path space. Written by `spawn` and read
      * every frame by `_station` below. */
@@ -472,35 +473,35 @@ export class EnemyFighter extends AIRacer {
    * so a deep formation is deep into the distance rather than wrapped back
    * around the aircraft it is supposed to be ahead of.
    *
-   * The vertical term is small and deliberate. Perfectly co-planar ranks read
-   * as a cardboard cut-out from the cockpit and, worse, let one warhead take a
-   * whole rank; a couple of hundred metres of stack keeps the line a line
-   * while giving it some body.
+   * There is no vertical term. Both cars are bound to the same deck, so depth
+   * is the only axis a big pack has left — and a rank that is three cars wide
+   * and ten deep down a rollercoaster road is a far better picture than the
+   * stacked wall an air formation could get away with.
    */
   formationOffset() {
     const f = FORMATIONS[this.formationId] || FORMATIONS.line;
-    /* Ranks are capped and then the formation STACKS rather than growing
-     * deeper. A Legendary squadron is eighty-four airframes: at five to a rank
-     * that is seventeen ranks, which runs the tail of the formation twenty
-     * kilometres down the route and out through the spawn ceiling. Blocks of
-     * `formationRanks` keep the depth bounded; each new block sits above the
-     * last and half a lane across, which costs no depth, almost no width, and
-     * reads from the cockpit as a squadron with layers to it. */
+    /* Ranks are capped and then the formation starts a new BLOCK further up
+     * the road rather than growing one endless queue. A Legendary pack is
+     * eighty-four cars: at four to a rank that is twenty-one ranks, and a
+     * block boundary is what keeps the tail of it inside the spawn ceiling. */
     const perBlock = f.row * COMBAT.formationRanks;
     const block = Math.floor(this.formationSlot / perBlock);
     const within = this.formationSlot % perBlock;
     const row = Math.floor(within / f.row);
     const col = within % f.row;
-    // Centre the rank on the route so the squadron sits across the player's
-    // nose rather than growing off to one side of it.
+    /* Centre the rank on the deck so the pack sits across the player's nose
+     * rather than growing off one side of it and through a rail. Blocks step
+     * half a lane across and a rank back, which on a road is the only place
+     * they can go — there is no stacking a pack vertically over a road you
+     * both have to stay on. */
     const mid = (f.row - 1) / 2;
     return [
       (col - mid) * f.lane + (block % 2 ? f.lane * 0.5 : 0),
-      (col - mid) * 90 + (row % 2 ? 220 : -220) + block * COMBAT.formationStack,
+      this.rideHeight,
       /* `col`, not `col - mid`: a stagger measured from the centre would put
        * half the rank BEHIND the front of the formation, and the whole point
-       * of placing the squadron ahead is that all of it is ahead. */
-      row * f.rank + col * f.stagger,
+       * of placing the pack ahead is that all of it is ahead. */
+      row * f.rank + col * f.stagger + block * f.rank * COMBAT.formationRanks,
     ];
   }
 
@@ -515,28 +516,26 @@ export class EnemyFighter extends AIRacer {
     const range = toPlayer.length();
     this.rangeToPlayer = range;
 
-    /* --- the U-turn --------------------------------------------------------
-     * A hostile flies the route in path space, and path space only ran one
-     * way: distance-along could increase and nothing else. A fighter that
-     * overshot the player on the merge therefore flew off down the route
-     * forever and the fight decayed into a tail chase against whatever had not
-     * yet passed you. That is the single biggest thing wrong with the old
-     * squadron, and the fix is that a hostile can now reverse.
+    /* --- the turnaround ----------------------------------------------------
+     * A hostile drives the road in track space, and track space only ran one
+     * way: distance-along could increase and nothing else. A car that got past
+     * the player therefore drove off down the road forever and the fight
+     * decayed into a chase against whatever had not yet overtaken you.
      *
-     * The reversal is a COMMITTED manoeuvre, not a sign flip: it takes a
-     * couple of seconds, it rolls the airframe most of the way inverted, it
-     * pulls the nose through the vertical, and the direction actually changes
-     * halfway through — so what the player sees is a fighter pulling round
-     * onto them, not a model that suddenly faces the other way. */
+     * The reversal is a COMMITTED move, not a sign flip. It takes a couple of
+     * seconds, the car slews right across the deck, brakes hard, and the
+     * direction actually changes halfway through — so what the player sees is
+     * a hostile spinning it round and coming back at them, not a model that
+     * suddenly faces the other way. */
     this.uTurnCooldown = Math.max(0, this.uTurnCooldown - dt);
     if (this.uTurn > 0) {
       this.uTurn -= dt;
       const s = this._uTurnSign;
-      // Hard roll and a big pull: this is the most visible thing a hostile does.
-      this.rollBias = s * 6.4;
-      this.targetLateral += s * 900 * dt;
-      this.targetVertical += (this.uTurn > this._uTurnHalf ? 420 : -300) * dt;
-      // The flip lands at the top of the pull, where a real reversal happens.
+      // Full opposite lock and everything on the brakes.
+      this.rollBias = s * 1.2;
+      this.targetLateral += s * 22 * dt;
+      this.speed *= Math.max(0.86, 1 - dt * (this.uTurn > this._uTurnHalf ? 2.4 : 0.4));
+      // The flip lands at the bottom of the slide, where a real one would.
       if (!this.uTurnFlipped && this.uTurn <= this._uTurnHalf) {
         this.uTurnFlipped = true;
         this.pathDir = -this.pathDir;
@@ -546,145 +545,95 @@ export class EnemyFighter extends AIRacer {
         this.uTurnCooldown = this.rng.float(5, 11);
       }
     } else if (this.uTurnCooldown <= 0 && player.alive) {
-      /* Turn back when the player is a long way behind you on the route and
-       * you are still flying away from them — or, flying backwards, when they
-       * have got a long way ahead again. The threshold is generous because a
-       * hostile at Mach 25 covers a kilometre in a second and a hair trigger
-       * would have the whole squadron pirouetting on the spot. */
+      /* Turn back when the player is a long way behind you on the road and you
+       * are still driving away from them — or, driving backwards, when they
+       * have got a long way ahead again. */
       const gap = (player.distanceAlong - this.distanceAlong) * this.pathDir;
       if (gap < -this._uTurnGap()) {
-        this.uTurn = this.rng.float(1.9, 2.8);
+        this.uTurn = this.rng.float(1.6, 2.4);
         this._uTurnHalf = this.uTurn * 0.5;
         this.uTurnFlipped = false;
         this._uTurnSign = this.rng.next() < 0.5 ? -1 : 1;
-        this.manoeuvre = 0;                  // a reversal outranks everything
-        this.manoeuvreTimer = this.rng.float(1.5, 3.5);
+        this.stunt = 0;                  // a turnaround outranks everything
+        this.stuntTimer = this.rng.float(1.5, 3.5);
       }
     }
 
-    /* --- manoeuvres --------------------------------------------------------
-     * Hostiles do not fly straight lines. They break, barrel-roll and yo-yo,
-     * and the better the pilot the more often and the more committed. */
+    /* --- evasive driving ---------------------------------------------------
+     * Hostiles do not drive straight lines down the middle of the deck. They
+     * weave, brake-check, hang the back out and cut across the racing line,
+     * and the better the driver the more often and the more committed. Every
+     * move below is a LATERAL one, because on a road that is the only axis a
+     * car has to hide in — which is exactly what makes a fight on a fifty
+     * metre deck a different problem from one in open sky.
+     * ------------------------------------------------------------------ */
     if (this.uTurn > 0) return this._fireControl(dt, player, combat, toPlayer, range);
-    this.manoeuvreTimer -= dt;
-    if (this.manoeuvre > 0) {
-      this.manoeuvre -= dt;
-    } else if (this.manoeuvreTimer <= 0) {
-      this.manoeuvreTimer = lerp(7, 2.2, this.evasion) * this.rng.float(0.7, 1.5);
-      /* The move is chosen for the geometry it is actually in. Knife-fight
-       * range gets defensive and rolling moves; the merge gets a break turn or
-       * a high-G barrel roll; long range gets repositioning. */
-      /* The menu is chosen for the geometry the fighter is actually in.
-       * Knife-fight range gets defensive and rolling moves, the merge gets a
-       * break turn or a high-G barrel roll, and long range gets repositioning
-       * — plus, at every range, the full-axis rolls the PLAYER flies on Q and
-       * E, so a hostile rotating right through 360 degrees is something you
-       * see them do rather than something only you can do. */
-      const kinds = range < 2500
-        ? ['break', 'barrel', 'scissors', 'aileronLeft', 'aileronRight', 'splitS',
-           'rollLeft', 'rollRight', 'defensiveSpiral', 'jink']
-        : range < 9000
-          ? ['barrel', 'yoyo', 'rollLeft', 'rollRight', 'highYoyo', 'break',
-             'aileronLeft', 'aileronRight', 'lowYoyo', 'jink']
-          : ['yoyo', 'climb', 'barrel', 'immelmann', 'aileronLeft', 'aileronRight',
-             'chandelle', 'dive'];
-      this.manoeuvreKind = kinds[this.rng.int(0, kinds.length - 1)];
-      this.manoeuvre = this.rng.float(1.1, 2.4);
-      this._manoeuvreSign = this.rng.next() < 0.5 ? -1 : 1;
-      // A roll is a visible, committed thing — the airframe actually rotates.
-      if (this.manoeuvreKind === 'rollLeft' || this.manoeuvreKind === 'aileronLeft') this._manoeuvreSign = -1;
-      if (this.manoeuvreKind === 'rollRight' || this.manoeuvreKind === 'aileronRight') this._manoeuvreSign = 1;
-      // A full-axis roll is timed to complete a whole revolution.
-      if (this.manoeuvreKind === 'aileronLeft' || this.manoeuvreKind === 'aileronRight') {
-        this.manoeuvre = this.rng.float(1.4, 2.0);
-        this._rollTotal = this.manoeuvre;
-      }
+    this.stuntTimer -= dt;
+    if (this.stunt > 0) {
+      this.stunt -= dt;
+    } else if (this.stuntTimer <= 0) {
+      this.stuntTimer = lerp(7, 2.2, this.evasion) * this.rng.float(0.7, 1.5);
+      /* The move is chosen for the geometry the car is actually in. Alongside
+       * gets the dirty ones — a chop across the nose, a brake-check, a
+       * door-to-door lean; the middle distance gets weaving and slides; a long
+       * way out gets repositioning across the deck. */
+      const kinds = range < 60
+        ? ['chop', 'brakeCheck', 'lean', 'weave', 'slide', 'squeeze']
+        : range < 400
+          ? ['weave', 'slide', 'chop', 'switchback', 'lift', 'squeeze']
+          : ['reposition', 'weave', 'switchback', 'slide'];
+      this.stuntKind = kinds[this.rng.int(0, kinds.length - 1)];
+      this.stunt = this.rng.float(1.1, 2.4);
+      this._stuntSign = this.rng.next() < 0.5 ? -1 : 1;
+      if (this.stuntKind === 'slide') this._rollTotal = this.stunt;
     }
-    if (this.manoeuvre > 0) {
-      const s = this._manoeuvreSign;
-      const phase = this.manoeuvre * 4.0;
-      switch (this.manoeuvreKind) {
-        case 'break':                        // hard turn away, out of the gun line
-          this.targetLateral += s * 340 * dt;
-          this.targetVertical -= 90 * dt;
+    if (this.stunt > 0) {
+      const s = this._stuntSign;
+      const phase = this.stunt * 4.0;
+      const deckW = (this.world.path.nodes[this._nodeHint || 0]?.radius ?? 27) * 0.8;
+      switch (this.stuntKind) {
+        case 'chop':                         // cut hard across the nose
+          this.targetLateral += s * 26 * dt;
+          this.rollBias = s * 0.5;
           break;
-        case 'barrel':                       // rolling scissors around the axis
-          this.targetLateral = Math.sin(phase) * 190 * s;
-          this.targetVertical = Math.cos(phase) * 120 * s;
+        case 'weave':                        // rhythmic, hard to line up on
+          this.targetLateral = Math.sin(phase * 0.8) * deckW * 0.7 * s;
+          this.rollBias = Math.cos(phase * 0.8) * 0.35 * s;
           break;
-        case 'scissors':                     // flat weave to force an overshoot
-          this.targetLateral = Math.sin(phase * 0.7) * 250 * s;
+        case 'slide':                        // hang the back out through a bend
+          this.rollBias = s * 0.55;
+          this.targetLateral += s * 14 * dt;
+          this.speed *= Math.max(0.985, 1 - dt * 0.10);
           break;
-        case 'yoyo':                         // trade height for turn rate
-          this.targetVertical += (phase > 4 ? 150 : -170) * dt;
+        case 'brakeCheck':                   // stand on them and let you past
+          this.speed *= Math.max(0.90, 1 - dt * 1.5);
+          this.rollBias = 0;
           break;
-        case 'highYoyo':                     // pull up and over to kill closure
-          this.targetVertical += 210 * dt;
-          this.targetLateral += s * 180 * dt;
+        case 'lift':                         // ease off to break a gun solution
+          this.speed *= Math.max(0.96, 1 - dt * 0.45);
+          this.targetLateral += s * 12 * dt;
           break;
-        case 'climb':
-          this.targetVertical += 180 * dt;
+        case 'lean':                         // door to door, leaning on you
+          this.targetLateral = lerp(this.targetLateral,
+            (player.pathOffsetLateral ?? 0) + s * 3.2, clamp01(dt * 3));
+          this.rollBias = s * 0.3;
           break;
-        /* Aileron rolls. `rollBias` is read by the visual so the model rotates
-         * about its own axis rather than merely sliding sideways — a roll the
-         * player cannot see is not a roll. */
-        case 'rollLeft':
-        case 'rollRight':
-          this.rollBias = s * 5.2;
-          this.targetLateral += s * 120 * dt;
+        case 'squeeze':                      // pin you against the outside rail
+          this.targetLateral = clamp((player.pathOffsetLateral ?? 0) + s * 2.4, -deckW, deckW);
           break;
-        case 'splitS':                       // roll inverted and pull down and away
-          this.rollBias = s * 4.4;
-          this.targetVertical -= 260 * dt;
-          this.targetLateral += s * 150 * dt;
+        case 'switchback':                   // cross the whole deck, once
+          this.targetLateral = lerp(this.targetLateral, -s * deckW * 0.85, clamp01(dt * 1.6));
+          this.rollBias = -s * 0.4;
           break;
-        case 'immelmann':                    // climb, half roll, reverse
-          this.rollBias = s * 3.2;
-          this.targetVertical += 240 * dt;
-          this.targetLateral -= s * 160 * dt;
+        case 'reposition':
+        default:
+          this.targetLateral = lerp(this.targetLateral, s * deckW * 0.55, clamp01(dt * 1.1));
           break;
-        /* --- full-axis rolls -------------------------------------------
-         * The Q and E roll the player flies: the airframe rotates all the way
-         * round its own nose. `rollBias` is fed a continuously advancing angle
-         * rather than a constant, so the model actually revolves through 360
-         * degrees over the manoeuvre instead of holding a steep bank. */
-        case 'aileronLeft':
-        case 'aileronRight': {
-          const done = 1 - clamp01(this.manoeuvre / Math.max(0.01, this._rollTotal || 1));
-          this.rollBias = s * done * TAU;
-          this.targetLateral += s * 60 * dt;
-          break;
-        }
-        case 'lowYoyo':                      // unload, dive, cut the corner
-          this.targetVertical -= 260 * dt;
-          this.targetLateral += s * 210 * dt;
-          this.rollBias = s * 2.2;
-          break;
-        case 'chandelle':                    // climbing reversal, bleeding speed
-          this.rollBias = s * 3.6;
-          this.targetVertical += 300 * dt;
-          this.targetLateral += s * 240 * dt;
-          break;
-        case 'defensiveSpiral':              // corkscrew down and away
-          this.rollBias = s * 5.0;
-          this.targetVertical -= 200 * dt;
-          this.targetLateral = Math.sin(phase * 1.3) * 260 * s;
-          break;
-        case 'jink':                         // hard random displacement
-          this.targetLateral += s * 520 * dt;
-          this.targetVertical += (this.rng.next() - 0.5) * 460 * dt;
-          this.rollBias = s * 3.0;
-          break;
-        case 'dive':                          // trade height for closure
-          this.targetVertical -= 340 * dt;
-          break;
-        default: break;
       }
     } else {
-      // Bleed the roll back off once the move is finished.
+      // Bleed the lean back off once the move is finished.
       this.rollBias = (this.rollBias || 0) * Math.max(0, 1 - dt * 3);
     }
-
     return this._fireControl(dt, player, combat, toPlayer, range);
   }
 
@@ -710,8 +659,8 @@ export class EnemyFighter extends AIRacer {
    */
   _station(dt, player) {
     this._wander = (this._wander || 0) + dt;
-    let tl = this.stationLateral + Math.sin(this._wander * 0.19 + this.lineSeed) * 640;
-    let tv = this.stationVertical + Math.cos(this._wander * 0.15 + this.lineSeed * 1.7) * 380;
+    let tl = this.stationLateral + Math.sin(this._wander * 0.19 + this.lineSeed) * 4.5;
+    let tv = this.rideHeight;
 
     if (player && player.alive) {
       /* Pursuit. Nothing at forty kilometres, everything inside a couple —
@@ -728,7 +677,6 @@ export class EnemyFighter extends AIRacer {
        * a delay on it. They hold their spread instead. */
       if (this._holdPursuit) pull *= COMBAT.engageHoldPursuit;
       tl = lerp(tl, player.pathOffsetLateral ?? tl, pull);
-      tv = lerp(tv, player.pathOffsetVertical ?? tv, pull);
     }
 
     /* --- separation --------------------------------------------------------
@@ -742,12 +690,11 @@ export class EnemyFighter extends AIRacer {
       const n = peers.length;
       const step = Math.max(1, Math.ceil(n / COMBAT.spreadSamples));
       let i = (this._spreadCursor = ((this._spreadCursor || 0) + 1) % step);
-      let pushL = 0, pushV = 0;
+      let pushL = 0;
       for (; i < n; i += step) {
         const o = peers[i];
         if (o === this || !o.alive) continue;
         const dl = this.lateral - o.lateral;
-        const dv = this.vertical - o.vertical;
         const da = this.distanceAlong - o.distanceAlong;
         // Horizontal separation is what the brief is about; along-track
         // distance already separates them without any help from here.
@@ -758,10 +705,8 @@ export class EnemyFighter extends AIRacer {
         const force = (want - d) * COMBAT.spreadForce;
         if (d < 1) { pushL += force; continue; }
         pushL += (dl / d) * force;
-        pushV += Math.sign(dv || 1) * force * 0.10;
       }
       tl += pushL * dt;
-      tv += pushV * dt;
     }
 
     const out = this._stationOut;
@@ -771,22 +716,23 @@ export class EnemyFighter extends AIRacer {
   }
 
   /**
-   * How far the player has to get behind before this fighter turns back.
+   * How far the player has to get behind before this car turns back.
    *
    * Scaled off the engagement envelope rather than a fixed number: a hostile
-   * that can shoot at forty kilometres has no reason to reverse at five, and
-   * one that cannot has every reason to. The aggressive difficulties turn
-   * sooner, which is most of what makes them feel like they are hunting you.
+   * that can shoot from four kilometres up the road has no reason to spin it
+   * round at five hundred metres, and one that cannot has every reason to. The
+   * aggressive difficulties turn sooner, which is most of what makes them feel
+   * like they are hunting you.
    */
   _uTurnGap() {
-    return lerp(9000, 4200, this.difficulty.aiAggression) + this.engageRange * 0.22;
+    return lerp(900, 420, this.difficulty.aiAggression) + this.engageRange * 0.06;
   }
 
   /**
-   * Lock, guns and heavy weapons. Split out of `combatUpdate` so a fighter
-   * pulling through a reversal is still a fighter that shoots at you — a
-   * hostile that goes quiet for the two seconds of its most visible manoeuvre
-   * is a hostile the player learns to ignore during it.
+   * Lock, guns and heavy weapons. Split out of `combatUpdate` so a car
+   * spinning through a turnaround is still a car that shoots at you — a
+   * hostile that goes quiet for the two seconds of its most visible move is a
+   * hostile the player learns to ignore during it.
    */
   _fireControl(dt, player, combat, toPlayer, range) {
     /* Weapons tight until the settle-in window expires. The seeker keeps
@@ -864,7 +810,7 @@ export class CombatSystem {
      * kilometres out is not by itself enough time to do anything with: they
      * carry rounds rated for fifty kilometres, so without this the first
      * missile is off the rail while the player is still stationary on the
-     * countdown. For these seconds they are visible, they manoeuvre and they
+     * countdown. For these seconds they are visible, they stunt and they
      * close — they simply do not shoot. It is the difference between a fight
      * starting and a fight ambushing you. */
     this.armTimer = COMBAT.engageDelay;
@@ -1023,7 +969,7 @@ export class CombatSystem {
       const spec = specs[this.rng.int(0, specs.length - 1)];
       const arch = ENEMY_ARCHETYPES[this.rng.int(0, ENEMY_ARCHETYPES.length - 1)];
       const livery = COMBAT.liveries[this.rng.int(0, COMBAT.liveries.length - 1)];
-      const e = new EnemyFighter(this.render, this.world, spec, arch, D,
+      const e = new EnemyCar(this.render, this.world, spec, arch, D,
         this._nextIndex++, this.world.seed, {
           livery, slot: i, formation, tier: this.wave, speedFocus: this.speedFocus,
         });
@@ -1163,7 +1109,7 @@ export class CombatSystem {
       const spec = specs[this.rng.int(0, specs.length - 1)];
       const arch = ENEMY_ARCHETYPES[this.rng.int(0, ENEMY_ARCHETYPES.length - 1)];
       const livery = COMBAT.liveries[this.rng.int(0, COMBAT.liveries.length - 1)];
-      const e = new EnemyFighter(this.render, this.world, spec, arch, D,
+      const e = new EnemyCar(this.render, this.world, spec, arch, D,
         this._nextIndex++, this.world.seed, {
           livery, slot: this._nextIndex, formation: FORMATION_IDS[this.rng.int(0, FORMATION_IDS.length - 1)],
           tier: this.wave, speedFocus: this.speedFocus,
@@ -1289,7 +1235,7 @@ export class CombatSystem {
      * omnidirectional bloom at the pylon, which is the one shape a rocket
      * launch never has. `missileLaunch` owns the whole sequence including the
      * motor burning out a beat later; here we add only what belongs to the
-     * AIRCRAFT rather than to the round — the flash on the canopy and the
+     * CARS rather than to the round — the flash on the canopy and the
      * shove as several hundred kilos leaves the wing. */
     _v.set(0, 0, -1).applyQuaternion(player.quaternion);
     this.render.vfx.missileLaunch(_v3, _v, w.color);
@@ -1369,8 +1315,8 @@ export class CombatSystem {
         delay: i * 0.055,
       });
     }
-    if (enemy.rangeToPlayer < 3000) {
-      this.audio?.play('gunFireDistant', { volume: clamp01(1 - enemy.rangeToPlayer / 3000) * 0.5 });
+    if (enemy.rangeToPlayer < 600) {
+      this.audio?.play('gunFireDistant', { volume: clamp01(1 - enemy.rangeToPlayer / 600) * 0.5 });
     }
   }
 
@@ -1419,15 +1365,13 @@ export class CombatSystem {
     if (!this.pods.length && (earned || this.podTimer <= 0)) {
       this.podTimer = COMBAT.podInterval;
       this.podStreak = 0;
-      /* Ahead and a little high — in front of the aircraft so it can be
-       * reached by flying rather than by turning round, and above it so the
-       * beacon is against sky instead of buried in terrain. */
-      _v.set(0, 0, -1).applyQuaternion(player.quaternion);
-      _v3.copy(player.position)
-        .addScaledVector(_v, COMBAT.podAhead)
-        .add(_v2.set(this.rng.float(-500, 500), this.rng.float(180, 620), this.rng.float(-500, 500)));
-      const ground = this.world?.terrainHeight?.(_v3.x, _v3.z) ?? 0;
-      _v3.y = Math.max(_v3.y, ground + 420);
+      /* Ahead, ON THE DECK, and off the racing line. In front of the car so it
+       * can be reached by driving rather than by turning round, and out in a
+       * lane so taking it is a decision about where you are on the road rather
+       * than something that happens to you. */
+      const s2 = this.world.path.sample(player.distanceAlong + COMBAT.podAhead, {});
+      const lane = s2.radius * 0.55 * (this.rng.next() < 0.5 ? -1 : 1);
+      _v3.copy(s2.pos).addScaledVector(s2.right, lane).addScaledVector(s2.up, 1.9);
       this.pods.push(new HealthPod(this.render.scene, _v3));
       this.events.push({ type: 'podSpawn', earned, seconds: COMBAT.podLife });
     }
@@ -1493,7 +1437,7 @@ export class CombatSystem {
     if (this.lockTarget) {
       const was = this.lockProgress;
       // Faster lock time at high speeds - improved accuracy and precision
-      const speedBonus = player.mach > 10 ? 1.5 : 1.0;
+      const speedBonus = player.kmh > 10 ? 1.5 : 1.0;
       this.lockProgress = clamp01(this.lockProgress + dt / (COMBAT.lockTime / speedBonus));
       
       if (was < 1 && this.lockProgress >= 1) {
@@ -1508,7 +1452,7 @@ export class CombatSystem {
   _updateEnemies(dt, player) {
     /* --- mesh budget -------------------------------------------------------
      * A hundred hostiles is a hundred flight models, which is nothing, and a
-     * hundred AIRCRAFT, which is not: six draw calls, a trail ribbon and an
+     * hundred CARS, which is not: six draw calls, a trail ribbon and an
      * afterburner each. Decide up front which ones are worth drawing —
      * nearest first, capped — and let the rest fly, shoot and paint on the
      * radar without geometry. The player cannot tell, because at 26 km a
@@ -1659,11 +1603,11 @@ export class CombatSystem {
       if (w.tracer) {
         // Streak length scales with how far the round moved this frame, which
         // is what makes a tracer look like a tracer at any frame rate. Both
-        // length and width are far larger than a real 20 mm round: at these
+        // length and width are larger than a real 25 mm round: at these
         // closing speeds a physically-scaled tracer is sub-pixel, and gunnery
         // you cannot see is gunnery you cannot aim.
-        const len = clamp(s.vel.length() * dt * 1.8, 34, 150);
-        this.tracers.push(s.pos, s.dir, len, s.fromPlayer ? 2.6 : 2.0, s.color);
+        const len = clamp(s.vel.length() * dt * 1.8, 7, 34);
+        this.tracers.push(s.pos, s.dir, len, s.fromPlayer ? 0.42 : 0.34, s.color);
       } else {
         /* Motor burn. A real rocket motor has a BOOST phase and then it is
          * out: a hard bright burn for the first second or so, then a round
@@ -1675,7 +1619,7 @@ export class CombatSystem {
         const burn = clamp01(1 - (age - 0.35) / 0.9);      // 1 while lit, 0 once out
         const boostFlare = 1 + Math.max(0, 0.55 - age) * 1.6;
         this.heavies.push(s.pos, s.dir,
-          (w.id === 'grenade' ? 2.4 : 3.6) * boostFlare, s.color);
+          (w.id === 'grenade' ? 0.34 : 0.46) * boostFlare, s.color);
         /* Emission rate is capped rather than per-frame: a plume this dense
          * costs a few hundred live particles per round, and four rounds in the
          * air must not be able to drain the whole budget. It also THINS as the
@@ -1683,11 +1627,11 @@ export class CombatSystem {
         s.smokeT = (s.smokeT || 0) - dt;
         if (s.smokeT <= 0) {
           s.smokeT = burn > 0.05 ? 0.045 : 0.085;
-          _v3.copy(s.pos).addScaledVector(s.dir, -6);
+          _v3.copy(s.pos).addScaledVector(s.dir, -1.2);
           // Hot exhaust while the motor is lit; plain grey smoke once it is out.
           const smoke = w.beam ? 0x9fe8ff : (burn > 0.05 ? 0xd8dce0 : 0xa8adb3);
           this.render.vfx.smokePuff(_v3, w.beam ? 2 : (burn > 0.05 ? 4 : 2),
-            w.beam ? 2.4 : 4.2 + burn * 3.2, smoke);
+            w.beam ? 0.5 : 0.9 + burn * 0.7, smoke);
           if (burn > 0.05) {
             // The flame itself, straight out of the nozzle and straight back.
             _v.copy(s.dir).negate();
@@ -1747,13 +1691,13 @@ export class CombatSystem {
        * clearing a kilometre still read as a puff. `warheadBlast` owns the
        * timing; the victim's velocity goes in so the debris carries the motion
        * of whatever was just destroyed. */
-      const scale = clamp(blast * 0.22, 26, 96);
+      const scale = clamp(blast * 0.12, 5, 26);
       this.render.vfx.warheadBlast(s.pos, scale, s.color, null, hit?.velocity || null);
 
       /* A ground or structure strike throws debris and dust OUTWARD along the
        * surface instead of spherically, which is what distinguishes hitting a
-       * building from killing an aircraft. Staggered too — the dust rolls out
-       * after the fireball, not with it. */
+       * building from wrecking a car. Staggered too — the dust rolls out after
+       * the fireball, not with it. */
       if (ground || !hit) {
         const at = s.pos.clone();
         const dust = ground ? 0x6b5f4e : 0x50505a;
@@ -1769,17 +1713,17 @@ export class CombatSystem {
       }
 
       /* Felt from the cockpit if it went off anywhere near you — and the
-       * SOUND arrives when sound arrives. A blast a kilometre and a half away
-       * is a flash you see and then a bang you hear a beat later, and that lag
-       * is worth more for scale than any amount of extra bass. */
+       * SOUND arrives when sound arrives. A blast three hundred metres up the
+       * road is a flash you see and then a bang you hear a beat later, and
+       * that lag is worth more for scale than any amount of extra bass. */
       const dist = player ? s.pos.distanceTo(player.position) : 0;
-      const near = player ? clamp01(1 - dist / 2200) : 0;
+      const near = player ? clamp01(1 - dist / 420) : 0;
       if (near > 0.02) {
         this.render.postfx.flash(0.62 * near, 0xffb570);
         this.render.vfx.after(0.05, () => this.render.rig.addShake(2.2 * near, 14));
       }
       const vol = clamp01(0.6 + dmg / 400);
-      const lag = Math.min(1.1, dist / 3400);
+      const lag = Math.min(1.1, dist / 340);
       if (lag < 0.02) this.audio?.play('explosion', { volume: vol });
       else this.render.vfx.after(lag, () => this.audio?.play('explosion', { volume: vol * (1 - lag * 0.45) }));
     }

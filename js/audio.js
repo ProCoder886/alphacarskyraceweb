@@ -1,5 +1,5 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — audio.js
+ * ALPHA CARS RACE 3D — audio.js
  * ---------------------------------------------------------------------------
  * Every sound in the game is synthesised at runtime with the Web Audio API:
  * no audio files to download, no decode stalls, and the engine note can be

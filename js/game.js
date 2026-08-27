@@ -1,5 +1,5 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — game.js
+ * ALPHA CARS RACE 3D — game.js
  * ---------------------------------------------------------------------------
  * Game state, the six modes, objectives, scoring, progression, the daily
  * challenge, the save system and the frame loop that drives every other
@@ -8,10 +8,10 @@
 
 import * as THREE from 'three';
 import {
-  AIRCRAFT, AIRCRAFT_BY_ID, BIOMES, BIOMES_BY_ID, MODES, DIFFICULTIES, WEATHER, TIME_OF_DAY,
+  CARS, CARS_BY_ID, BIOMES, BIOMES_BY_ID, MODES, DIFFICULTIES, WEATHER, TIME_OF_DAY,
   CAMPAIGN, STORY, STORY_BY_ID, OBJECTIVE_POOL, ACHIEVEMENTS, SCORE, CREDITS, POWERS, WORLD,
   FRAME_BAND, QUALITY_PRESETS, RADAR,
-  DEFAULT_SAVE, STORAGE_KEY, LOADING_STAGES, DEFAULTS, MACH, COMBAT, WEAPONS_BY_ID,
+  DEFAULT_SAVE, STORAGE_KEY, LOADING_STAGES, DEFAULTS, SPEED, COMBAT, WEAPONS_BY_ID,
   HEAVY_ORDER, GUN_ORDER, DEFAULT_BINDINGS,
   RNG, hashSeed, clamp, clamp01, lerp, damp, TAU,
 } from './config.js';
@@ -25,21 +25,22 @@ import { AudioSystem } from './audio.js';
 import { UI, formatTime, formatDistance } from './ui.js';
 
 /**
- * How many Mach between the audible steps as the airframe climbs its range.
+ * How many km/h between the audible gear changes as the car climbs its range.
  *
- * Four puts five markers between cruise and the ceiling: enough that a run up
- * to Mach 30 is a sequence of arrivals rather than one long swell, and few
- * enough that the cue stays an event. Any smaller and it is a metronome.
+ * Fifty-five puts nine shifts between a standing start and the 500 ceiling:
+ * enough that a full-throttle run is a sequence of arrivals rather than one
+ * long swell, and few enough that each one stays an event. Any smaller and it
+ * is a metronome.
  */
-const MACH_STEP = 4;
+const SPEED_STEP = 55;
 
 /** How the collision warning names what is about to be hit. */
 const HAZARD_LABEL = {
   building: 'BUILDING', mast: 'MAST', rock: 'ROCK', terrain: 'TERRAIN',
   landmark: 'STRUCTURE', structure: 'STRUCTURE', obstacle: 'OBSTACLE',
-  slab: 'SLAB', pylon: 'PYLON', container: 'CONTAINER', rotor: 'ROTOR',
-  barrier: 'BARRIER', debris: 'DEBRIS', island: 'ISLAND', turbine: 'TURBINE',
-  spire: 'SPIRE',
+  barrier: 'BARRIER', cones: 'CONES', wreck: 'WRECK', field: 'ENERGY GATE',
+  debris: 'DEBRIS', spinner: 'SPINNER', pillar: 'PILLAR', gantry: 'GANTRY',
+  drum: 'DRUMS', traffic: 'TRAFFIC',
 };
 
 /** Which binding arms each heavy weapon, for the HUD rack. */
@@ -93,14 +94,14 @@ export class SaveManager {
    * Repair a save that names content this build no longer has.
    *
    * The roster and the venue list are content tables, and content tables
-   * change: a save written when the hangar held eleven airframes can name one
+   * change: a save written when the garage held eleven cars can name one
    * of the six that were cut, and every read of it downstream is `undefined`.
    * Fixing it once here, on load, is cheaper and far safer than a defensive
    * fallback at each of the dozen places that look an id up.
    */
   _migrate(data) {
-    if (!AIRCRAFT_BY_ID[data.selectedAircraft]) data.selectedAircraft = DEFAULTS.aircraft;
-    data.unlocked = (data.unlocked || []).filter((id) => AIRCRAFT_BY_ID[id]);
+    if (!CARS_BY_ID[data.selectedCar]) data.selectedCar = DEFAULTS.car;
+    data.unlocked = (data.unlocked || []).filter((id) => CARS_BY_ID[id]);
     if (data.selectedLocation !== 'random' && !BIOMES_BY_ID[data.selectedLocation]) {
       data.selectedLocation = DEFAULTS.location;
     }
@@ -133,7 +134,7 @@ function rollObjectives(rng, mode, difficulty, count = 3) {
   const tier = clamp(Math.round(difficulty.order * 0.8), 0, 3);
 
   // Some modes have objectives that are not optional. Endless Race is scored
-  // on aerobatics as much as on speed, so the manoeuvre set is always dealt
+  // on aerobatics as much as on speed, so the stunt set is always dealt
   // first rather than left to the draw.
   for (const id of mode.mandatory || []) {
     const def = pool.find((o) => o.id === id);
@@ -302,12 +303,14 @@ export class Game {
   _blankMetrics() {
     return {
       distance: 0, checkpoints: 0, rings: 0, nearMisses: 0, overtakes: 0,
-      topSpeedKmh: 0, topMach: 0, time: 0, maxCombo: 1, cleanStreak: 0, powerUses: 0,
+      topSpeedKmh: 0, topKmh: 0, time: 0, maxCombo: 1, cleanStreak: 0, powerUses: 0,
       shortcuts: 0, highAltTime: 0, lowAltTime: 0, position: 1, collisions: 0,
       missedCheckpoints: 0, perfectCheckpoints: 0, boostTime: 0,
-      // Combat + manoeuvre metrics, used by Battle and Race modes.
-      kills: 0, hits: 0, shotsFired: 0, missiles: 0, damageTaken: 0,
-      manoeuvres: 0, rolls: 0, loops: 0, flips: 0, turns: 0, machTime: 0,
+      // Stunt metrics: inversions, loops, air time and held drifts.
+      stunts: 0, rolls: 0, loops: 0, turns: 0, drifts: 0, jumps: 0, airTime: 0,
+      speedTime: 0,
+      // Combat metrics, used by Pursuit, Top Speed Run and Story.
+      kills: 0, hits: 0, shotsFired: 0, missiles: 0, damageTaken: 0, cleanKills: 0,
     };
   }
 
@@ -335,20 +338,20 @@ export class Game {
       await nextFrame();
     });
 
-    // Models first: an airframe with a GLB must not be built procedurally and
-    // then thrown away a stage later.
-    pipeline.stage('Loading aircraft models', 3, async (report) => {
+    // Models first: a car with a GLB must not be built procedurally and then
+    // thrown away a stage later.
+    pipeline.stage('Rolling out the garage', 3, async (report) => {
       await this._loadAssetManifest(report);
     });
 
-    pipeline.stage('Assembling airframes', 3, async () => {
-      // Build every airframe template up front — a few ms each now beats a
-      // hitch when a rival first comes into view.
-      for (const id of Object.keys(AIRCRAFT_BY_ID)) {
-        this.render.aircraftFactory.template(AIRCRAFT_BY_ID[id], 1);
+    pipeline.stage('Preparing the grid', 3, async () => {
+      // Build every car template up front — a few ms each now beats a hitch
+      // when a rival first comes into view.
+      for (const id of Object.keys(CARS_BY_ID)) {
+        this.render.carFactory.template(CARS_BY_ID[id], 1);
         await nextFrame();
       }
-      this.render.aircraftFactory.template(AIRCRAFT_BY_ID[this.save.data.selectedAircraft], 2);
+      this.render.carFactory.template(CARS_BY_ID[this.save.data.selectedCar], 2);
     });
 
     pipeline.stage('Preparing menu venue', 3, async (report) => {
@@ -370,11 +373,11 @@ export class Game {
   }
 
   /**
-   * Real modelled airframes from /Assets/3d/aircraft/ (declared on the aircraft
-   * spec) plus anything the Tripo3D pipeline has written into
-   * /Assets/3d/manifest.json. Every one of them is optional: a model that fails
-   * to load leaves that airframe on its procedural hull, which still flies and
-   * still races, so a bad asset can never stop the game booting.
+   * Real modelled cars from /Assets/3d/vehicles/ (declared on the car spec)
+   * plus anything the Tripo3D pipeline has written into
+   * /Assets/3d/manifest.json. Every one of them is optional: a model that
+   * fails to load leaves that car on its procedural body, which still drives
+   * and still races, so a bad asset can never stop the game booting.
    */
   async _loadAssetManifest(report) {
     this.generatedAssets = { count: 0, entries: [] };
@@ -392,27 +395,27 @@ export class Game {
       return loader;
     };
 
-    /* ---- modelled fighter jets shipped with the game ------------------- */
-    const modelled = AIRCRAFT.filter((a) => a.model?.file);
+    /* ---- the modelled cars shipped with the game ----------------------- */
+    const modelled = CARS.filter((a) => a.model?.file);
     if (modelled.length) {
       const gl = await getLoader();
       let done = 0;
       for (const spec of modelled) {
         try {
           const gltf = await gl.loadAsync(spec.model.file);
-          this.render.aircraftFactory.registerExternal(spec.id, gltf.scene, 0);
-          // The reduced mesh is what rivals and distant traffic use. It is an
+          this.render.carFactory.registerExternal(spec.id, gltf.scene, 0);
+          // The reduced mesh is what the rival grid and the pack use. It is an
           // optimisation, not a requirement — fall back to the hero mesh.
           if (spec.model.lod1) {
             try {
               const lod = await gl.loadAsync(spec.model.lod1);
-              this.render.aircraftFactory.registerExternal(spec.id, lod.scene, 1);
+              this.render.carFactory.registerExternal(spec.id, lod.scene, 1);
             } catch (e) { /* hero mesh covers every detail level */ }
           }
           this.generatedAssets.entries.push(spec.id);
           this.generatedAssets.count++;
         } catch (err) {
-          console.warn(`[Assets] aircraft "${spec.id}" failed to load, using procedural airframe:`, err.message);
+          console.warn(`[Assets] car "${spec.id}" failed to load, using procedural body:`, err.message);
         }
         report?.(++done / (modelled.length + 1));
         await nextFrame();
@@ -433,7 +436,7 @@ export class Game {
       for (const entry of entries) {
         try {
           const gltf = await gl.loadAsync(entry.file);
-          this.render.aircraftFactory.registerExternal(entry.id, gltf.scene, 0);
+          this.render.carFactory.registerExternal(entry.id, gltf.scene, 0);
           this.generatedAssets.entries.push(entry.id);
           this.generatedAssets.count++;
         } catch (err) {
@@ -441,7 +444,7 @@ export class Game {
         }
       }
     } catch (e) {
-      // No manifest is the normal case — say nothing and use procedural assets.
+      // No manifest is the normal case — say nothing and use procedural bodies.
     }
   }
 
@@ -493,7 +496,7 @@ export class Game {
     report(0.4);
 
     // Grow enough route and stream the opening chunks before the race starts.
-    this.world.path.ensure(30000);
+    this.world.path.ensure(12000);
     report(0.55);
     await nextFrame();
 
@@ -518,11 +521,11 @@ export class Game {
       difficulty: DIFFICULTIES.elite, mode: MODES.free,
     }, report);
 
-    // A showcase aircraft flies the route while the menu is up.
-    const spec = AIRCRAFT_BY_ID[this.save.data.selectedAircraft];
+    // A showcase car drives the road while the menu is up.
+    const spec = CARS_BY_ID[this.save.data.selectedCar];
     this.player = new Player(this.render, this.world, spec, this.save.data.settings);
     this.player.placeOnPath(600);
-    this.menuFlight = { distance: 600, lateral: 0, vertical: 0, t: 0 };
+    this.menuFlight = { distance: 300, lateral: 0, vertical: 0, t: 0 };
   }
 
   /* =====================================================================
@@ -543,12 +546,12 @@ export class Game {
     if (this.director) { this.director.dispose(); this.director = null; }
   }
 
-  /** Swap the aircraft on show behind the menu (hangar preview). */
-  setShowcaseAircraft(id) {
-    const spec = AIRCRAFT_BY_ID[id];
+  /** Swap the car on show behind the menu (garage preview). */
+  setShowcaseCar(id) {
+    const spec = CARS_BY_ID[id];
     if (!spec || !this.player || this.player.spec === spec) return;
-    this.render.aircraftFactory.template(spec, 2);
-    this.player.reset(spec, this.menuFlight?.distance ?? 600);
+    this.render.carFactory.template(spec, 2);
+    this.player.reset(spec, this.menuFlight?.distance ?? 300);
   }
 
   setHangarMode(active) {
@@ -562,66 +565,69 @@ export class Game {
 
   _updateMenu(dt) {
     if (!this.player || !this.world) return;
-    // Fly the showcase aircraft along the route on autopilot.
+    // Drive the showcase car down the road on autopilot.
     const m = this.menuFlight;
     m.t += dt;
-    m.distance += 210 * dt;
+    m.distance += 62 * dt;
     const s = this.world.path.sample(m.distance, {});
-    const lat = Math.sin(m.t * 0.24) * s.radius * 0.35;
-    const vert = Math.cos(m.t * 0.19) * s.radius * 0.18;
-    // Hangar inspection climbs clear of the route so gates, rings, obstacles
-    // and cloud puffs cannot crowd the aircraft you are trying to look at.
-    m.lift = damp(m.lift || 0, this.hangarMode ? 1100 : 0, 1.4, dt);
+    const lat = Math.sin(m.t * 0.24) * s.radius * 0.42;
+    /* Garage inspection lifts the car clear of the deck so gates, gantries,
+     * barriers and cloud puffs cannot crowd the thing you are trying to look
+     * at — and far enough that the road is a ribbon in the background rather
+     * than a wall behind the bodywork. */
+    m.lift = damp(m.lift || 0, this.hangarMode ? 26 : 0, 1.4, dt);
     const prev = _v.copy(this.player.position);
     this.player.position.copy(s.pos)
       .addScaledVector(s.right, lat)
-      .addScaledVector(s.up, vert + m.lift);
-    // Cinematic mode banks with the flight path; hangar mode holds a level,
-    // slightly nose-up presentation attitude so the airframe reads cleanly.
+      .addScaledVector(s.up, this.player.rideHeight + m.lift);
+    /* Cinematic mode banks with the deck; garage mode holds a level, slightly
+     * three-quarter presentation attitude so the body reads cleanly. */
     _v2.subVectors(this.player.position, prev);
     const heading = this.hangarMode
-      ? _v2.copy(s.tangent).setY(0.05).normalize()
-      : (_v2.lengthSq() > 0.01 ? _v2.normalize() : null);
+      ? _v2.copy(s.tangent).setY(0.02).normalize()
+      : (_v2.lengthSq() > 0.0001 ? _v2.normalize() : null);
     if (heading) {
       _m4.lookAt(heading, _zero, this.hangarMode ? _upVec : s.up);
       _quat.setFromRotationMatrix(_m4);
       this.player.quaternion.slerp(_quat, clamp01(dt * (this.hangarMode ? 2.5 : 4)));
     }
-    this.player.speed = 210;
+    this.player.speed = 62;
     this.player.visual.update(dt, {
       position: this.player.position, quaternion: this.player.quaternion,
-      throttle: 0.75, boost: 0.15, speed01: 0.45,
-      pitch: 0, roll: Math.sin(m.t * 0.24) * -0.4, yaw: 0, alive: true,
-      gLoad: 1.2, altitude: this.player.position.y, damage01: 0,
+      throttle: 0.6, boost: 0.10, speed01: 0.42, speed01n: 0.24, speedExtreme: 0,
+      steer: 0, lean: 0, drift: 0, accel: 0.2, brake: 0,
+      lateralG: Math.sin(m.t * 0.24) * -0.3, airborne: false, landing: 0,
+      alive: true, gLoad: 1.1, damage01: 0,
     });
 
     const cam = this.render.camera;
     if (this.hangarMode) {
-      // Hangar inspection: close orbit the player can drag, still flying so the
-      // reheat, trails and environment stay live behind it.
+      /* Garage inspection: a close orbit the player can drag, still moving so
+       * the exhaust, the plumes and the environment stay live behind it. */
       this.hangarSpinVel = damp(this.hangarSpinVel || 0, 0, 2.6, dt);
       this.hangarSpin = (this.hangarSpin || 0) + (this.hangarSpinVel + 0.22) * dt;
-      const r = this.player.visual.length * 2.25;
-      // Orbit in the aircraft's own frame, not world space, so the presentation
-      // angle stays constant as the route beneath it turns.
+      const r = this.player.visual.length * 2.4;
+      // Orbit in the CAR's own frame, not world space, so the presentation
+      // angle stays constant as the road beneath it turns.
       const q = this.player.quaternion;
       const fwd = _v.set(0, 0, -1).applyQuaternion(q);
       const rgt = _v2.set(1, 0, 0).applyQuaternion(q);
       cam.position.copy(this.player.position)
         .addScaledVector(fwd, -Math.cos(this.hangarSpin) * r)
         .addScaledVector(rgt, Math.sin(this.hangarSpin) * r)
-        .addScaledVector(_upVec, r * 0.24 + Math.sin(m.t * 0.4) * 0.8);
+        .addScaledVector(_upVec, r * 0.30 + Math.sin(m.t * 0.4) * 0.25);
       cam.up.set(0, 1, 0);
       cam.lookAt(this.player.position);
-      // A long lens keeps the airframe's proportions honest.
+      // A long lens keeps the car's proportions honest.
       if (cam.fov !== 34) { cam.fov = 34; cam.updateProjectionMatrix(); }
     } else {
-      if (cam.fov !== 66) { cam.fov = 66; cam.updateProjectionMatrix(); }
-      // Slow cinematic orbit around the showcase aircraft.
+      if (cam.fov !== 62) { cam.fov = 62; cam.updateProjectionMatrix(); }
+      // Slow cinematic orbit around the showcase car, low and close enough that
+      // the road, the rails and the drop off the side of them are all in frame.
       const a = m.t * 0.16;
-      const dist = 46 + Math.sin(m.t * 0.11) * 10;
+      const dist = 14 + Math.sin(m.t * 0.11) * 3.5;
       cam.position.copy(this.player.position)
-        .add(_v.set(Math.cos(a) * dist, 9 + Math.sin(m.t * 0.23) * 4, Math.sin(a) * dist));
+        .add(_v.set(Math.cos(a) * dist, 3.4 + Math.sin(m.t * 0.23) * 1.4, Math.sin(a) * dist));
       cam.up.set(0, 1, 0);
       cam.lookAt(this.player.position);
     }
@@ -661,7 +667,7 @@ export class Game {
 
     const diffId = story?.diff || overrides.difficulty || s.selectedDifficulty || DEFAULTS.difficulty;
     const locId = story?.biome || overrides.location || s.selectedLocation || DEFAULTS.location;
-    const craftId = overrides.aircraft || s.selectedAircraft || DEFAULTS.aircraft;
+    const craftId = overrides.car || s.selectedCar || DEFAULTS.car;
     const seed = overrides.seed ?? (story ? hashSeed(`story-${story.id}`) : ((Math.random() * 1e9) | 0));
 
     const rng = new RNG(seed);
@@ -669,9 +675,9 @@ export class Game {
       story?.weather ?? overrides.weather ?? s.selectedWeather,
       story?.time ?? overrides.time);
     const difficulty = DIFFICULTIES[diffId] || DIFFICULTIES.elite;
-    // AIRCRAFT[0] is the fallback, not a hard-coded id: a saved airframe that no
-    // longer exists in the roster must still launch something.
-    const spec = AIRCRAFT_BY_ID[craftId] || AIRCRAFT[0];
+    // CARS[0] is the fallback, not a hard-coded id: a saved car that no longer
+    // exists in the garage must still launch something.
+    const spec = CARS_BY_ID[craftId] || CARS[0];
 
     this.runConfig = {
       ...venue, seed, mode, difficulty, spec, rng,
@@ -696,10 +702,10 @@ export class Game {
     });
     pipe.stage(LOADING_STAGES[5], 2, async () => {
       if (superseded()) return;
-      this.render.aircraftFactory.template(spec, 2);
+      this.render.carFactory.template(spec, 2);
       if (this.player) { this.player.dispose(); this.player = null; }
       this.player = new Player(this.render, this.world, spec, this.save.data.settings);
-      this.player.reset(spec, 300);
+      this.player.reset(spec, 120);
       await nextFrame();
     });
     pipe.stage(LOADING_STAGES[6], 2, async () => {
@@ -709,14 +715,14 @@ export class Game {
         rivals: mode.hasRivals,
       });
       // Grid forms around the player's start distance, not ahead of it.
-      if (mode.hasRivals) this.director.createGrid(spec, difficulty.aiCount, 300);
-      // Hostiles fly the same three airframes the player can, in other liveries.
+      if (mode.hasRivals) this.director.createGrid(spec, difficulty.aiCount, 120);
+      // Hostiles drive the same four bodies the player can, in other liveries.
       if (this.combat) { this.combat.dispose(); this.combat = null; }
       if (mode.combat) {
         this.combat = new CombatSystem(this.render, this.world, this.audio, difficulty,
           { speedFocus: !!mode.speedFocus, pressure: this.runConfig.story?.pressure ?? 1 });
-        this._enemySpecs = AIRCRAFT.filter((a) => a.model);
-        this.combat.spawnWave(300, this._enemySpecs);
+        this._enemySpecs = CARS.filter((a) => a.model);
+        this.combat.spawnWave(120, this._enemySpecs);
       }
       await nextFrame();
     });
@@ -736,9 +742,9 @@ export class Game {
     if (superseded()) return;
     this.ui.showScreen('none');
     this.ui.setHudVisible(true);
-    // Battle mode has no route to follow, so the corridor chevrons would be
-    // pointing at nothing; the racing variant still wants them.
-    this.render.guide.setEnabled(this.save.data.settings.guidance !== false && !mode.noRings);
+    // The racing line is drawn on the deck in every mode: there is always a
+    // road, and knowing which part of it to be on is always the question.
+    this.render.guide.setEnabled(this.save.data.settings.guidance !== false);
     this.ui.buildControlLegend(!!mode.combat);
     this.ui.setModeBrief(mode);
     if (!mode.combat) this.ui.clearCombatHud();
@@ -794,8 +800,15 @@ export class Game {
     this._overheatCritWas = false;
     this._disengageT = 0;
     this._combatWarn = '';
-    this._machBand = undefined;
+    this._gearBand = undefined;
     this._burnerWas = false;
+    this._bankPrev = undefined;
+    this._pitchPrev = undefined;
+    this._rollAcc = 0;
+    this._pitchAcc = 0;
+    /* Elimination: the knockout clock and the field it is eating through. */
+    this._elimTimer = cfg.mode.eliminationInterval || 0;
+    this._eliminated = 0;
 
     // Mode-specific setup.
     const m = cfg.mode;
@@ -815,11 +828,11 @@ export class Game {
      *
      * `tick` does not drive the camera while the state is 'loading', so
      * without this the rig sits wherever the menu left it — and the menu's
-     * hangar preview leaves it two wingspans off the nose on a 34° long lens.
-     * The loading screen then lifts on a jet that fills the frame from a
+     * garage preview leaves it two car lengths off the nose on a 34° long
+     * lens. The loading screen then lifts on a car that fills the frame from a
      * corner, and it slides into place during the countdown. Snapping it here,
-     * against the position `player.reset` has already put the aircraft at,
-     * means the first frame the player ever sees is the correct one. */
+     * against the position `player.reset` has already put the car at, means
+     * the first frame the player ever sees is the correct one. */
     this.render.rig.update(0, this.player, {
       speed01: 0, boost: 0, turbulence: 0, distanceScale: CAM_COUNTDOWN_SCALE,
     });
@@ -838,7 +851,7 @@ export class Game {
 
   _startCountdown() {
     const m = this.runConfig.mode;
-    if (m.id === 'free') { this.state = 'racing'; this.ui.banner('FREE FLIGHT', this.runConfig.biome.name); return; }
+    if (m.id === 'free') { this.state = 'racing'; this.ui.banner('FREE ROAM', this.runConfig.biome.name); return; }
     this.state = 'countdown';
     this.countdownValue = 3.99;
     const cfg = this.runConfig;
@@ -862,12 +875,20 @@ export class Game {
         this.lapStart = 0;
       }
     }
-    // The world keeps living during the countdown; the player is held.
+    /* The world keeps living during the countdown; the car is held on the
+     * line with the engine blipping against the limiter, which is the one
+     * thing a grid start has that a rolling start does not. */
     this.world.update(dt, this.player.position, this.elapsed);
     this.player.visual.update(dt, {
       position: this.player.position, quaternion: this.player.quaternion,
       throttle: 0.5 + Math.sin(this.elapsed * 9) * 0.3, boost: 0, speed01: 0.1,
-      pitch: 0, roll: 0, yaw: 0, alive: true, gLoad: 1, altitude: this.player.position.y, damage01: 0,
+      speed01n: 0, speedExtreme: 0, steer: 0, lean: 0, drift: 0,
+      accel: 0, brake: 0, lateralG: 0, airborne: false, landing: 0,
+      alive: true, gLoad: 1, damage01: 0,
+    });
+    this.audio.updateEngine({
+      speed01: 0, throttle: 0.5 + Math.sin(this.elapsed * 9) * 0.3,
+      boost: 0, turbo: 0, accel: 0, damage01: 0, altitude01: 0, drift: 0, airborne: 0,
     });
     this.render.rig.update(dt, { position: this.player.position, quaternion: this.player.quaternion }, {
       speed01: 0, boost: 0, turbulence: 0, distanceScale: CAM_COUNTDOWN_SCALE,
@@ -894,10 +915,9 @@ export class Game {
     }
 
     /* --- input -------------------------------------------------------- */
-    this.input.sensitivity = this.save.data.settings.flightSensitivity ?? 1;
-    this.input.invertPitch = !!this.save.data.settings.invertPitch;
+    this.input.sensitivity = this.save.data.settings.steerSensitivity ?? 1;
     const raw = this.input.sample();
-    // Kept for the combat pass, which runs after the flight model.
+    // Kept for the combat pass, which runs after the driving model.
     this._rawInput = raw;
     // Blocked powers (daily modifiers) are filtered before the player sees them.
     if (this.blockedPowers.size) {
@@ -910,7 +930,7 @@ export class Game {
 
     /* --- simulation ---------------------------------------------------- */
     player.update(dt, raw, world, cfg.difficulty);
-    // Combat Maneuvers reads as the world slowing down around you.
+    // Drift Trim reads as the road slowing down around you.
     const timeScale = player.maneuverActive ? 0.42 : 1;
     if (this.director) this.director.update(dt, player, timeScale);
     world.update(dt * timeScale, player.position, this.elapsed);
@@ -919,6 +939,13 @@ export class Game {
     /* --- hazards -------------------------------------------------------- */
     this._updateHazard(dt, player, world);
     if (this._updateOverheat(dt, player)) return;
+
+    /* --- stunts ---------------------------------------------------------
+     * Inversions, loops and flat-out corners are scored in every mode, not
+     * just the combat ones: a rollercoaster road that only paid out for
+     * driving upside down when somebody was shooting at you would be a strange
+     * rollercoaster. */
+    if (!this.combat) this._trackStunts(dt, player);
 
     /* --- combat --------------------------------------------------------- */
     if (this.combat) this._updateCombat(dt, player, cfg);
@@ -937,11 +964,16 @@ export class Game {
     /* --- passive scoring ------------------------------------------------ */
     this.metrics.distance = player.distanceTravelled;
     this.metrics.topSpeedKmh = Math.max(this.metrics.topSpeedKmh, player.speedKmh);
-    this.metrics.topMach = Math.max(this.metrics.topMach, player.mach);
+    this.metrics.topKmh = Math.max(this.metrics.topKmh, player.kmh);
     if (player.speed > player.topSpeed * 0.9) this.score += SCORE.speedBonusPerSec * dt * this.combo;
     if (player.boosting) this.metrics.boostTime += dt;
-    if (player.altitude > 3000) this.metrics.highAltTime += dt;
-    if (player.agl < 250) this.metrics.lowAltTime += dt;
+    if (player.altitude > 1500) this.metrics.highAltTime += dt;
+    if (player.agl < 300) this.metrics.lowAltTime += dt;
+    if (player.airborne) { this.metrics.airTime += dt; this.score += SCORE.airPerSec * dt * this.combo; }
+    if (player.kmh > 300) {
+      this.metrics.speedTime += dt;
+      this.score += SCORE.speedHoldPerSec * dt * this.combo;
+    }
     this._distanceScoreAcc = (this._distanceScoreAcc || 0) + player.speed * dt;
     while (this._distanceScoreAcc > 1000) {
       this._distanceScoreAcc -= 1000;
@@ -951,7 +983,10 @@ export class Game {
     /* --- timers --------------------------------------------------------- */
     if (cfg.mode.hasTimer) {
       this.timeRemaining -= dt;
-      if (this.timeRemaining <= 0) { this.endRun('TIME EXPIRED', false); return; }
+      if (this.timeRemaining <= 0) {
+        if (cfg.mode.elimination) { if (this._eliminate()) return; }
+        else { this.endRun('TIME EXPIRED', false); return; }
+      }
     }
 
     /* --- objectives ------------------------------------------------------ */
@@ -973,17 +1008,17 @@ export class Game {
     /* --- failure conditions ---------------------------------------------- */
     if (!player.alive) {
       if (cfg.mode.failOnDamage === false) {
-        // Free Flight has no failure state — put the aircraft back in the air.
+        // Free Roam has no failure state — put the car back on the road.
         this._respawnTimer = (this._respawnTimer || 0) + dt;
         if (this._respawnTimer > 1.1) {
           this._respawnTimer = 0;
-          player.reset(null, Math.max(0, player.distanceAlong - 400));
+          player.reset(null, Math.max(0, player.distanceAlong - 120));
           player.visual.setVisible(true);
-          this.ui.notify('AIRFRAME RESTORED', 'good');
+          this.ui.notify('CAR RECOVERED', 'good');
         }
       } else {
-        // Straight to the results screen — the crash has already played.
-        this.endRun('AIRCRAFT DESTROYED', false);
+        // Straight to the results screen — the wreck has already played.
+        this.endRun(player.fell ? 'OFF THE ROAD' : 'CAR DESTROYED', false);
         return;
       }
     }
@@ -998,8 +1033,8 @@ export class Game {
     // Guidance chevrons down the corridor ahead.
     this.render.guide.update(dt, world.path, player.distanceAlong, player.corridorOut);
     this.render.rig.sensitivity = this.save.data.settings.cameraSensitivity ?? 1;
-    // First person means exactly that: the airframe is not drawn.
-    player.visual.setAirframeVisible(!this.render.rig.hidesAircraft);
+    // The cockpit view means exactly that: the car itself is not drawn.
+    player.visual.setBodyVisible(!this.render.rig.hidesCar);
     // Pushed every frame rather than only on the key, so the chip is right
     // however the camera changed — key, touch button or code.
     this.ui.setCamera(this.render.rig.mode.name);
@@ -1007,15 +1042,15 @@ export class Game {
       speed01: player.speed01,
       boost: player.boostBlend,
       turbulence: world.turbulence,
-      lateral: clamp(player.smoothControls.roll, -1, 1),
-      pitchRate: player.smoothControls.pitch,
-      machZoom: player.mach01,
-      machExtreme: player.machExtreme,
+      lateral: clamp(player.smoothControls.steer, -1, 1),
+      pitchRate: clamp(player.vertVel / 16, -1, 1),
+      speedZoom: player.speed01n,
+      speedExtreme: player.speedExtreme,
       lagScale: 1 / clamp(this.save.data.settings.cameraSensitivity ?? 1, 0.5, 1.8),
     });
 
-    // Reheat has an audible light and an audible cut: the burner lighting is a
-    // fire-and-gear event, not just a volume change.
+    // Nitrous has an audible open and an audible cut: the bottle opening is a
+    // solenoid-and-gear event, not just a volume change.
     const burnerOn = player.boosting || player.turboActive;
     if (burnerOn !== this._burnerWas) {
       if (burnerOn) {
@@ -1024,28 +1059,30 @@ export class Game {
         // of a combination that is the only way to the top of the envelope.
         const both = player.boosting && player.turboActive ? 1 : 0;
         this.audio.play('boost', { volume: 0.95 + both * 0.05 });
-        this.audio.play('burnerLight', { volume: 1.0 + both * 0.25 });  // ignition fire
-        this.audio.play('gearShift', { volume: 0.95 });                 // jet gear change
+        this.audio.play('nitrousOpen', { volume: 1.0 + both * 0.25 });
+        this.audio.play('gearShift', { volume: 0.95 });
       } else this.audio.play('boostOut', { volume: 0.9 });
       this._burnerWas = burnerOn;
     }
-    if (player.mach > 16) this.audio.play('sonicBoom', { volume: 0.7 });
-    if (player.aoa01 > 0.97 && player.mach < 3) this.audio.play('stallWarn', { volume: 0.8 });
+    // Tyre squeal while the tyres are genuinely past the limit.
+    if (player.drift > 0.32 && !player.airborne) {
+      this.audio.play('tyreSqueal', { volume: clamp01((player.drift - 0.3) * 1.6) * 0.8 });
+    }
 
-    /* --- climbing through the range ----------------------------------------
-     * Every MACH_STEP Mach on the way UP is marked. It fires on the crossing
-     * only, and only while the airframe is genuinely gaining — drifting back
-     * and forth across a boundary at a steady speed must not ring a bell every
+    /* --- climbing through the gears ----------------------------------------
+     * Every SPEED_STEP km/h on the way UP is a shift. It fires on the crossing
+     * only, and only while the car is genuinely gaining — drifting back and
+     * forth across a boundary at a steady speed must not bang a gear in every
      * two seconds, which is why the band is latched rather than compared. */
-    const band = Math.floor(player.mach / MACH_STEP);
-    if (this._machBand === undefined) this._machBand = band;
-    if (band > this._machBand && player.accel01 > 0.06) {
-      this.audio.play('machStep', {
-        volume: 0.55 + clamp01(band * MACH_STEP / MACH.max) * 0.45,
-        step: clamp01(band * MACH_STEP / MACH.max),
+    const band = Math.floor(player.kmh / SPEED_STEP);
+    if (this._gearBand === undefined) this._gearBand = band;
+    if (band > this._gearBand && player.accel01 > 0.06) {
+      this.audio.play('gearShift', {
+        volume: 0.55 + clamp01(band * SPEED_STEP / SPEED.max) * 0.45,
+        step: clamp01(band * SPEED_STEP / SPEED.max),
       });
     }
-    this._machBand = band;
+    this._gearBand = band;
 
     this.audio.updateEngine({
       speed01: player.speed01,
@@ -1054,7 +1091,9 @@ export class Game {
       turbo: player.turboBlend,
       accel: player.accel01,
       damage01: player.damage01,
-      altitude01: clamp01((player.altitude - 3500) / 3500),
+      altitude01: clamp01((player.altitude - 1800) / 2200),
+      drift: player.drift,
+      airborne: player.airborne ? 1 : 0,
     });
     this.audio.setEnvironment(WEATHER[world.weatherId], player.speed01, world.biome.ceiling ? 1 : 0);
     const intensity = clamp01(0.30 + player.speed01 * 0.42 + (1 - player.health / player.maxHealth) * 0.30
@@ -1071,41 +1110,29 @@ export class Game {
   /* =====================================================================
    * COLLISION WARNING
    * ------------------------------------------------------------------
-   * Two hazards, one warning: solid structures on the flight vector, and
-   * terrain the aircraft will fly into if it holds its current attitude.
+   * One warning: whatever is on the deck ahead of the car, on the line it is
+   * actually taking rather than the one it is pointed down.
    * Both are reported with the distance to impact, because "there is
    * something ahead" is not actionable and "something ahead in 1.4 km" is.
    *
    * The scan is throttled rather than run every frame: it is a broadphase
    * sweep over thousands of colliders, the answer barely changes in 80 ms,
    * and the reported distance is extrapolated between scans from the
-   * aircraft's own speed so the readout still counts down smoothly.
+   * car's own speed so the readout still counts down smoothly.
    * ================================================================== */
   _updateHazard(dt, player, world) {
     this._hazardScan = (this._hazardScan || 0) - dt;
-    // Six seconds of flight, with a floor generous enough that the warning is
-    // still useful at low speed. At Mach 22 this is a 30 km scan, which sounds
-    // absurd until you notice the airframe crosses it in six seconds.
-    const look = clamp(player.speed * 6, 3000, 22000);
+    /* Six seconds of road, with a floor generous enough that the warning is
+     * still useful at a crawl. At 500 km/h this is an 830 m scan, which is
+     * roughly as far down a rollercoaster deck as anyone can see anyway. */
+    const look = clamp(player.speed * 6, 120, 900);
 
     if (this._hazardScan <= 0) {
       this._hazardScan = 0.08;
       const hit = world.forwardHazard(player.position, player.forward, look,
-        player.visual.span * 0.6 + 40);
+        player.visual.span * 0.6 + 1.5);
       let dist = hit ? hit.distance : Infinity;
       let kind = hit ? (hit.collider.type || 'obstacle') : null;
-
-      // Terrain: walk forward along the current velocity and find the first
-      // point where the ground is above where the aircraft will be.
-      const STEPS = 14;
-      for (let i = 1; i <= STEPS; i++) {
-        const t = (i / STEPS) * look;
-        _v.copy(player.position).addScaledVector(player.forward, t);
-        const g = world.terrainHeight(_v.x, _v.z);
-        if (_v.y > g + 55) continue;
-        if (t < dist) { dist = t; kind = 'terrain'; }
-        break;
-      }
       this._hazardDist = dist;
       this._hazardKind = kind;
     } else if (this._hazardDist < Infinity) {
@@ -1115,14 +1142,14 @@ export class Game {
 
     const d = this._hazardDist ?? Infinity;
     const active = d < look && d > 0;
-    // Severity is time-to-impact, not distance: 2 km is nothing at Mach 3 and
-    // is a third of a second at Mach 24.
+    // Severity is time-to-impact, not distance: 200 m is nothing at 60 km/h
+    // and is a second and a half at 500.
     const tti = active ? d / Math.max(1, player.speed) : Infinity;
     this._hazardTTI = tti;
 
     if (active) {
       const label = HAZARD_LABEL[this._hazardKind] || 'OBSTACLE';
-      this._hazardText = `COLLISION AHEAD · ${label} · ${(d / 1000).toFixed(2)} KM`;
+      this._hazardText = `HAZARD AHEAD · ${label} · ${Math.round(d)} M`;
       this._hazardLevel = tti < 1.2 ? 2 : tti < 2.6 ? 1 : 0;
       // The tone tightens as the impact closes, which is the part that makes it
       // register as urgent without anyone having to read the number.
@@ -1191,9 +1218,9 @@ export class Game {
 
   /**
    * Thermal limit. Above the Mach 24 redline the engine is on a one-minute
-   * clock: warn, count it down, and when it runs out take the aircraft apart.
+   * clock: warn, count it down, and when it runs out take the car apart.
    * The warning fires the moment you cross the redline, six Mach below the
-   * ceiling, so there is a whole band of the envelope where the airframe is
+   * ceiling, so there is a whole band of the envelope where the car is
    * loud, hot and legal before anything is actually at stake. Backing off
    * cools it, but at less than half the rate it heated, so the redline is a
    * budget spent across the whole run rather than a line you can hop over.
@@ -1202,12 +1229,12 @@ export class Game {
    */
   _updateOverheat(dt, player) {
     const heat = player.updateHeat(dt);
-    const over = player.mach > MACH.redline;
+    const over = player.kmh > SPEED.redline;
     const left = player.heatSecondsLeft;
 
     if (heat >= 1) {
       // The engine lets go: a real explosion, then the run is over.
-      this.render.vfx.explode(player.position, 30, 0xffb063);
+      this.render.vfx.explode(player.position, 12, 0xffb063);
       this.render.postfx.flash(0.85, 0xffc890);
       this.render.rig.addShake(1.6, 20);
       this.audio.play('explosion', { volume: 1 });
@@ -1218,38 +1245,34 @@ export class Game {
     }
 
     if (over) {
-      /* Tiers are FRACTIONS of the budget, not absolute seconds. The budget is
-       * fifteen seconds now, and the old test — critical below fifteen
-       * remaining — was true from the first frame above the redline, so the
-       * warning arrived already screaming and had nowhere left to escalate to.
-       * A warning that starts at maximum is a warning with no information in
-       * it. */
+      /* Tiers are FRACTIONS of the budget, not absolute seconds: a warning
+       * that starts at maximum is a warning with no information in it. */
       const critical = heat > 0.55;
       this._overheatText = critical
         ? `SLOW DOWN · ENGINE CRITICAL · ${Math.ceil(left)}s`
-        : `ENGINE OVERHEAT · MACH ${player.mach.toFixed(1)} · ${Math.ceil(left)}s`;
+        : `ENGINE OVERHEAT · ${Math.round(player.kmh)} KM/H · ${Math.ceil(left)}s`;
       this._overheatLevel = critical ? 2 : 1;
       // Two alert tiers: the standard overheat two-tone, and a faster, higher
-      // one once the airframe is past halfway through its budget.
+      // one once the engine is past halfway through its budget.
       this.audio.play(critical ? 'overheatCritical' : 'overheat', { volume: 0.9 });
       if (!this._overheatWas) {
-        this.ui.banner('ENGINE OVERHEAT', `DROP BELOW MACH ${MACH.redline} — ${MACH.overheatTime}s`);
-        this.ui.notify('THROTTLE BACK', 'bad', `MACH ${MACH.redline}`);
+        this.ui.banner('ENGINE OVERHEAT', `DROP BELOW ${SPEED.redline} KM/H — ${SPEED.overheatTime}s`);
+        this.ui.notify('OFF THE THROTTLE', 'bad', `${SPEED.redline} KM/H`);
         this._overheatWas = true;
       }
       /* A second, unmistakable call once past halfway. The first banner is
-       * easy to fly through without registering; this one names the airbrake,
-       * because at Mach 27 easing the throttle is not enough to get under the
+       * easy to drive through without registering; this one names the brake,
+       * because at 470 km/h easing the throttle is not enough to get under the
        * redline before the budget runs out. */
       if (critical && !this._overheatCritWas) {
-        this.ui.banner('ENGINE CRITICAL', 'BRAKE NOW — F — OR LOSE THE AIRFRAME');
-        this.ui.notify('AIRFRAME WILL BE DESTROYED', 'bad', `${Math.ceil(left)}s`);
+        this.ui.banner('ENGINE CRITICAL', 'BRAKE NOW — S — OR LOSE THE CAR');
+        this.ui.notify('THE CAR WILL BE DESTROYED', 'bad', `${Math.ceil(left)}s`);
         this.audio.play('alert', { volume: 1 });
         this.render.postfx.flash(0.30, 0xff7a2a);
         this._overheatCritWas = true;
       }
     } else {
-      // Still shows while the engine is cooling, so the pilot can see the
+      // Still shows while the engine is cooling, so the driver can see the
       // budget coming back rather than guessing.
       this._overheatText = heat > 0.02
         ? `ENGINE COOLING · ${Math.round((1 - heat) * 100)}%` : '';
@@ -1266,8 +1289,8 @@ export class Game {
    * ================================================================== */
 
   /**
-   * One combat frame: weapon input, the squadron, reinforcement waves and the
-   * manoeuvre tracker that Endless Race scores its mandatory objectives from.
+   * One combat frame: weapon input, the pack, reinforcement waves and the
+   * stunt tracker that the Top Speed Run scores its mandatory objectives from.
    */
   _updateCombat(dt, player, cfg) {
     const c = this.combat;
@@ -1298,7 +1321,7 @@ export class Game {
     /* --- reinforcements --------------------------------------------------
      * A wave arrives on a timer, and immediately if the sky has been cleared —
      * the mode is endless, so it must never go quiet. Between waves `topUp`
-     * holds the squadron at its floor as kills come in, so the airspace is
+     * holds the pack at its floor as kills come in, so the road is
      * always at strength rather than emptying out until the next wave lands. */
     c.waveTimer -= dt;
     const live = c.enemies.filter((e) => e.alive).length;
@@ -1315,66 +1338,90 @@ export class Game {
       c.topUp(dt, player.distanceAlong, this._enemySpecs);
     }
 
-    this._trackManoeuvres(dt, player);
+    this._trackStunts(dt, player);
     this._updateCombatHud(player);
   }
 
   /**
-   * Watch the airframe's attitude and count completed aerobatics. Rolls are
-   * counted by integrating bank angle through a full turn; loops by
-   * integrating pitch. Both are mandatory objectives in Endless Race, so they
-   * have to be counted from what the aircraft actually did, not from key
-   * presses — holding the key against a wall is not a roll.
+  /**
+   * Watch what the car and the road are actually doing and bank the stunts.
+   *
+   * INVERSIONS are counted from the DECK, not from the driver: the road rolls
+   * through a corkscrew and the car goes with it, so integrating the deck's
+   * own bank angle through a full turn is what a completed inversion is. A key
+   * press has nothing to do with it.
+   *
+   * LOOPS are counted the same way off the vertical: the loop segment builds a
+   * genuine circle and coming out the far side of it is a loop cleared.
+   *
+   * AIR TIME banks on landing rather than while airborne, so an inversion the
+   * player does not survive is an inversion they do not get paid for. Held
+   * DRIFTS come in as events from the driving model for the same reason.
    */
-  _trackManoeuvres(dt, player) {
+  _trackStunts(dt, player) {
     const m = this.metrics;
-    // --- roll: integrate the roll rate, count a turn every 2π ---------------
-    this._rollAcc = (this._rollAcc || 0) + (player.rollRateActual || 0) * dt;
+    const node = this.world?.path?.nodes?.[player.pathHint || 0];
+
+    // --- inversion: integrate the deck's bank, count a turn every 2π --------
+    const bank = node ? node.bank : 0;
+    if (this._bankPrev === undefined) this._bankPrev = bank;
+    let dBank = bank - this._bankPrev;
+    // Unwrap: a corkscrew crosses ±π and a raw difference would read as a jump.
+    if (dBank > Math.PI) dBank -= TAU;
+    if (dBank < -Math.PI) dBank += TAU;
+    this._bankPrev = bank;
+    this._rollAcc = (this._rollAcc || 0) + dBank;
     while (Math.abs(this._rollAcc) >= TAU) {
       this._rollAcc -= Math.sign(this._rollAcc) * TAU;
-      m.rolls++; m.manoeuvres++;
-      this.score += SCORE.manoeuvre * this.combo;
-      this.audio.play('overtake', { volume: 0.5 });
-      this.ui.notify('AILERON ROLL', 'good');
+      m.rolls++; m.stunts++;
+      this.score += SCORE.inversion * this.combo;
+      this._bumpCombo(1.4);
+      this.audio.play('stuntBank', { volume: 0.6 });
+      this.ui.notify('INVERSION', 'good');
     }
-    // --- loop: integrate pitch rate the same way ---------------------------
-    this._pitchAcc = (this._pitchAcc || 0) + (player.pitchRateActual || 0) * dt;
-    while (Math.abs(this._pitchAcc) >= TAU) {
-      this._pitchAcc -= Math.sign(this._pitchAcc) * TAU;
-      m.loops++; m.flips++; m.manoeuvres++;
-      this.score += SCORE.manoeuvre * 1.6 * this.combo;
-      this.ui.notify('LOOP COMPLETE', 'good');
+
+    // --- loop: integrate the deck's pitch the same way ----------------------
+    const pitch = node ? Math.asin(clamp(node.tangent.y, -1, 1)) : 0;
+    if (this._pitchPrev === undefined) this._pitchPrev = pitch;
+    let dPitch = pitch - this._pitchPrev;
+    if (dPitch > Math.PI) dPitch -= TAU;
+    if (dPitch < -Math.PI) dPitch += TAU;
+    this._pitchPrev = pitch;
+    // A loop segment is the only thing that can produce a full revolution here.
+    this._pitchAcc = (this._pitchAcc || 0) + (node?.inLoop ? dPitch : 0);
+    if (node && !node.inLoop) this._pitchAcc *= Math.max(0, 1 - dt * 3);
+    while (Math.abs(this._pitchAcc) >= TAU * 0.92) {
+      this._pitchAcc = 0;
+      m.loops++; m.stunts++;
+      this.score += SCORE.loopClear * this.combo;
+      this._bumpCombo(1.8);
+      this.audio.play('stuntBank', { volume: 0.85 });
+      this.ui.notify('LOOP CLEARED', 'good');
     }
-    // --- hard turn: a sustained pull above 6 G counts once ------------------
-    if (Math.abs(player.gLoad || 0) > 6) {
+
+    // --- flat-out through a corner: taken at speed, without lifting ----------
+    if (Math.abs(player.lateralG || 0) > 2.2 && player.throttle > 0.85) {
       this._hardTurnT = (this._hardTurnT || 0) + dt;
       if (this._hardTurnT > 0.8 && !this._hardTurnCounted) {
         this._hardTurnCounted = true;
-        m.turns++; m.manoeuvres++;
-        this.score += SCORE.manoeuvre * 0.5 * this.combo;
+        m.turns++; m.stunts++;
+        this.score += SCORE.driftBank * 0.6 * this.combo;
       }
     } else { this._hardTurnT = 0; this._hardTurnCounted = false; }
 
-    // Speed scoring for the racing variant.
-    if (player.mach >= MACH.blurMach) {
-      m.machTime += dt;
-      this.score += SCORE.machHoldPerSec * dt * this.combo;
-    }
-
-    /* High-Mach buffet. Past `shakeMach` the airframe starts to complain and by
-     * `extremeMach` it is shaking as hard as the rig will allow — that band is
-     * what sells the top of the envelope as somewhere the airframe does not
-     * really want to be, rather than as a bigger number on the tape. Squared,
-     * so the onset is gentle and the last stretch is violent. Re-applied every
-     * frame at low amplitude: the rig decays shake, so a steady trickle holds
-     * a steady rattle rather than a series of jolts. */
-    const buffet = player.machExtreme;
+    /* Chassis shake. Past `shakeKmh` the car starts to complain and by
+     * `extremeKmh` it is shaking as hard as the rig will allow — that band is
+     * what sells the top of the envelope as somewhere the car does not really
+     * want to be, rather than as a bigger number on the tape. Squared, so the
+     * onset is gentle and the last stretch is violent. Re-applied every frame
+     * at low amplitude: the rig decays shake, so a steady trickle holds a
+     * steady rattle rather than a series of jolts. */
+    const buffet = player.speedExtreme;
     if (buffet > 0) {
-      this.render.rig.addShake(MACH.shakeAmount * buffet * buffet * dt * 9,
+      this.render.rig.addShake(SPEED.shakeAmount * buffet * buffet * dt * 9,
         26 + buffet * 16);
     }
   }
-
   /** Target boxes, lock state and enemy speed labels. */
   _updateCombatHud(player) {
     const c = this.combat;
@@ -1383,7 +1430,7 @@ export class Game {
     for (const e of c.liveEnemies()) {
       _v.copy(e.position3);
       const dist = _v.distanceTo(player.position);
-      if (dist > 7000) continue;
+      if (dist > 1800) continue;
       _v.project(cam);
       // Off-screen targets must be dropped, not clamped: projecting a point
       // behind or beside the camera still yields coordinates, and drawing them
@@ -1392,7 +1439,7 @@ export class Game {
       // Kept a little inside the frame so a bracket never lands on top of the
       // HUD furniture in the corners.
       if (_v.x < -0.93 || _v.x > 0.93 || _v.y < -0.90 || _v.y > 0.90) continue;
-      const mach = MACH.of(e.speed);
+      const kmh = SPEED.of(e.speed);
       boxes.push({
         x: (_v.x * 0.5 + 0.5) * 100,
         y: (-_v.y * 0.5 + 0.5) * 100,
@@ -1400,16 +1447,16 @@ export class Game {
         locked: e === c.lockTarget && c.locked,
         tracking: e === c.lockTarget && !c.locked,
         health: clamp01(e.health / e.maxHealth),
-        mach: mach.toFixed(1),
-        kmh: Math.round(mach * MACH.kmh),
+        kmh: Math.round(kmh),
+        
         color: e.livery,
         // Stable per-sortie callsign, so the bracket over a fighter names the
-        // same aircraft for as long as it is alive.
+        // same car for as long as it is alive.
         label: e.callsign,
       });
     }
 
-    /* Distance labels for the player's rounds in flight. One per missile, drawn
+    /* Distance labels for the player's rounds in flight. One per rocket, drawn
      * above it, counting down the gap to the target — the player watches the
      * shot close rather than guessing whether it will reach. */
     const missiles = [];
@@ -1475,9 +1522,9 @@ export class Game {
    */
   _checkCombatFailure(dt, player, cfg) {
     if (cfg.mode.speedFocus) {
-      // Endless Race: you have to keep the speed up, and stay with the pack.
+      // Top Speed Run: you have to keep the speed up, and stay with the pack.
       let slow = false;
-      if (player.mach < 4) {
+      if (player.kmh < 80) {
         slow = true;
         this._slowT = (this._slowT || 0) + dt;
         this._combatWarn = `SPEED CRITICAL · ${Math.max(0, 12 - this._slowT).toFixed(0)}s`;
@@ -1485,18 +1532,17 @@ export class Game {
       } else { this._slowT = 0; this._combatWarn = ''; }
 
       /* --- being out-run ---------------------------------------------------
-       * The pack SPAWNS seven to ten kilometres ahead — that is the premise of
-       * the mode, you are chasing it — so this rule cannot simply ask whether
-       * anyone is in front. It used to fail at a flat six kilometres, which is
-       * inside the spawn window, so the race ended on its first frame every
-       * time with the player still at the start line.
+       * The pack SPAWNS one to two kilometres up the road — that is the
+       * premise of the mode, you are chasing it — so this rule cannot simply
+       * ask whether anyone is in front, or it would fail on its first frame
+       * every time with the player still on the line.
        *
        * Three things fix it, and all three are needed. The gap is DERIVED from
        * the spawn envelope, so it is always clear of where the game itself
        * puts them. It does not arm until the player has had `outrunGrace` to
        * accelerate out of the opening. And it is SUSTAINED — falling behind is
-       * a countdown you can fly your way out of, with the warning clearing at
-       * a tighter gap than it starts at so it cannot strobe at the boundary.
+       * a countdown you can drive your way out of, with the warning clearing
+       * at a tighter gap than it starts at so it cannot strobe at the edge.
        * ------------------------------------------------------------------ */
       const lead = this.combat?.liveEnemies()
         .reduce((m, e) => Math.max(m, e.distanceAlong), -Infinity) ?? -Infinity;
@@ -1512,10 +1558,10 @@ export class Game {
          * player to close the gap while their real problem is that they are
          * about to lose the run for being slow is the wrong instruction. */
         if (!slow) {
-          this._combatWarn = `CLOSE THE GAP · ${(gap / 1000).toFixed(1)} km · ${left.toFixed(0)}s`;
+          this._combatWarn = `CLOSE THE GAP · ${(gap / 1000).toFixed(2)} km · ${left.toFixed(0)}s`;
         }
         if (this._outrunT > COMBAT.outrunTime) {
-          this.endRun('OUT-RUN BY THE SQUADRON', false);
+          this.endRun('OUT-RUN BY THE PACK', false);
           return true;
         }
       } else if (this._outrunT) {
@@ -1523,28 +1569,27 @@ export class Game {
         if (!slow) this._combatWarn = '';
       }
     } else {
-      /* Endless Battle: leaving the fight is the same as losing it.
+      /* Endless Pursuit: leaving the fight is the same as losing it.
        *
-       * Hysteresis is essential here, not a nicety. At Mach 18 the airframe
-       * covers 12 km in the time this check runs a few hundred times, so a
-       * single threshold has hostiles crossing it back and forth every second
-       * and the warning strobes on and off. The timer therefore starts at
-       * 16 km and only clears once the fight is back inside 11 km. */
+       * Hysteresis is essential here, not a nicety. A single threshold has
+       * hostiles crossing it back and forth every second and the warning
+       * strobing on and off. The timer therefore starts at 3.2 km and only
+       * clears once the fight is back inside 2.2 km. */
       let nearest = Infinity;
       for (const e of this.combat?.liveEnemies() || []) {
         nearest = Math.min(nearest, e.position3.distanceTo(player.position));
       }
       const running = (this._disengageT || 0) > 0;
-      const away = nearest > (running ? 11000 : 16000);
+      const away = nearest > (running ? 2200 : 3200);
       if (away && this.combat?.enemies.length) {
         this._disengageT = (this._disengageT || 0) + dt;
-        this._combatWarn = `RETURN TO COMBAT AIRSPACE · ${Math.max(0, 20 - this._disengageT).toFixed(0)}s`;
+        this._combatWarn = `RETURN TO THE PURSUIT · ${Math.max(0, 20 - this._disengageT).toFixed(0)}s`;
         if (this._disengageT > 20) { this.endRun('LEFT THE ENGAGEMENT', false); return true; }
       } else { this._disengageT = 0; this._combatWarn = ''; }
 
-      // A stalled airframe under fire is a dead airframe.
-      if (player.mach < 2 && player.damage01 > 0.75) {
-        this.endRun('SHOT DOWN WHILE STALLED', false);
+      // A car stopped dead on the deck under fire is a dead car.
+      if (player.kmh < 40 && player.damage01 > 0.75) {
+        this.endRun('WRECKED WHILE STOPPED', false);
         return true;
       }
     }
@@ -1763,10 +1808,88 @@ export class Game {
         case 'impact':
           this.audio.play('explosion', { volume: 0.8 });
           break;
+        /* ---- the road ------------------------------------------------
+         * Four events the driving model raises that no other mode of
+         * transport in this engine ever could. */
+        case 'railScrape':
+          this.audio.play('scrape', { volume: 0.7 });
+          this.metrics.cleanStreak = 0;
+          this.ui.vibrate(40);
+          break;
+        case 'airborne':
+          this.audio.play('airborne', { volume: 0.5 });
+          break;
+        case 'landed': {
+          this.metrics.jumps = (this.metrics.jumps || 0) + 1;
+          this.audio.play(e.harsh > 0.7 ? 'landHard' : 'land',
+            { volume: 0.5 + e.harsh * 0.5 });
+          if (e.airTime > 0.9) {
+            this.metrics.stunts++;
+            const gain = SCORE.airPerSec * e.airTime * this.combo;
+            this.score += gain;
+            this._bumpCombo(1.1);
+            this.ui.notify('AIR TIME', 'gold', `${e.airTime.toFixed(1)}s`);
+          }
+          this.ui.vibrate(Math.round(30 + e.harsh * 120));
+          break;
+        }
+        case 'drift': {
+          this.metrics.drifts = (this.metrics.drifts || 0) + 1;
+          this.metrics.stunts++;
+          const gain = SCORE.driftBank * e.seconds * this.combo;
+          this.score += gain;
+          this._bumpCombo(0.8);
+          this.ui.notify('DRIFT BANKED', 'good', `+${Math.round(gain)}`);
+          break;
+        }
+        case 'driftStart':
+          break;
+        case 'offRoad':
+          this.audio.play('alert', { volume: 1 });
+          this.ui.banner('OFF THE ROAD', 'NOTHING UNDERNEATH');
+          this.ui.vibrate(260);
+          break;
         default: break;
       }
     }
     this.metrics.maxCombo = Math.max(this.metrics.maxCombo, this.combo);
+  }
+
+  /**
+   * ELIMINATION: the horn goes, and the car at the back is out.
+   *
+   * The interval resets rather than lengthening, so the pressure is constant
+   * while the field shrinks under it — which is the only thing that makes a
+   * knockout mode different from a race with fewer cars in it. Being last when
+   * it fires ends the run; surviving until the grid is empty clears it.
+   *
+   * @returns true once the run has ended, so the caller stops the frame.
+   */
+  _eliminate() {
+    const cfg = this.runConfig;
+    this.timeRemaining = cfg.mode.eliminationInterval || 30;
+    const racers = (this.director?.racers || []).filter((r) => r.alive && !r.knockedOut);
+    const pos = this.director?.playerPosition ?? 1;
+
+    if (!racers.length) {
+      this.finished = true;
+      this.endRun('LAST CAR STANDING', true);
+      return true;
+    }
+    if (pos > racers.length) {
+      this.endRun('ELIMINATED', false);
+      return true;
+    }
+    // Last on the road goes out, and goes out visibly.
+    let worst = racers[0];
+    for (const r of racers) if (r.distanceAlong < worst.distanceAlong) worst = r;
+    worst.knockedOut = true;
+    worst.destroy();
+    this._eliminated++;
+    this.audio.play('alert', { volume: 0.9 });
+    this.ui.banner('ELIMINATED', `${worst.name} · ${racers.length - 1} LEFT`);
+    this.ui.notify('KNOCKOUT', 'gold', worst.name);
+    return false;
   }
 
   _bumpCombo(weight = 1) {
@@ -1807,11 +1930,12 @@ export class Game {
     rec('score', finalScore, 'bestScore');
     rec('distance', m.distance, 'bestDistance');
     rec('speed', Math.round(m.topSpeedKmh), 'bestSpeedKmh');
-    rec('mach', Math.round(m.topMach * 10) / 10, 'bestMach');
+    rec('topKmh', Math.round(m.topKmh), 'bestKmh');
     rec('kills', m.kills, 'bestKills');
     rec('combo', Math.round(m.maxCombo * 10) / 10, 'bestCombo');
     rec('clean', m.cleanStreak, 'bestCleanStreak');
-    if (cfg.mode.id === 'survival' || cfg.mode.id === 'endless') rec('survival', m.time, 'bestSurvivalTime');
+    if (cfg.mode.id === 'survival' || cfg.mode.id === 'endless'
+      || cfg.mode.id === 'elimination' || cfg.mode.id === 'stunt') rec('survival', m.time, 'bestSurvivalTime');
 
     st.totalRuns++;
     st.totalDistance += m.distance;
@@ -1822,7 +1946,10 @@ export class Game {
     st.totalScore += finalScore;
     st.totalTime += m.time;
     st.totalKills = (st.totalKills || 0) + m.kills;
-    st.totalManoeuvres = (st.totalManoeuvres || 0) + m.manoeuvres;
+    st.totalStunts = (st.totalStunts || 0) + m.stunts;
+    st.totalRolls = (st.totalRolls || 0) + m.rolls;
+    st.totalDrifts = (st.totalDrifts || 0) + (m.drifts || 0);
+    st.totalAirTime = (st.totalAirTime || 0) + (m.airTime || 0);
     if (!success) st.crashes++;
     if (cfg.mode.hasRivals && this.finished) {
       if (position === 1) { st.wins++; if (cfg.difficulty.order === 4) st.legendaryWins++; }
@@ -1887,10 +2014,13 @@ export class Game {
       { label: 'Distance', value: `${(m.distance / 1000).toFixed(2)} km`, record: !!records.distance },
       { label: 'Time', value: formatTime(m.time, false) },
       { label: 'Position', value: cfg.mode.hasRivals ? `${position} / ${gridSize}` : '—' },
-      { label: 'Top Speed', value: `${nfmt(Math.round(m.topSpeedKmh))} km/h`, record: !!records.speed },
-      { label: 'Top Mach', value: `M ${m.topMach.toFixed(1)}`, record: !!records.mach },
+      { label: 'Top Speed', value: `${nfmt(Math.round(m.topKmh))} km/h`, record: !!records.topKmh },
       { label: 'Checkpoints', value: nfmt(m.checkpoints) },
-      { label: 'Rings', value: nfmt(m.rings) },
+      { label: 'Boost Gates', value: nfmt(m.rings) },
+      { label: 'Inversions', value: nfmt(m.rolls) },
+      { label: 'Loops', value: nfmt(m.loops) },
+      { label: 'Drifts', value: nfmt(m.drifts || 0) },
+      { label: 'Air Time', value: `${(m.airTime || 0).toFixed(1)}s` },
       { label: 'Near Misses', value: nfmt(m.nearMisses) },
       { label: 'Overtakes', value: nfmt(m.overtakes) },
       { label: 'Best Combo', value: `×${m.maxCombo.toFixed(1)}`, record: !!records.combo },
@@ -1902,9 +2032,9 @@ export class Game {
     // being buried among the racing ones.
     if (cfg.mode.combat) {
       tiles.splice(1, 0,
-        { label: 'Kills', value: nfmt(m.kills), record: !!records.kills },
+        { label: 'Wrecked', value: nfmt(m.kills), record: !!records.kills },
         { label: 'Weapon Hits', value: nfmt(m.hits) },
-        { label: 'Manoeuvres', value: nfmt(m.manoeuvres) });
+        { label: 'Stunts', value: nfmt(m.stunts) });
     }
 
     const rewards = [`+${nfmt(credits)} ◈ CREDITS`];
@@ -2003,7 +2133,7 @@ export class Game {
     // disable input and only resuming re-enabled it, so Restart from the pause
     // menu left the whole keyboard dead until the page was reloaded.
     this.input.enabled = this.state !== 'paused';
-    // The trigger is only under the mouse in flight — in the menus a click is
+    // The trigger is only under the mouse on the road — in the menus a click is
     // a click, and right-click must give back the browser's context menu.
     this.input.mouseEnabled = this.state === 'racing' && !!this.runConfig?.mode?.combat;
     this.elapsed += dt;
@@ -2067,9 +2197,9 @@ export class Game {
     return {
       focus: p.position,
       speed01: p.speed01 || 0,
-      mach01: p.mach01 || 0,
+      speed01n: p.speed01n || 0,
       // The extreme band: 0 below Mach 23, 1 at Mach 25 and above.
-      machExtreme: p.machExtreme || 0,
+      speedExtreme: p.speedExtreme || 0,
       boost: p.boostBlend || 0,
       damage: this.state === 'racing' ? clamp01((p.damage01 - 0.55) / 0.45) : 0,
       phase: p.phaseActive ? 1 : 0,
@@ -2110,17 +2240,17 @@ export class Game {
     }
 
     /* Radar payload — everything as a world-space offset from the player. The
-     * display resolves those onto the aircraft's own axes itself, so nothing
+     * display resolves those onto the car's own axes itself, so nothing
      * here needs to know which way is up on the disc.
      *
-     * Combat gets a far wider range than racing: hostiles sit seven to ten
-     * kilometres apart and arrive from twenty out, so the racing disc showed an
-     * empty circle in the one mode that is entirely about where they are. */
+     * Combat gets a wider range than racing: hostiles arrive from a couple of
+     * kilometres up the road, so the racing disc would show an empty circle in
+     * the one mode that is entirely about where they are. */
     const buf = this._radarBuf;
     const range = cfg.mode.combat ? RADAR.combatRange : RADAR.raceRange;
     buf.path.length = 0;
     for (let i = 0; i < 14; i++) {
-      const s = w.path.sample(p.distanceAlong + i * 240, {});
+      const s = w.path.sample(p.distanceAlong + i * 62, {});
       buf.path.push([s.pos.x - p.position.x, s.pos.z - p.position.z]);
     }
     buf.cps.length = 0;
@@ -2147,7 +2277,7 @@ export class Game {
       }
     }
     buf.obstacles.length = 0;
-    const near = w.queryColliders(p.position, 1600);
+    const near = w.queryColliders(p.position, 300);
     for (let i = 0; i < near.length && buf.obstacles.length < 40; i++) {
       buf.obstacles.push([near[i].pos.x - p.position.x, near[i].pos.z - p.position.z]);
     }
@@ -2156,7 +2286,7 @@ export class Game {
      * the race director's rivals, and the combat modes have no rivals — so the
      * one display whose whole job is telling you where the enemy is showed
      * everything except the enemy. Nearest first, because when a hundred are
-     * airborne the ones that matter are the close ones. */
+     * on the road the ones that matter are the close ones. */
     buf.enemies.length = 0;
     if (this.combat) {
       const locked = this.combat.lockTarget;
@@ -2199,19 +2329,25 @@ export class Game {
       combo: this.combo,
       distance: this.metrics.distance,
       checkpoints: this.metrics.checkpoints,
-      // Battle has no gates, so the slot that normally counts them counts the
-      // thing that actually matters instead.
+      /* Pursuit has no gates, so the slot that normally counts them counts
+       * the thing that actually matters instead. */
       soloLabel: cfg.mode.noRings ? 'KILLS' : 'CHECKPOINTS',
       soloValue: cfg.mode.noRings ? this.metrics.kills : this.metrics.checkpoints,
-      soloUnit: cfg.mode.noRings ? 'DOWNED' : 'GATES',
-      // There is no route to be off in an open-airspace fight.
-      hasRoute: !cfg.mode.noRings,
+      soloUnit: cfg.mode.noRings ? 'WRECKED' : 'GATES',
+      // There is always a road; the racing line is always worth showing.
+      hasRoute: true,
       speedKmh: p.speedKmh,
-      mach: p.mach,
-      mach01: p.mach01,
+      kmh: p.kmh,
+      speed01n: p.speed01n,
+      gear: 1 + Math.min(8, Math.floor(p.kmh / SPEED_STEP)),
+      rpm: clamp01(((p.kmh % SPEED_STEP) / SPEED_STEP) * 0.72 + p.throttle * 0.28),
+      drift: p.drift,
+      airborne: p.airborne,
+      gLoad: p.gLoad,
+      lateralG: p.lateralG,
       altitude: p.altitude,
       agl: p.agl,
-      aglNorm: clamp01(p.agl / 3000),
+      aglNorm: clamp01(p.agl / 2200),
       heading: p.headingDeg,
       timerText, timerLabel,
       bestText: cfg.mode.hasLaps
@@ -2227,7 +2363,7 @@ export class Game {
       overheatText: this._overheatText || '',
       overheatLevel: this._overheatLevel || 0,
       heat: this._heat01 || 0,
-      redline: p.mach > MACH.redline,
+      redline: p.kmh > SPEED.redline,
       modeName: cfg.mode.name,
       objective: objView,
       powers: p.powers.slots.map((s) => ({
@@ -2264,7 +2400,8 @@ export class Game {
       `Memory     ${p.memoryMB ? `${p.memoryMB.toFixed(0)} MB` : 'n/a'}`,
       `State      ${this.state}`,
       `Seed       ${this.runConfig?.seed ?? this.world?.seed ?? '—'}`,
-      `Biome      ${w?.biome.id ?? '—'} / ${w?.weatherId ?? '—'} / ${w?.timeId ?? '—'}`,
+      `Venue      ${w?.biome.id ?? '—'} / ${w?.weatherId ?? '—'} / ${w?.timeId ?? '—'}`,
+      `Deck style ${w?.road?.style ?? '—'} / ${w?.road?.pylonStyle ?? '—'}`,
       `Chunks     ${w?.stats.chunks ?? 0} (queue ${this.scheduler.pending})`,
       `Colliders  ${w?.stats.colliders ?? 0}`,
       `Path nodes ${w?.path.nodes.length ?? 0}`,
@@ -2273,9 +2410,10 @@ export class Game {
       `Speed      ${pl ? `${pl.speed.toFixed(1)} m/s (${Math.round(pl.speedKmh)} km/h)` : '—'}`,
       `Altitude   ${pl ? `${pl.altitude.toFixed(0)} m (AGL ${pl.agl.toFixed(0)})` : '—'}`,
       `Along      ${pl ? pl.distanceAlong.toFixed(0) : '—'} m`,
-      `Corridor   ${pl ? `${pl.pathOffset.toFixed(0)} / ${pl.pathRadius.toFixed(0)}` : '—'}`,
-      `Load       ${pl ? `${pl.loadFactor.toFixed(2)} G  (wing at ${Math.round(pl.aoa01 * 100)}% of lift limit)` : '—'}`,
-      `Engine     ${pl ? `throttle ${pl.throttle.toFixed(2)}  reheat ${pl.burner.toFixed(2)}` : '—'}`,
+      `Deck       ${pl ? `${pl.lateral.toFixed(1)} / ±${pl.pathRadius.toFixed(0)} m` : '—'}`,
+      `Grip       ${pl ? `${pl.lateralG.toFixed(2)} g lat  drift ${pl.drift.toFixed(2)}` : '—'}`,
+      `Air        ${pl ? `${pl.airborne ? 'YES' : 'no'}  h ${pl.height.toFixed(2)} m  vG ${pl.vertG.toFixed(2)}` : '—'}`,
+      `Engine     ${pl ? `throttle ${pl.throttle.toFixed(2)}  nitrous ${pl.burner.toFixed(2)}` : '—'}`,
       `AI         ${this.director?.racers.length ?? 0}  Traffic ${this.director?.traffic.active.length ?? 0}`,
       `Weather    ${w ? `turb ${w.turbulence.toFixed(2)} wind ${w.windVec.length().toFixed(1)}` : '—'}`,
       `Event      ${w?.activeEvent?.name ?? 'none'}`,
@@ -2322,7 +2460,7 @@ export class Game {
         if (c.id > (this.save.data.campaignProgress || 0) + 1) { this.ui.toast('Chapter locked', 'warn'); return; }
         this.audio.unlock();
         this.launchRun({
-          mode: 'campaign', difficulty: c.diff, location: c.biome, weather: c.weather,
+          mode: 'championship', difficulty: c.diff, location: c.biome, weather: c.weather,
           laps: c.laps, campaign: c, seed: hashSeed(`campaign-${c.id}`),
         });
       },
@@ -2339,17 +2477,17 @@ export class Game {
         this.launchRun({ mode: 'story', story: m });
       },
       getDaily: () => getDailyChallenge(),
-      onBuyAircraft: (id) => {
-        const a = AIRCRAFT_BY_ID[id];
+      onBuyCar: (id) => {
+        const a = CARS_BY_ID[id];
         if (!a || a.unlock.type !== 'credits') return false;
         if (this.save.data.credits < a.unlock.cost) { this.ui.toast('Not enough credits', 'warn'); return false; }
         this.save.addCredits(-a.unlock.cost);
         this.save.data.unlocked.push(id);
-        this.save.set('selectedAircraft', id);
+        this.save.set('selectedCar', id);
         this.ui.toast(`${a.name} UNLOCKED`);
         return true;
       },
-      onAircraftChange: () => { this.ui.refreshLoadout(); },
+      onCarChange: () => { this.ui.refreshLoadout(); },
       onCamera: () => { if (this.state === 'racing') this.ui.setCamera(this.render.rig.cycle()); },
       onZoom: (dir) => {
         const pct = this.render.rig.stepUserZoom(dir * CAM_ZOOM_STEP);
@@ -2358,7 +2496,7 @@ export class Game {
         this.save.setSetting('cameraZoom', pct);
       },
       onHangarMode: (active) => this.setHangarMode(active),
-      onHangarPreview: (id) => this.setShowcaseAircraft(id),
+      onHangarPreview: (id) => this.setShowcaseCar(id),
       onHangarSpin: (delta) => this.spinHangar(delta),
       onResetProgress: () => {
         this.save.reset();
@@ -2432,7 +2570,7 @@ export class Game {
       case 'touchControls':
         this.ui.setHudVisible(this.ui.hudVisible);
         break;
-      case 'flightSensitivity':
+      case 'steerSensitivity':
         this.input.sensitivity = value;
         break;
       case 'invertPitch':
