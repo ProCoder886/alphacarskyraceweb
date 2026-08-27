@@ -24,7 +24,7 @@
 import * as THREE from 'three';
 import {
   WEAPONS_BY_ID, HEAVY_ORDER, GUN_ORDER, COMBAT, SCORE, PHYSICS, SPEED, CARS_BY_ID,
-  squadronSize, RNG, clamp, clamp01, lerp, damp, TAU,
+  packSize, RNG, clamp, clamp01, lerp, damp, TAU,
 } from './config.js';
 import { AIRacer } from './ai.js';
 import { mergeGeometriesSafe } from './renderer.js';
@@ -157,13 +157,13 @@ class HeavyBatch {
 /* ===========================================================================
  * RESUPPLY PODS
  * ------------------------------------------------------------------------
- * The one thing in a sortie that puts hull back on the aircraft.
+ * The one thing in a sortie that puts chassis back on the car.
  *
  * A pod is a slowly tumbling crate with a cross on it and a beacon column
  * above it, so it can be found from a long way off without a HUD marker
  * carrying the whole job. It is taken by PROXIMITY rather than by threading a
  * ring: the player is being shot at, and asking them to fly through a hoop
- * while a squadron is on them turns a reward into a punishment.
+ * while a pack is on them turns a reward into a punishment.
  *
  * It expires. Thirty seconds is long enough to be reachable from most of the
  * airspace and short enough that taking it means breaking off now, which is
@@ -341,19 +341,19 @@ export class WeaponGuide {
  * The shapes this replaces — the finger-four, the box you were inside, the
  * ring that came from every bearing — were good geometry and bad to fly
  * against. Scattered across kilometres of sky at a dozen different bearings,
- * a squadron reads as noise: no line to follow, nothing to bracket, and a
+ * a pack reads as noise: no line to follow, nothing to bracket, and a
  * radar full of unrelated dots. A rank is legible. You can see where it ends,
  * pick a side, and work down it.
  *
  * A formation is described by four numbers rather than a table of offsets,
- * because the squadron is thirty to eighty aircraft and no hand-written table
+ * because the pack is thirty to eighty car and no hand-written table
  * survives that. Slots fill left to right along a rank, then start the next
- * rank AHEAD of the last — never behind, so the whole squadron stays in front
+ * rank AHEAD of the last — never behind, so the whole pack stays in front
  * of the player where it was put.
  *
- *   row      aircraft per rank
+ *   row      car per rank
  *   lane     metres between neighbours in a rank — the 1-3 km the brief asks
- *            for, and the number that decides how wide the squadron looks
+ *            for, and the number that decides how wide the pack looks
  *   rank     metres between one rank and the next, measured along the route
  *   stagger  along-track step per column, which is what turns a straight rank
  *            into a straight diagonal without bending it
@@ -386,12 +386,12 @@ export class EnemyCar extends AIRacer {
     this.visual.recolour(this.livery);
 
     /* Callsign. Numbered from one in spawn order and stable for the life of the
-     * sortie, so "Enemy 7" always means the same aircraft on the HUD, on the
+     * sortie, so "Enemy 7" always means the same car on the HUD, on the
      * radar and in the kill feed. */
     this.enemyNumber = index + 1;
     this.callsign = `ENEMY ${this.enemyNumber}`;
 
-    /* Trail colour. The livery is deliberately saturated so the airframe reads
+    /* Trail colour. The livery is deliberately saturated so the chassis reads
      * against terrain, but a trail in that colour disappears against a dark
      * world. This washes the livery most of the way to white: a pale ribbon
      * that holds up against sky, ground and city alike, and lets the player
@@ -416,9 +416,9 @@ export class EnemyCar extends AIRacer {
     this.heavyChance = clamp01(lerp(0.40, 0.95, D.aiAggression) + tier * 0.25);
     /* The engagement envelope follows the weapons and the spacing. Hostiles
      * now sit seven to ten kilometres apart and carry rounds rated for fifty,
-     * so a thirteen-kilometre engage range meant most of the squadron was
+     * so a thirteen-kilometre engage range meant most of the pack was
      * outside its own firing window for the whole sortie — which reads as a
-     * squadron that will not fight. */
+     * pack that will not fight. */
     this.engageRange = lerp(2200, 4400, D.aiSkill) * (1 + tier * 0.2);
     this.gunOpenRange = lerp(700, 1500, D.aiSkill);
     this.evasion = clamp01(lerp(0.25, 0.85, D.aiSkill) + tier * 0.2);
@@ -434,7 +434,7 @@ export class EnemyCar extends AIRacer {
     this.stuntTimer = this.rng.float(3, 10);
     /* --- the reversal ------------------------------------------------------
      * `uTurn` counts down a committed 180. Nothing else may interrupt it: a
-     * half-finished reversal is an aircraft flying sideways. `uTurnCooldown`
+     * half-finished reversal is a car flying sideways. `uTurnCooldown`
      * stops a hostile that is merely holding station from flip-flopping. */
     this.uTurn = 0;
     this.uTurnCooldown = this.rng.float(1.5, 5.0);
@@ -468,10 +468,10 @@ export class EnemyCar extends AIRacer {
   /**
    * Slot offset for this fighter inside its formation.
    *
-   * Ranks fill left to right and then step AHEAD, never behind: the squadron
+   * Ranks fill left to right and then step AHEAD, never behind: the pack
    * is placed in front of the player deliberately and it has to stay there,
    * so a deep formation is deep into the distance rather than wrapped back
-   * around the aircraft it is supposed to be ahead of.
+   * around the car it is supposed to be ahead of.
    *
    * There is no vertical term. Both cars are bound to the same deck, so depth
    * is the only axis a big pack has left — and a rank that is three cars wide
@@ -648,12 +648,12 @@ export class EnemyCar extends AIRacer {
    * Where this fighter wants to be, in path-space offsets.
    *
    * Returning a station is what tells the racing brain in ai.js that this
-   * aircraft is NOT racing: it skips the gate line, the ring grabbing and the
+   * car is NOT racing: it skips the gate line, the ring grabbing and the
    * blocking, and it clamps to the fighter's own `offsetCap` instead of the
    * corridor. What is left is the part a hostile still wants — obstacle
    * avoidance and terrain clearance — with a pursuit line on top.
    *
-   * The line itself is the formation slot, drifting slowly so a squadron is
+   * The line itself is the formation slot, drifting slowly so a pack is
    * not a rigid lattice, blended toward the player as the merge develops. Far
    * out it holds the spread; close in it is on you.
    */
@@ -671,7 +671,7 @@ export class EnemyCar extends AIRacer {
       let pull = clamp01(1 - r / Math.max(1, this.engageRange * 0.55));
       pull = Math.pow(pull, 1.6) * lerp(0.55, 0.98, this.aggression);
       if (this.uTurn > 0 || this.uTurnFlipped) pull = Math.min(1, pull * 1.35);
-      /* Held fire is only half the settle-in window. A squadron that converges
+      /* Held fire is only half the settle-in window. A pack that converges
        * on the player at full pursuit while forbidden to shoot simply arrives
        * on top of them the moment it is cleared, which is the same ambush with
        * a delay on it. They hold their spread instead. */
@@ -680,8 +680,8 @@ export class EnemyCar extends AIRacer {
     }
 
     /* --- separation --------------------------------------------------------
-     * Everything above pulls every hostile toward the same aircraft, so
-     * without this the squadron converges into one point and the whole spread
+     * Everything above pulls every hostile toward the same car, so
+     * without this the pack converges into one point and the whole spread
      * is decorative. Push off anyone inside `spreadMin`, ignore anyone past
      * `spreadMax`, and check a rotating handful of peers per frame rather than
      * all of them — the force changes far more slowly than the frame rate. */
@@ -801,8 +801,8 @@ export class CombatSystem {
     this.difficulty = difficulty;
     this.rng = new RNG(`${world.seed}:combat`);
     this.speedFocus = !!opts.speedFocus;
-    /* Squadron pressure. Story missions set this so a late one genuinely puts
-     * more airframes in the sky than an early one, rather than being the same
+    /* Pack pressure. Story missions set this so a late one genuinely puts
+     * more chassis in the sky than an early one, rather than being the same
      * fight with a bigger number on the objective. Everything else runs at 1. */
     this.pressure = opts.pressure ?? 1;
     /* --- the settle-in window ----------------------------------------------
@@ -814,16 +814,16 @@ export class CombatSystem {
      * close — they simply do not shoot. It is the difference between a fight
      * starting and a fight ambushing you. */
     this.armTimer = COMBAT.engageDelay;
-    /* --- how many airframes are up there -----------------------------------
+    /* --- how many chassis are up there -----------------------------------
      * The floor comes from the DIFFICULTY the player chose — thirty on Hard,
      * climbing with the setting — rather than from one flat number that made
-     * every rung of the ladder the same wall of aircraft. Story pressure moves
+     * every rung of the ladder the same wall of car. Story pressure moves
      * it on top of that, but at half strength: a 2.35x mission multiplying the
      * count outright is how a Legendary late mission ends up back at two
-     * hundred airframes, which is the thing the ladder exists to avoid. */
-    const squadron = squadronSize(difficulty, this.pressure);
-    this.minEnemies = squadron.min;
-    this.maxEnemies = squadron.max;
+     * hundred chassis, which is the thing the ladder exists to avoid. */
+    const pack = packSize(difficulty, this.pressure);
+    this.minEnemies = pack.min;
+    this.maxEnemies = pack.max;
 
     this.tracers = new TracerBatch(render.scene);
     this.heavies = new HeavyBatch(render.scene);
@@ -858,9 +858,9 @@ export class CombatSystem {
     this.kills = 0;
     /* Hostiles are numbered for the life of the sortie, not per wave, so the
      * label over a fighter is stable and "Enemy 14" is always the same
-     * aircraft. Killed slots are never reissued. */
+     * car. Killed slots are never reissued. */
     this._nextIndex = 0;
-    /** Seconds until the director tops the squadron back up to the floor. */
+    /** Seconds until the director tops the pack back up to the floor. */
     this._respawnTimer = 0;
     this._aimQ = new THREE.Quaternion();
   }
@@ -910,7 +910,7 @@ export class CombatSystem {
    *
    * `hold` widens the cone: a target that is already locked stays locked
    * through a much harder angle than it took to acquire. Without that
-   * hysteresis a lock breaks the instant either aircraft starts manoeuvring,
+   * hysteresis a lock breaks the instant either car starts manoeuvring,
    * which at these speeds is always.
    */
   _candidates(player, hold = false) {
@@ -940,7 +940,7 @@ export class CombatSystem {
   /**
    * Put a wave of hostiles in the air around the player.
    *
-   * The squadron is held at the difficulty's own floor rather than grown from
+   * The pack is held at the difficulty's own floor rather than grown from
    * two: this is a battle, and a battle that opens with a pair and thins out
    * as you kill them is a chase. Each wave tops the airspace back up to that
    * floor and pushes a little past it as the fight escalates.
@@ -1015,7 +1015,7 @@ export class CombatSystem {
      * behind before you have any speed is not a hard merge, it is a coin flip
      * you lose. */
     /* The OPENING wave forms at exactly the floor — seven kilometres, the whole
-     * squadron on one front — so the first thing a sortie shows the player is
+     * pack on one front — so the first thing a sortie shows the player is
      * a line they can read. Reinforcements draw from the full window, so later
      * waves arrive with variety instead of materialising on a rule. */
     const base = () => (this.wave <= 1
@@ -1083,13 +1083,13 @@ export class CombatSystem {
    * Keep the airspace at strength between waves.
    *
    * A wave is a scripted arrival; this is the steady state. As kills come in
-   * the squadron drops below `COMBAT.minEnemies`, and after a short delay
+   * the pack drops below `COMBAT.minEnemies`, and after a short delay
    * replacements join from a fresh approach direction. Without this the fight
    * decays into a chase after the first competent minute.
    *
    * @param {number} dt
    * @param {number} playerDistance the player's distance along the route
-   * @param {Array}  specs airframe specs replacements may be issued
+   * @param {Array}  specs chassis specs replacements may be issued
    * @returns {number} how many joined this frame
    */
   topUp(dt, playerDistance, specs) {
@@ -1101,7 +1101,7 @@ export class CombatSystem {
     if (this._respawnTimer > 0) return 0;
     this._respawnTimer = COMBAT.respawnDelay;
 
-    // Replace a couple at a time — a whole squadron appearing at once reads as
+    // Replace a couple at a time — a whole pack appearing at once reads as
     // a spawn, a trickle of reinforcements reads as a fight that keeps going.
     const D = this.difficulty;
     const join = Math.min(3, this.minEnemies - live);
@@ -1231,7 +1231,7 @@ export class CombatSystem {
     /* --- launch ----------------------------------------------------------
      * The rail release is its own event, and it is a DIRECTIONAL one: a motor
      * lighting throws a hard jet backward down the rail and leaves a wall of
-     * efflux smoke hanging where the aircraft was. It used to be an
+     * efflux smoke hanging where the car was. It used to be an
      * omnidirectional bloom at the pylon, which is the one shape a rocket
      * launch never has. `missileLaunch` owns the whole sequence including the
      * motor burning out a beat later; here we add only what belongs to the
@@ -1290,7 +1290,7 @@ export class CombatSystem {
     const w = WEAPONS_BY_ID.gun;
     /* The same ceiling `spawn` enforces, which this used to bypass by pushing
      * straight onto the list. With a hundred hostiles in the air that is not a
-     * theoretical hole: a squadron firing ten-round bursts every half second
+     * theoretical hole: a pack firing ten-round bursts every half second
      * will fill the tracer batch, and every round past the cap is one that is
      * simulated and never drawn. */
     const room = TRACER_CAP + HEAVY_CAP - this.shots.length;
@@ -1453,7 +1453,7 @@ export class CombatSystem {
     /* --- mesh budget -------------------------------------------------------
      * A hundred hostiles is a hundred flight models, which is nothing, and a
      * hundred CARS, which is not: six draw calls, a trail ribbon and an
-     * afterburner each. Decide up front which ones are worth drawing —
+     * exhaust flame each. Decide up front which ones are worth drawing —
      * nearest first, capped — and let the rest fly, shoot and paint on the
      * radar without geometry. The player cannot tell, because at 26 km a
      * fighter is a pixel; the frame rate can. */
@@ -1864,7 +1864,7 @@ const ENEMY_ARCHETYPES = [
     lineWander: 0.22, blockChance: 0.15, boostGreed: 0.55, mistakeBias: 0.5, drafting: 0.6,
   },
   {
-    id: 'wingman', name: 'Wingman', skill: 0.70, aggression: 0.66, risk: 0.55,
+    id: 'blocker', name: 'Blocker', skill: 0.70, aggression: 0.66, risk: 0.55,
     speedBias: 1.00, agilityBias: 1.00,
     lineWander: 0.42, blockChance: 0.28, boostGreed: 0.6, mistakeBias: 0.8, drafting: 0.75,
   },

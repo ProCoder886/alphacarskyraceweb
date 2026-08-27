@@ -2,7 +2,7 @@
  * ALPHA CARS RACE 3D — ui.js
  * ---------------------------------------------------------------------------
  * Everything the player reads or clicks: loading screen, onboarding, main menu
- * and its selectors, the flight HUD, the radar, pause, settings, results,
+ * and its selectors, the driving HUD, the radar, pause, settings, results,
  * touch controls, fullscreen and the debug overlay.
  *
  * The UI never touches game state directly — it renders what it is given and
@@ -12,7 +12,7 @@
 import {
   CARS, CARS_BY_ID, BIOMES, BIOMES_BY_ID, MODES, MODE_ORDER,
   DIFFICULTIES, DIFFICULTY_ORDER, POWERS, WEATHER, WEATHER_MENU, CAMPAIGN, ACHIEVEMENTS,
-  STORY, STORY_BY_ID, STORY_ACTS, LOCATIONS_BY_ID, squadronSize,
+  STORY, STORY_BY_ID, STORY_ACTS, LOCATIONS_BY_ID, packSize,
   QUALITY_ORDER, QUALITY_PRESETS, BINDING_LABELS, DEFAULT_BINDINGS, TIPS,
   CONTROL_GROUPS, SPEED, WEAPONS, RADAR, radarProject, radarBearing,
   GAME_NAME, VERSION, clamp, clamp01, lerp, TAU,
@@ -47,20 +47,29 @@ const nf = (n) => Math.round(n).toLocaleString('en-US');
 const ICONS = {
   scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><path d="M12 4v3M12 17v3M4 12h3M17 12h3"/><circle cx="12" cy="12" r="2.4" fill="currentColor" stroke="none"/></svg>',
   freeze: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><path d="M12 7v5l3.4 2"/></svg>',
-  lift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 20V5"/><path d="M6.5 10.5L12 4.6l5.5 5.9"/><path d="M5 20h14" opacity="0.55"/></svg>',
-  maneuver: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 18c5-1 7-4 7-7 0-2.2-1.4-3.6-3-3.6-1.5 0-2.7 1.1-2.7 2.7"/><path d="M11 11c1.4 3.6 4 6 9 7"/><path d="M16.4 15.2L20 18l-3.6 2.8" fill="none"/></svg>',
+  /* MAG-LOCK: the car clamped down onto the deck plates. */
+  maglock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19h16"/><path d="M8 16V8a4 4 0 0 1 8 0v8"/><path d="M6 16h4M14 16h4"/></svg>',
+  lift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19h16"/><path d="M8 16V8a4 4 0 0 1 8 0v8"/><path d="M6 16h4M14 16h4"/></svg>',
+  /* DRIFT TRIM: a car hung out of shape through a corner. */
+  drift: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 17c5.5 0 9-2.6 11-6"/><rect x="12" y="9" width="9" height="4.6" rx="1.4" transform="rotate(-22 12 9)"/><path d="M4 20c3-.4 5.4-1.4 7.4-2.8" opacity="0.55"/></svg>',
+  maneuver: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 17c5.5 0 9-2.6 11-6"/><rect x="12" y="9" width="9" height="4.6" rx="1.4" transform="rotate(-22 12 9)"/></svg>',
   phase: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12c0-4 3-7 7-7s7 3 7 7-3 7-7 7"/><path d="M9 5.5C6 7 4.5 9.3 4.5 12S6 17 9 18.5" stroke-dasharray="2.4 2.4"/></svg>',
   shield: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3l7 3v6c0 4.2-2.9 7.6-7 9-4.1-1.4-7-4.8-7-9V6z"/></svg>',
   turbo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M13 3L5 13h5l-1 8 8-10h-5z" fill="currentColor" stroke="none"/></svg>',
   /* ---- control legend ---- */
+  /* Two pedals and a wheel: the whole control set, in four glyphs. */
+  throttle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 20V9a3 3 0 0 1 3-3h1"/><path d="M8 20h8"/><path d="M12 6l4-2v4z" fill="currentColor"/></svg>',
+  brake: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3"/><path d="M12 4.5v3M12 16.5v3M4.5 12h3M16.5 12h3"/></svg>',
+  handbrake: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 20l7-11"/><rect x="12" y="4.4" width="5.4" height="4" rx="1.6" transform="rotate(28 12 4.4)"/><path d="M4 20h6"/></svg>',
+  steerL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6"/><path d="M4.4 10.6l5.1 .9M19.6 10.6l-5.1 .9M12 14.6V20"/><path d="M7 5.2L4.2 7.6l3.2 1.6" fill="none"/></svg>',
+  steerR: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2.6"/><path d="M4.4 10.6l5.1 .9M19.6 10.6l-5.1 .9M12 14.6V20"/><path d="M17 5.2l2.8 2.4-3.2 1.6" fill="none"/></svg>',
+  driftL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 17c-6 0-10-2.6-12-6"/><rect x="3" y="9" width="9" height="4.6" rx="1.4" transform="rotate(22 3 9)"/></svg>',
+  driftR: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 17c6 0 10-2.6 12-6"/><rect x="12" y="9" width="9" height="4.6" rx="1.4" transform="rotate(-22 12 9)"/></svg>',
+  lookback: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 8h5v5H4z"/><path d="M9 10.5h6a4 4 0 0 1 4 4V19"/><path d="M16.6 16.6L19 19l2.4-2.4" fill="none"/></svg>',
   climb: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 19V6"/><path d="M6.6 11.4L12 5.6l5.4 5.8"/></svg>',
   dive: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 5v13"/><path d="M6.6 12.6L12 18.4l5.4-5.8"/></svg>',
-  leanL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 9L11 13.5 4 10.5l7-2z"/><path d="M11 13.5v4l3 2"/></svg>',
-  leanR: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 9l9 4.5 7-3-7-2z"/><path d="M13 13.5v4l-3 2"/></svg>',
-  rollL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M19 12a7 7 0 1 0-2.4 5.3"/><path d="M5 8v4h4"/></svg>',
-  rollR: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12a7 7 0 1 1 2.4 5.3"/><path d="M19 8v4h-4"/></svg>',
-  throttle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 19h16"/><path d="M7 19V9M12 19V5M17 19v-7"/></svg>',
-  brake: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><path d="M8.4 8.4l7.2 7.2M15.6 8.4l-7.2 7.2"/></svg>',
+  leanL: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 17c-6 0-10-2.6-12-6"/><rect x="3" y="9" width="9" height="4.6" rx="1.4" transform="rotate(22 3 9)"/></svg>',
+  leanR: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 17c6 0 10-2.6 12-6"/><rect x="12" y="9" width="9" height="4.6" rx="1.4" transform="rotate(-22 12 9)"/></svg>',
   gun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10h11l3-2v6l-3-2H3z"/><path d="M17 12h4"/><path d="M6 14v3"/></svg>',
   missile: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M20 4c-6 .6-10 3.4-13 7l3 3c3.6-3 6.4-7 10-10z"/><path d="M8 16l-3-3-2 6z"/><path d="M11 6l3 3"/></svg>',
   weaponSel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3.5" y="6" width="17" height="5" rx="1.4"/><rect x="3.5" y="13" width="17" height="5" rx="1.4"/><path d="M7 8.5h3M7 15.5h3"/></svg>',
@@ -72,21 +81,17 @@ const ICONS = {
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 8.5h3.4L8 6.4h5.4L15 8.5H18a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="11.5" cy="13" r="3"/></svg>',
   expand: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>',
   pause: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="7" y="5" width="3.4" height="14" rx="1"/><rect x="13.6" y="5" width="3.4" height="14" rx="1"/></svg>',
-  play: '▶', mode: '◈', diff: '▲', loc: '◎', wx: '☁', craft: '✈', daily: '★',
+  play: '▶', mode: '◈', diff: '▲', loc: '◎', wx: '☁', craft: '⬟', daily: '★',
   /* Story gets its own mark rather than sharing Campaign's. It sits directly
    * under Play now, and two identical glyphs a row apart in a nav is how a
    * player ends up in the wrong one. */
   story: '❰', camp: '❐', ach: '✦', stats: '▤', set: '⚙', help: '?', cred: '©',
 };
 
-/* ---- procedural aircraft silhouette for menu cards -----------------------
- * A plan view drawn from the same `shape` block that builds the 3D mesh, so a
- * card genuinely previews the airframe you will fly. Everything is normalised
- * to a 100-unit fuselage and the viewBox is fitted to the drawn extents, so
- * wide-span frames read wide and long-bodied frames read long.
+/* ---- procedural car silhouette for garage cards --------------------------
  * ----------------------------------------------------------------------- */
 /**
- * Livery colours are chosen for the 3D airframe, where a near-black navy reads
+ * Livery colours are chosen for the 3D body, where a near-black carbon reads
  * beautifully against sky. On a dark card it disappears, so the silhouette
  * lifts anything too dark to a legible brightness without losing its hue.
  */
@@ -95,89 +100,105 @@ function legible(c) {
   const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
   if (lum >= 0.34) return `#${c.toString(16).padStart(6, '0')}`;
   const k = 0.34 / Math.max(0.04, lum);
-  const mix = Math.min(1, (0.34 - lum) * 1.6);          // pull greys toward blue-white
-  r = Math.min(255, Math.round(r * k * (1 - mix) + 150 * mix));
-  g = Math.min(255, Math.round(g * k * (1 - mix) + 172 * mix));
-  b = Math.min(255, Math.round(b * k * (1 - mix) + 196 * mix));
+  const mix = Math.min(1, (0.34 - lum) * 1.6);          // pull greys toward warm bone
+  r = Math.min(255, Math.round(r * k * (1 - mix) + 198 * mix));
+  g = Math.min(255, Math.round(g * k * (1 - mix) + 168 * mix));
+  b = Math.min(255, Math.round(b * k * (1 - mix) + 164 * mix));
   return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
 }
 
-function jetSilhouette(spec) {
+/**
+ * A plan view of the car, drawn from the same `shape` block that lofts the 3D
+ * body — so a garage card genuinely previews the car you will drive rather
+ * than showing a generic outline with the right colour on it. Everything is
+ * normalised to a 100-unit body length and the viewBox is fitted to the drawn
+ * extents, so a wide car reads wide and a long one reads long.
+ */
+function carSilhouette(spec) {
   const s = spec.shape;
-  const L = 100;                                  // fuselage length in view units
+  const L = 100;                                  // body length in view units
   const u = L / s.length;                         // metres → view units
-  const halfSpan = (s.wingSpan / 2) * u;
-  const bodyW = s.bodyW * u;
-  const nose = 6, tail = nose + L;
-  const cx = 0;
+  const halfW = (s.width / 2) * u;
+  const nose = 8, tail = nose + L;
 
-  const wingRootY = nose + L * (0.50 + s.wingPos);
-  const wingTipY = wingRootY + s.wingSweep * halfSpan * 0.62;
-  const rootChord = s.wingRoot * u;
-  const tipChord = s.wingTip * u;
+  const wheelR = s.wheelR * u;
+  const wheelW = s.wheelW * u;
+  /* Pulled in so an arch never hangs outside the bodywork: the arches are
+   * drawn ON the body, and one poking past the edge reads as a mistake rather
+   * than as a wheel. */
+  const trackX = Math.min((s.trackWidth / 2) * u, halfW * 0.94 - wheelW * 0.5);
+  const frontZ = nose + L * 0.5 - (s.wheelbase / 2) * u;
+  const rearZ = nose + L * 0.5 + (s.wheelbase / 2) * u;
 
-  const mirror = (d) => `${d} ${d.replace(/(-?[\d.]+) (-?[\d.]+)/g, (m, x, y) => `${-parseFloat(x)} ${y}`)}`;
+  /* The body in plan. The nose is held NARROW for the first fifth of the car
+   * and only then flares to the front arches — a curve that opens straight
+   * off the tip reads as a rounded end rather than a nose, which is what this
+   * used to do. Then a waist at the doors, the rear arches at full width, and
+   * a squared-off tail. Two cubics a side is enough to read as a car and
+   * cheap enough to render forty of them in a garage list. */
+  const side = (k) => `
+    C ${k * halfW * 0.20} ${nose + L * 0.05}, ${k * halfW * 0.55} ${nose + L * 0.11}, ${k * halfW * 0.86} ${nose + L * 0.21}
+    C ${k * halfW * 1.00} ${nose + L * 0.27}, ${k * halfW * 1.00} ${nose + L * 0.33}, ${k * halfW * 0.95} ${nose + L * 0.40}
+    C ${k * halfW * 0.86} ${nose + L * 0.50}, ${k * halfW * 0.86} ${nose + L * 0.58}, ${k * halfW * 0.96} ${nose + L * 0.68}
+    C ${k * halfW * 1.00} ${nose + L * 0.76}, ${k * halfW * 1.00} ${nose + L * 0.90}, ${k * halfW * 0.92} ${tail}`;
+  /* The return leg is written out rather than mirrored: reversing a cubic
+   * needs its control points reversed too, which is more code than this. */
+  const bodyPath = `M 0 ${nose}${side(1)}
+    L ${-halfW * 0.92} ${tail}
+    C ${-halfW * 1.00} ${nose + L * 0.90}, ${-halfW * 1.00} ${nose + L * 0.76}, ${-halfW * 0.96} ${nose + L * 0.68}
+    C ${-halfW * 0.86} ${nose + L * 0.58}, ${-halfW * 0.86} ${nose + L * 0.50}, ${-halfW * 0.95} ${nose + L * 0.40}
+    C ${-halfW * 1.00} ${nose + L * 0.33}, ${-halfW * 1.00} ${nose + L * 0.27}, ${-halfW * 0.86} ${nose + L * 0.21}
+    C ${-halfW * 0.55} ${nose + L * 0.11}, ${-halfW * 0.20} ${nose + L * 0.05}, 0 ${nose} Z`;
 
-  // Main wing (right side; mirrored for the left).
-  const wing = `M ${bodyW * 0.5} ${wingRootY - rootChord * 0.45}
-    L ${halfSpan} ${wingTipY - tipChord * 0.5}
-    L ${halfSpan} ${wingTipY + tipChord * 0.5}
-    L ${bodyW * 0.5} ${wingRootY + rootChord * 0.55} Z`;
+  // Greenhouse, positioned off `cabin` and `cabinBack` exactly as the mesh is.
+  const cabF = nose + L * (0.30 + s.cabinBack);
+  const cabR = cabF + L * s.cabin * 0.86;
+  const glass = `M ${-halfW * 0.34} ${cabF}
+    C ${-halfW * 0.56} ${cabF + L * 0.05}, ${-halfW * 0.60} ${cabR - L * 0.05}, ${-halfW * 0.48} ${cabR}
+    L ${halfW * 0.48} ${cabR}
+    C ${halfW * 0.60} ${cabR - L * 0.05}, ${halfW * 0.56} ${cabF + L * 0.05}, ${halfW * 0.34} ${cabF} Z`;
 
-  // Canards.
-  const canardSpan = (s.canardSpan / 2) * u;
-  const canard = s.canard > 0.1 ? `M ${bodyW * 0.42} ${nose + L * 0.20}
-    L ${canardSpan} ${nose + L * 0.30}
-    L ${canardSpan} ${nose + L * 0.36}
-    L ${bodyW * 0.42} ${nose + L * 0.32} Z` : '';
+  /* The wheels sit INSIDE the bodywork on every car in the roster — covered
+   * wheels are what the shape data describes — so drawing them under the body
+   * would hide them completely. They are drawn on top instead, as the dark
+   * arches you would actually see looking down at a car, which is the cue
+   * that makes a plan view read as a car at all. */
+  const arch = (x, y) => `<rect x="${x - wheelW * 0.5}" y="${y - wheelR}" width="${wheelW}" height="${wheelR * 2}" rx="${wheelW * 0.34}"/>`;
 
-  // Leading-edge root extensions.
-  const strake = s.strakes > 0.05 ? `M ${bodyW * 0.44} ${nose + L * 0.30}
-    L ${bodyW * 0.95 * s.strakes} ${wingRootY - rootChord * 0.42}
-    L ${bodyW * 0.5} ${wingRootY - rootChord * 0.42} Z` : '';
+  // The rear wing, if this car carries one — the strongest silhouette cue in
+  // the whole roster, so it is drawn at full width rather than suggested.
+  const wing = s.wing > 0.2 ? `
+    <rect x="${-halfW * 0.98}" y="${tail - L * 0.055}" width="${halfW * 1.96}" height="${L * 0.05}" rx="1.5"/>
+    <rect x="${-halfW * 0.98}" y="${tail - L * 0.10}" width="${halfW * 0.10}" height="${L * 0.10}"/>
+    <rect x="${halfW * 0.88}" y="${tail - L * 0.10}" width="${halfW * 0.10}" height="${L * 0.10}"/>` : '';
 
-  // Fuselage: sharp nose, chined mid-body, engine deck at the tail.
-  const body = `M ${cx} ${nose}
-    C ${bodyW * 0.34} ${nose + L * 0.14}, ${bodyW * 0.52} ${nose + L * 0.24}, ${bodyW * 0.5} ${nose + L * 0.36}
-    L ${bodyW * 0.5} ${tail - L * 0.14}
-    L ${s.engineSep * u * 0.5 + bodyW * 0.30} ${tail}
-    L ${-(s.engineSep * u * 0.5 + bodyW * 0.30)} ${tail}
-    L ${-bodyW * 0.5} ${tail - L * 0.14}
-    L ${-bodyW * 0.5} ${nose + L * 0.36}
-    C ${-bodyW * 0.52} ${nose + L * 0.24}, ${-bodyW * 0.34} ${nose + L * 0.14}, ${cx} ${nose} Z`;
-
-  // Tail fins.
-  const finY = tail - L * 0.20;
-  const finX = s.engineSep * u * 0.5;
-  const finSize = L * 0.16 * s.tailSize;
-  const fins = s.tail === 'single'
-    ? `M ${-finSize * 0.18} ${finY} L ${finSize * 0.18} ${finY} L ${finSize * 0.10} ${finY + finSize} L ${-finSize * 0.10} ${finY + finSize} Z`
-    : `M ${finX} ${finY} L ${finX + finSize * 0.55} ${finY + finSize * 0.9} L ${finX + finSize * 0.30} ${finY + finSize} L ${finX - finSize * 0.12} ${finY + finSize * 0.3} Z
-       M ${-finX} ${finY} L ${-(finX + finSize * 0.55)} ${finY + finSize * 0.9} L ${-(finX + finSize * 0.30)} ${finY + finSize} L ${-(finX - finSize * 0.12)} ${finY + finSize * 0.3} Z`;
-
-  const vw = Math.max(halfSpan, canardSpan, finX + finSize) * 2 + 12;
+  const vw = Math.max(halfW, trackX + wheelW * 0.5) * 2 + 16;
   const vh = tail + 12;
-  const nozR = s.engineR * u * 0.55;
+  const paint = legible(spec.colors.primary);
 
   return `
-    <svg class="mini-jet" viewBox="${-vw / 2} 0 ${vw} ${vh}" style="color:${legible(spec.colors.primary)}">
-      <g fill="currentColor">
-        <path d="${mirror(wing)}" opacity="0.94"/>
-        ${canard ? `<path d="${mirror(canard)}" opacity="0.9"/>` : ''}
-        ${strake ? `<path d="${mirror(strake)}" opacity="0.8"/>` : ''}
-        <path d="${body}"/>
-        <path d="${fins}" opacity="0.75"/>
+    <svg class="mini-car" viewBox="${-vw / 2} 0 ${vw} ${vh}" style="color:${paint}">
+      <g fill="currentColor" stroke="rgba(255,236,232,0.45)" stroke-width="1.1">
+        <path d="${bodyPath}"/>
       </g>
-      <g fill="${hex(spec.colors.secondary)}" opacity="0.55">
-        <path d="M ${-bodyW * 0.22} ${nose + L * 0.16} L ${bodyW * 0.22} ${nose + L * 0.16}
-                 L ${bodyW * 0.16} ${nose + L * 0.34} L ${-bodyW * 0.16} ${nose + L * 0.34} Z"/>
+      <g fill="rgba(6,3,4,0.62)"><path d="${glass}"/></g>
+      <g fill="none" stroke="${hex(spec.colors.secondary)}" stroke-width="1" opacity="0.85">
+        <path d="${glass}"/>
       </g>
-      <g fill="${hex(spec.colors.accent)}" opacity="0.9">
-        <rect x="${-bodyW * 0.07}" y="${nose + L * 0.40}" width="${bodyW * 0.14}" height="${L * 0.34}" rx="1"/>
+      <g fill="rgba(8,4,5,0.78)">
+        ${arch(-trackX, frontZ)}${arch(trackX, frontZ)}
+        ${arch(-trackX, rearZ)}${arch(trackX, rearZ)}
+      </g>
+      <g fill="${hex(spec.colors.accent)}" opacity="0.95">
+        <rect x="${-halfW * 0.055}" y="${nose + L * 0.12}" width="${halfW * 0.11}" height="${L * 0.74}" rx="1"/>
+        ${wing}
       </g>
       <g fill="${hex(spec.colors.emissive)}">
-        <ellipse cx="${-finX}" cy="${tail - 1}" rx="${nozR}" ry="${nozR * 0.62}"/>
-        <ellipse cx="${finX}" cy="${tail - 1}" rx="${nozR}" ry="${nozR * 0.62}"/>
+        <rect x="${-halfW * 0.60}" y="${nose + L * 0.055}" width="${halfW * 0.28}" height="${L * 0.024}" rx="1"/>
+        <rect x="${halfW * 0.32}" y="${nose + L * 0.055}" width="${halfW * 0.28}" height="${L * 0.024}" rx="1"/>
+      </g>
+      <g fill="#ff2f2f">
+        <rect x="${-halfW * 0.68}" y="${tail - L * 0.026}" width="${halfW * 1.36}" height="${L * 0.022}" rx="1"/>
       </g>
     </svg>`;
 }
@@ -195,7 +216,7 @@ export class UI {
     this.callbacks = {};
     this.currentScreen = 'loading';
     this.menuSection = 'play';
-    this.hangarSelection = save.data.selectedCar;
+    this.garageSelection = save.data.selectedCar;
     /* The preset the renderer is actually running. Distinct from
        settings.graphics, which is null until the player picks one — this is
        what the Settings screen shows as active in that case. */
@@ -278,12 +299,15 @@ export class UI {
       storyMission: $('#story-mission'),
       storyPhase: $('#story-phase'),
       storyPips: $('#story-pips'),
-      dialFlight: $('#dial-flight'),
+      dialDrive: $('#dial-drive'),
       dialCombat: $('#dial-combat'),
       lockRange: $('#lock-range'),
       lockRangeValue: $('#lock-range-value'),
-      kmhBlock: $('#hud-mach-block'),
-      kmhValue: $('#hud-mach'),
+      kmhBlock: $('#hud-gear-block'),
+      kmhValue: $('#hud-gear'),
+      revBar: $('#rev-bar'),
+      revFill: $('#rev-fill'),
+      gripBlock: $('#grip-block'),
       hudHide: $('#btn-hud-hide'),
       hudHideText: $('#btn-hud-hide-text'),
       touchGunName: $('#touch-gun-name'),
@@ -335,7 +359,7 @@ export class UI {
    * rebound key shows its new cap without a reload.
    *
    * Three separate colour-coded boxes rather than one strip: nineteen controls
-   * in a single row is a wall, and the thing a pilot actually needs mid-flight
+   * in a single row is a wall, and the thing a driver actually needs mid-run
    * is "where are the weapons" — which a red box answers before any of the
    * text is read. The combat box is omitted entirely in modes with no weapons.
    */
@@ -399,30 +423,30 @@ export class UI {
   _buildOnboarding() {
     const slides = [
       {
-        step: 'STEP 1 OF 4', title: 'WELCOME TO ALPHA CARS RACE 3D',
-        body: 'You fly a prototype racing airframe through procedurally generated sky routes — mountain passes, storm cells, megacity canyons — against a full grid of rival pilots. Every route is generated fresh. No two runs are the same.',
+        step: 'STEP 1 OF 4', title: 'WELCOME TO ALPHA SKY CAR RACE 3D',
+        body: 'You drive a prototype hypercar down a rollercoaster road suspended a kilometre over the landscape — valleys, deserts, glaciers, megacity rooftops — against a full grid of rivals. Every road is grown fresh from a new seed. No two runs are the same.',
         keys: [], art: 'welcome',
       },
       {
-        step: 'STEP 2 OF 4', title: 'FLY & SURVIVE',
-        body: 'Bank into the turn and pull — that is how a jet changes direction. Lean sideways to slide across a gate you are already lined up on. Follow the chevrons, clear every checkpoint, and keep the hull intact: contact costs speed and structure.',
+        step: 'STEP 2 OF 4', title: 'DRIVE & SURVIVE',
+        body: 'A and D move you ACROSS the deck — the road decides where you are going, you decide which part of it you are on. Brake before the banking, not in it. Follow the chevrons, clear every checkpoint, and keep the chassis intact: contact costs speed and structure. The drop off either rail is the run.',
         keys: [
-          ['W / ↑', 'Pull · climb'], ['S / ↓', 'Push · dive'],
-          ['A / D', 'Bank left / right'], ['Q / E', 'Lean left / right'],
-          ['SPACE', 'Boost'], ['C', 'Change camera'],
+          ['W / ↑', 'Throttle'], ['S / ↓', 'Brake'],
+          ['A / D', 'Steer left / right'], ['Q / E', 'Lean left / right'],
+          ['F', 'Handbrake · drift'], ['SPACE', 'Nitrous'],
         ],
-        art: 'fly',
+        art: 'drive',
       },
       {
         step: 'STEP 3 OF 4', title: 'USE SPECIAL POWERS',
-        body: 'Five powers, five cooldowns. Power Flight cancels gravity and the cost of turning, Turbo Speed rewrites your ceiling, Combat Maneuvers doubles your control authority, Shield absorbs an impact and Phase Shift lets you through soft obstacles.',
+        body: 'Five powers, five cooldowns. Mag-Lock clamps the car to the deck and kills the cost of changing direction, Turbo Speed doubles the nitrous and opens the 500 km/h ceiling, Drift Trim doubles your steering authority, Impact Shield absorbs a hit and Phase Shift takes you through soft obstacles.',
         keys: POWERS.map((p) => [`NUM ${p.slot}`, `${p.name} · ${p.cooldown}s`]),
         art: 'powers',
       },
       {
-        step: 'STEP 4 OF 4', title: 'MASTER THE SKY',
-        body: 'The radar shows rivals, traffic and the next gate. Altitude is a weapon — high routes are faster, low routes are shorter and far more dangerous. Complete objectives to earn credits and unlock the hangar.',
-        keys: [['ESC', 'Pause'], ['F', 'Fullscreen'], ['V', 'Camera'], ['F8', 'Debug overlay']],
+        step: 'STEP 4 OF 4', title: 'MASTER THE DECK',
+        body: 'The radar shows rivals, traffic and the next gate. Inversions, loops, held drifts and air time all score, and they all feed one multiplier that contact resets. Complete objectives to earn credits and unlock the garage.',
+        keys: [['ESC', 'Pause'], ['C', 'Camera'], ['H', 'Look back'], ['F8', 'Debug overlay']],
         art: 'master',
       },
     ];
@@ -447,73 +471,126 @@ export class UI {
     });
   }
 
+  /* The four onboarding illustrations, drawn rather than rendered: the game
+   * has not booted a world yet when these are shown. Same palette as the rest
+   * of the interface — carbon, one hot red, amber for anything urgent — so the
+   * first thing a new player sees is already the game's own colours. */
   _obArt(kind) {
     if (kind === 'welcome') {
+      // The pitch in one picture: a banked deck on pylons, high over the land.
       return `<svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
-        <defs><linearGradient id="skyG" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#0d3d5c"/><stop offset="60%" stop-color="#1d6f8f"/><stop offset="100%" stop-color="#2c4a3a"/></linearGradient></defs>
-        <rect width="400" height="400" fill="url(#skyG)"/>
-        <g fill="#0d2432" opacity="0.9">
-          <path d="M0 300 L70 200 L130 268 L190 176 L268 292 L330 224 L400 300 L400 400 L0 400 Z"/>
+        <defs>
+          <linearGradient id="obSky" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#12060a"/><stop offset="58%" stop-color="#3b1114"/>
+            <stop offset="100%" stop-color="#6b2a18"/></linearGradient>
+          <linearGradient id="obDeck" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#241417"/><stop offset="50%" stop-color="#3a2226"/>
+            <stop offset="100%" stop-color="#241417"/></linearGradient>
+        </defs>
+        <rect width="400" height="400" fill="url(#obSky)"/>
+        <circle cx="286" cy="104" r="34" fill="#ffb648" opacity="0.30"/>
+        <circle cx="286" cy="104" r="15" fill="#ffd9a0" opacity="0.85"/>
+        <g fill="#e9d6d2" opacity="0.16">
+          <ellipse cx="96" cy="126" rx="56" ry="17"/><ellipse cx="128" cy="116" rx="40" ry="13"/>
+          <ellipse cx="304" cy="168" rx="62" ry="18"/><ellipse cx="270" cy="160" rx="36" ry="12"/>
         </g>
-        <g opacity="0.5" fill="#eaf6ff">
-          <ellipse cx="90" cy="110" rx="52" ry="17"/><ellipse cx="120" cy="100" rx="38" ry="14"/>
-          <ellipse cx="300" cy="150" rx="60" ry="18"/><ellipse cx="266" cy="142" rx="34" ry="12"/>
+        <path d="M0 316 L64 236 L128 300 L192 212 L268 322 L332 256 L400 320 L400 400 L0 400 Z" fill="#1a0d10"/>
+        <g stroke="#4a2a2e" stroke-width="5" stroke-linecap="round">
+          <path d="M118 214 V330"/><path d="M262 236 V336"/><path d="M188 200 V318"/>
         </g>
-        <g transform="translate(200 220) scale(1.5)">
-          <path fill="#c8dcea" d="M0 -46 L11 -8 L54 8 L11 12 L6 44 L0 26 L-6 44 L-11 12 L-54 8 L-11 -8 Z"/>
-          <path fill="#39f5ff" d="M-5 26 L0 56 L5 26 Z" opacity="0.95"/>
+        <path d="M-10 262 C90 200 150 176 210 176 C286 176 336 214 412 190
+                 L412 214 C336 240 286 202 210 202 C150 202 90 228 -10 288 Z" fill="url(#obDeck)"/>
+        <path d="M-10 262 C90 200 150 176 210 176 C286 176 336 214 412 190" fill="none"
+              stroke="#ff2233" stroke-width="4"/>
+        <path d="M-10 288 C90 228 150 202 210 202 C286 202 336 240 412 214" fill="none"
+              stroke="#ff2233" stroke-width="4" opacity="0.75"/>
+        <path d="M20 268 l26 -14 M96 232 l26 -12 M176 208 l26 -6 M262 208 l26 6" stroke="#f3e6e6"
+              stroke-width="3" opacity="0.55" stroke-linecap="round"/>
+        <g transform="translate(150 232) rotate(-16)">
+          <path fill="#c8161f" d="M-30 6 l7 -12 l12 -7 h24 l13 7 l7 12 v7 h-63 z"/>
+          <path fill="#ff6a3c" d="M-13 -13 l7 -8 h16 l8 8 z"/>
+          <g fill="#180a0c"><circle cx="-17" cy="14" r="6"/><circle cx="19" cy="14" r="6"/></g>
+          <path fill="#ffd9a0" d="M28 -1 h7 v5 h-7 z"/>
         </g>
-        <g fill="none" stroke="#9dff4a" stroke-width="2.4" opacity="0.85">
-          <ellipse cx="200" cy="150" rx="52" ry="17"/>
-          <ellipse cx="200" cy="96" rx="34" ry="11" opacity="0.6"/>
-          <ellipse cx="200" cy="62" rx="22" ry="7" opacity="0.35"/>
-        </g></svg>`;
+      </svg>`;
     }
-    if (kind === 'fly') {
+    if (kind === 'drive') {
+      // What you actually do: hold the line the chevrons draw, through banking.
       return `<svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
-        <rect width="400" height="400" fill="#0a1622"/>
-        <g stroke="#1d3346" stroke-width="1"><path d="M0 100 H400 M0 200 H400 M0 300 H400 M100 0 V400 M200 0 V400 M300 0 V400"/></g>
-        <g transform="translate(200 210) rotate(-22)">
-          <path fill="#cfe3f2" d="M0 -44 L10 -8 L50 8 L10 12 L5 42 L0 24 L-5 42 L-10 12 L-50 8 L-10 -8 Z"/>
-          <path fill="#ff7a2a" d="M-5 24 L0 58 L5 24 Z"/>
+        <rect width="400" height="400" fill="#0f0607"/>
+        <g stroke="#2a1114" stroke-width="1">
+          <path d="M0 100 H400 M0 200 H400 M0 300 H400 M100 0 V400 M200 0 V400 M300 0 V400"/>
         </g>
-        <g fill="none" stroke="#39f5ff" stroke-width="2" opacity="0.7">
-          <path d="M60 300 C120 250 150 190 200 150" stroke-dasharray="6 6"/>
-          <path d="M340 300 C280 250 250 190 200 150" stroke-dasharray="6 6"/>
+        <path d="M60 400 C104 300 128 234 200 176 C266 122 300 96 340 40
+                 L392 74 C348 132 312 160 246 214 C182 266 158 322 128 400 Z" fill="#241417"/>
+        <path d="M60 400 C104 300 128 234 200 176 C266 122 300 96 340 40" fill="none"
+              stroke="#ff2233" stroke-width="4"/>
+        <path d="M128 400 C158 322 182 266 246 214 C312 160 348 132 392 74" fill="none"
+              stroke="#ff2233" stroke-width="4" opacity="0.75"/>
+        <path d="M96 366 C136 292 164 240 224 194 C282 148 318 122 360 66" fill="none"
+              stroke="#f3e6e6" stroke-width="3" stroke-dasharray="16 20" opacity="0.5"/>
+        <g fill="#ff2233" opacity="0.9">
+          <path d="M150 296 l20 -8 l-2 12 l-20 8 z"/>
+          <path d="M190 246 l20 -8 l-2 12 l-20 8 z" opacity="0.75"/>
+          <path d="M234 204 l20 -8 l-2 12 l-20 8 z" opacity="0.55"/>
         </g>
-        <g fill="none" stroke="#ff3b52" stroke-width="2.4" opacity="0.8">
-          <rect x="70" y="60" width="52" height="52" rx="4"/><rect x="288" y="150" width="44" height="70" rx="4"/>
+        <g transform="translate(120 322) rotate(-38)">
+          <path fill="#c8161f" d="M-34 7 l8 -14 l14 -8 h27 l15 8 l8 14 v8 h-72 z"/>
+          <path fill="#ff6a3c" d="M-15 -15 l8 -9 h18 l9 9 z"/>
+          <g fill="#180a0c"><circle cx="-19" cy="16" r="7"/><circle cx="22" cy="16" r="7"/></g>
         </g>
-        <g fill="none" stroke="#9dff4a" stroke-width="3"><ellipse cx="200" cy="118" rx="46" ry="15"/></g></svg>`;
+        <g fill="none" stroke="#ffab2e" stroke-width="2.6" opacity="0.9">
+          <ellipse cx="266" cy="176" rx="34" ry="12" transform="rotate(-38 266 176)"/>
+        </g>
+        <g fill="none" stroke="#ffab2e" stroke-width="2.2" opacity="0.75">
+          <rect x="286" y="228" width="40" height="30" rx="4"/>
+          <path d="M292 234 h28 M292 244 h28"/>
+        </g>
+      </svg>`;
     }
     if (kind === 'powers') {
+      /* The ICONS table stores complete <svg> elements, which is what the HUD
+       * wants — but a nested <svg> inside this one would size itself against
+       * the outer 400-unit viewport rather than the 84-unit cell. So the icon
+       * is unwrapped to its bare geometry and re-parented under a <g> that
+       * scales 24 units to 36, with the presentation attributes the wrapper
+       * used to carry restored on the group. */
       const cells = POWERS.map((p, i) => {
         const x = 66 + (i % 3) * 118, y = 110 + Math.floor(i / 3) * 130;
+        const glyph = ICONS[p.icon].replace(/^\s*<svg\b[^>]*>/, '').replace(/<\/svg>\s*$/, '');
         return `<g transform="translate(${x} ${y})">
-          <rect x="-42" y="-42" width="84" height="84" rx="8" fill="#0d1c28" stroke="${hex(p.color)}" stroke-width="1.6"/>
-          <g transform="translate(-17 -22) scale(1.45)" style="color:${hex(p.color)}">${ICONS[p.icon]}</g>
+          <rect x="-42" y="-42" width="84" height="84" rx="8" fill="#17090b" stroke="${hex(p.color)}" stroke-width="1.6"/>
+          <g transform="translate(-18 -24) scale(1.5)" style="color:${hex(p.color)}"
+             fill="none" stroke="${hex(p.color)}" stroke-width="1.6"
+             stroke-linecap="round" stroke-linejoin="round">${glyph}</g>
           <text x="0" y="30" fill="${hex(p.color)}" font-size="11" text-anchor="middle" font-family="monospace">NUM ${p.slot}</text>
         </g>`;
       }).join('');
       return `<svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
-        <rect width="400" height="400" fill="#080f18"/>${cells}</svg>`;
+        <rect width="400" height="400" fill="#0a0405"/>${cells}</svg>`;
     }
+    /* 'master' — the instruments: radar bottom left, the road climbing away to
+     * the right, and the two numbers that matter printed over it. */
     return `<svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMid slice">
-      <rect width="400" height="400" fill="#08121c"/>
-      <g fill="none" stroke="#1e3d52" stroke-width="1.4">
+      <rect width="400" height="400" fill="#0a0405"/>
+      <g fill="none" stroke="#3a171c" stroke-width="1.4">
         <circle cx="130" cy="270" r="86"/><circle cx="130" cy="270" r="58"/><circle cx="130" cy="270" r="29"/>
         <path d="M44 270 H216 M130 184 V356"/>
       </g>
-      <g><path fill="#9dff4a" d="M130 250 L138 276 L130 270 L122 276 Z"/>
-        <circle cx="168" cy="232" r="5" fill="#ff3b52"/><circle cx="98" cy="238" r="5" fill="#ffb648"/>
-        <circle cx="150" cy="312" r="5" fill="#39f5ff"/></g>
-      <g fill="none" stroke="#39f5ff" stroke-width="2" opacity="0.85">
-        <path d="M240 340 L268 250 L300 180 L344 96"/>
-        <ellipse cx="268" cy="250" rx="20" ry="7"/><ellipse cx="300" cy="180" rx="16" ry="6"/><ellipse cx="344" cy="96" rx="12" ry="4"/>
+      <g><path fill="#ff2233" d="M130 250 L138 276 L130 270 L122 276 Z"/>
+        <circle cx="168" cy="232" r="5" fill="#ffab2e"/><circle cx="98" cy="238" r="5" fill="#ffd34a"/>
+        <circle cx="150" cy="312" r="5" fill="#ff6a3c"/></g>
+      <g fill="none" stroke="#ff2233" stroke-width="2.4" opacity="0.9">
+        <path d="M236 344 C262 268 288 216 302 176 C316 134 330 108 350 84"/>
+        <path d="M260 350 C286 274 312 222 326 182 C340 140 354 114 374 90" opacity="0.7"/>
       </g>
-      <g font-family="monospace" font-size="15" fill="#dce7f2">
-        <text x="240" y="60">ALT 1240 m</text><text x="240" y="82" fill="#9dff4a">SPD 1680 km/h</text>
+      <g fill="none" stroke="#ffab2e" stroke-width="2" opacity="0.85">
+        <ellipse cx="272" cy="264" rx="20" ry="7" transform="rotate(-64 272 264)"/>
+        <ellipse cx="308" cy="192" rx="16" ry="6" transform="rotate(-64 308 192)"/>
+        <ellipse cx="344" cy="112" rx="12" ry="4" transform="rotate(-64 344 112)"/>
+      </g>
+      <g font-family="monospace" font-size="15" fill="#f3e6e6">
+        <text x="236" y="58">DROP 1240 m</text><text x="236" y="80" fill="#ff2233">SPD 468 km/h</text>
       </g></svg>`;
   }
 
@@ -532,18 +609,17 @@ export class UI {
    * ================================================================== */
   _buildMenuNav() {
     /* Story sits directly under Play and above Game Mode. It is the mode with
-     * the most in it — fifteen briefed missions with their own progression —
-     * and it was buried below Aircraft, seven rows down, where a new player
-     * would never find it. Everything that configures a one-off sortie
-     * (mode, difficulty, venue, weather, airframe) follows it as a group. */
+     * the most in it — fifteen briefed chapters with their own progression —
+     * and everything that configures a one-off run (mode, difficulty, venue,
+     * weather, car) follows it as a group. */
     const items = [
       ['play', 'Play', ICONS.play],
       ['story', 'Story Mode', ICONS.story],
       ['mode', 'Game Mode', ICONS.mode],
       ['difficulty', 'Difficulty', ICONS.diff], ['location', 'Location', ICONS.loc],
       ['weather', 'Weather', ICONS.wx],
-      ['car', 'Aircraft', ICONS.craft],
-      ['championship', 'Campaign', ICONS.camp],
+      ['car', 'Garage', ICONS.craft],
+      ['championship', 'Championship', ICONS.camp],
       ['daily', 'Daily Challenge', ICONS.daily], ['achievements', 'Achievements', ICONS.ach],
       ['stats', 'Statistics', ICONS.stats], ['settings', 'Settings', ICONS.set],
       ['howto', 'How To Play', ICONS.help], ['credits', 'Credits', ICONS.cred],
@@ -563,16 +639,16 @@ export class UI {
   setSection(id) {
     this.menuSection = id;
     $$('.nav-item', this.dom.menuNav).forEach((n) => n.classList.toggle('active', n.dataset.section === id));
-    // The hangar takes over the live background camera for a close inspection
-    // orbit; every other section gets the cinematic fly-by.
-    this.dom.menu.classList.toggle('hangar-open', id === 'car');
+    // The garage takes over the live background camera for a close inspection
+    // orbit; every other section gets the cinematic drive-by.
+    this.dom.menu.classList.toggle('garage-open', id === 'car');
     // Launch belongs to the Ready Room and nowhere else. Elsewhere it invites a
     // launch before the loadout has been confirmed, which is exactly what the
     // summary on the Play panel exists to prevent.
     this.dom.menu.classList.toggle('show-launch', id === 'play');
-    this.callbacks.onHangarMode?.(id === 'car');
+    this.callbacks.onGarageMode?.(id === 'car');
     this._renderMenuPanel();
-    if (id === 'car') this.callbacks.onHangarPreview?.(this.hangarSelection);
+    if (id === 'car') this.callbacks.onGaragePreview?.(this.garageSelection);
   }
 
   _renderMenuPanel() {
@@ -627,12 +703,12 @@ export class UI {
       ['Difficulty', diff.name, 'difficulty'],
       ['Location', loc ? loc.name : 'Random venue', 'location'],
       ['Weather', wx ? wx.name : 'Random (location pool)', 'weather'],
-      ['Aircraft', craft.name, 'car'],
+      ['Car', craft.name, 'car'],
       ['Graphics', gfx, 'settings'],
     ].map(([k, v, jump]) => `<button class="sum-row" data-jump="${jump}"><i>${k}</i><b>${v}</b><em>change</em></button>`).join('');
 
     return `
-      ${this._head('READY ROOM', 'Confirm the loadout, then launch. Every launch regenerates the world from a fresh seed.')}
+      ${this._head('PIT LANE', 'Confirm the loadout, then launch. Every launch grows a brand new road, over a brand new landscape, from a fresh seed.')}
       <div class="launch-summary">
         ${summary}
         <div class="sum-row sum-total"><i>Reward multiplier</i><b>×${total.toFixed(2)}</b><em>${diff.rewardMult.toFixed(2)} diff · ${locMult.toFixed(2)} venue</em></div>
@@ -655,11 +731,11 @@ export class UI {
         <button class="card" data-jump="weather">
           <div class="card-title"><b>${wx ? wx.name : 'RANDOM WEATHER'}</b><span class="card-tag">WEATHER</span></div>
           <div class="card-desc">${wx
-            ? `Visibility ${Math.round(wx.vis * 100)}%, turbulence ${Math.round(wx.turb * 100)}%${wx.precip ? `, ${wx.precip}` : ''}.`
+            ? `Visibility ${Math.round(wx.vis * 100)}%, grip ${Math.round((wx.grip ?? 1) * 100)}%, wind ${Math.round(wx.wind * 100)}%${wx.precip ? `, ${wx.precip}` : ''}.`
             : 'Drawn from the location\'s own pool each launch.'}</div>
         </button>
-        <button class="card" data-jump="aircraft">
-          <div class="card-title"><b>${craft.name}</b><span class="card-tag">AIRFRAME</span></div>
+        <button class="card" data-jump="car">
+          <div class="card-title"><b>${craft.name}</b><span class="card-tag">CAR</span></div>
           <div class="card-desc">${craft.class} — ${craft.ability}</div>
           <div class="card-swatch" style="background:${hex(craft.colors.primary)}"></div>
         </button>
@@ -668,9 +744,9 @@ export class UI {
       <div class="stat-grid">
         <div class="stat-tile"><i>Best Score</i><b>${nf(st.bestScore)}</b></div>
         <div class="stat-tile"><i>Best Distance</i><b>${(st.bestDistance / 1000).toFixed(2)} km</b></div>
-        <div class="stat-tile"><i>Top Speed</i><b>${nf(st.bestSpeedKmh)} km/h</b></div>
-        <div class="stat-tile"><i>Top Mach</i><b>M ${(st.bestKmh || 0).toFixed(1)}</b></div>
-        <div class="stat-tile"><i>Total Kills</i><b>${nf(st.totalKills || 0)}</b></div>
+        <div class="stat-tile"><i>Top Speed</i><b>${nf(st.bestKmh || 0)} km/h</b></div>
+        <div class="stat-tile"><i>Inversions</i><b>${nf(st.totalRolls || 0)}</b></div>
+        <div class="stat-tile"><i>Wrecked</i><b>${nf(st.totalKills || 0)}</b></div>
         <div class="stat-tile"><i>Runs</i><b>${nf(st.totalRuns)}</b></div>
         <div class="stat-tile"><i>Podiums</i><b>${nf(st.podiums)}</b></div>
         <div class="stat-tile"><i>Credits</i><b>${nf(s.credits)}</b></div>
@@ -707,7 +783,7 @@ export class UI {
       </button>`;
     }).join('');
     return `${this._head('GAME MODE',
-      `${MODE_ORDER.length} ways to fly the same procedural generator. Endless Battle and Endless Race are the new combat modes; Endless Flight is the default.`)}
+      `${MODE_ORDER.length} ways to drive the same procedural generator — a race, a championship, a knockout, a stunt board, a survival clock, a pursuit and a story. Endless Sky Run is the default.`)}
       <div class="card-grid wide stagger">${cards}</div>`;
   }
 
@@ -758,7 +834,7 @@ export class UI {
   /**
    * WEATHER
    *
-   * Every state in the table, grouped by what it does to a flight rather than
+   * Every state in the table, grouped by what it does to a run rather than
    * by name, because "Fog Bank" and "Heavy Snow" are the same problem — you
    * cannot see — and belong next to each other.
    *
@@ -811,7 +887,7 @@ export class UI {
       ? `${loc.name} normally flies ${loc.weather.map((w) => WEATHER[w].name).join(' · ')}.`
       : 'Location is set to Random, so every state is in play.';
 
-    return `${this._head('WEATHER', `Weather drives visibility, lighting, wet roads and reflections, particle load, turbulence and how the aircraft handles. Random draws from the location's own pool. ${poolNote}`)}
+    return `${this._head('WEATHER', `Weather drives visibility, lighting, standing water and reflections, particle load, crosswind and — most of all — how much GRIP the deck gives back. Random draws from the location's own pool. ${poolNote}`)}
       <div class="card-grid wide stagger">
         <button class="card${sel === 'random' ? ' selected' : ''}" data-weather="random">
           <div class="card-title"><b>RANDOM</b><span class="card-tag">DEFAULT</span></div>
@@ -824,21 +900,21 @@ export class UI {
 
   _panelCar() {
     const s = this.save.data;
-    const sel = CARS_BY_ID[this.hangarSelection] || CARS_BY_ID[s.selectedCar];
+    const sel = CARS_BY_ID[this.garageSelection] || CARS_BY_ID[s.selectedCar];
     const unlocked = (a) => a.unlock.type === 'default' || s.unlocked.includes(a.id);
     const list = CARS.map((a) => {
       const isSel = a.id === sel.id ? ' selected' : '';
       const open = unlocked(a);
       const lock = open ? '' : ' locked';
-      // The airframe you will actually fly is marked with a tick, not a word,
-      // so it survives a glance down a list of thirteen.
+      // The car you will actually drive is marked with a tick, not a word, so
+      // it survives a glance down the list.
       const active = open && a.id === s.selectedCar;
       const tag = !open
         ? `<span class="card-tag lockTag">${a.unlock.type === 'credits' ? `${nf(a.unlock.cost)} ◈` : 'LOCKED'}</span>`
         : (active ? '<span class="card-tag activeTag">✓ ACTIVE</span>' : '');
       return `<button class="card${isSel}${lock}${active ? ' is-active' : ''}" data-craft="${a.id}"${open ? '' : ' data-locked="1"'}>
         <div class="card-title"><b>${a.name}</b>${tag}</div>
-        ${jetSilhouette(a)}
+        ${carSilhouette(a)}
         <div class="card-desc">${a.class}</div>
         <div class="card-swatch" style="background:${hex(a.colors.primary)}"></div>
       </button>`;
@@ -848,31 +924,31 @@ export class UI {
     const canBuy = sel.unlock.type === 'credits' && s.credits >= sel.unlock.cost;
     const unlockBlock = unlocked(sel)
       ? (sel.id === s.selectedCar
-        ? '<div class="active-confirm">✓ ACTIVE — this is the aircraft you will fly</div>'
+        ? '<div class="active-confirm">✓ ACTIVE — this is the car you will drive</div>'
         : `<button class="btn btn-primary" data-select-craft="${sel.id}">SET ACTIVE</button>`)
       : (sel.unlock.type === 'credits'
         ? `<div class="daily-best">${nf(sel.unlock.cost)} ◈ · you have ${nf(s.credits)}</div>
            <button class="btn ${canBuy ? 'btn-primary' : 'disabled'}" data-buy-craft="${sel.id}">Unlock</button>`
         : `<div class="daily-best">${sel.unlock.label}</div>`);
 
-    return `${this._head('HANGAR', `${CARS.length} airframes with genuinely different geometry, mass and handling — three of them modelled in full. Tap an airframe to make it active; the silhouette tells you how each one flies.`)}
-      <div class="hangar">
-        <div class="hangar-list stagger">${list}</div>
-        <aside class="hangar-detail">
+    return `${this._head('GARAGE', `${CARS.length} cars with genuinely different geometry, mass and grip — four of them modelled in full. Two are yours from the first launch and three are earned. Tap one to make it active; the plan view tells you how each one turns.`)}
+      <div class="garage">
+        <div class="garage-list stagger">${list}</div>
+        <aside class="garage-detail">
           <h3>${sel.name}</h3>
-          <div class="hangar-class">${sel.class}</div>
-          ${jetSilhouette(sel)}
-          <div class="hangar-desc">${sel.desc}</div>
-          <div class="hangar-ability"><b>${sel.ability}</b></div>
+          <div class="garage-class">${sel.class}</div>
+          ${carSilhouette(sel)}
+          <div class="garage-desc">${sel.desc}</div>
+          <div class="garage-ability"><b>${sel.ability}</b></div>
           <div class="stat-list">
             ${statRow('Speed', sel.stats.speed)}
             ${statRow('Accel', sel.stats.accel)}
-            ${statRow('Handling', sel.stats.handling)}
-            ${statRow('Boost', sel.stats.boost)}
-            ${statRow('Durability', sel.stats.durability)}
+            ${statRow('Grip', sel.stats.handling)}
+            ${statRow('Nitrous', sel.stats.boost)}
+            ${statRow('Chassis', sel.stats.durability)}
           </div>
-          <div class="hangar-unlock">${unlockBlock}</div>
-          <div class="hangar-hint">Drag to rotate the preview</div>
+          <div class="garage-unlock">${unlockBlock}</div>
+          <div class="garage-hint">Drag to rotate the preview</div>
         </aside>
       </div>`;
   }
@@ -985,7 +1061,7 @@ export class UI {
       ['Near Misses', nf(st.totalNearMisses)], ['Overtakes', nf(st.totalOvertakes)],
       ['Wins', nf(st.wins)], ['Podiums', nf(st.podiums)], ['Crashes', nf(st.crashes)],
       ['Best Score', nf(st.bestScore)], ['Best Distance', `${(st.bestDistance / 1000).toFixed(2)} km`],
-      ['Top Speed', `${nf(st.bestSpeedKmh)} km/h`], ['Top Mach', `M ${(st.bestKmh || 0).toFixed(1)}`],
+      ['Top Speed', `${nf(st.bestKmh || 0)} km/h`], ['Inversions', nf(st.totalRolls || 0)],
       ['Enemies Destroyed', nf(st.totalKills || 0)], ['Manoeuvres Flown', nf(st.totalManoeuvres || 0)],
       ['Best Combo', `×${st.bestCombo}`],
       ['Clean Streak', nf(st.bestCleanStreak)], ['Longest Survival', formatTime(st.bestSurvivalTime, false)],
@@ -1001,7 +1077,7 @@ export class UI {
     return `${this._head('HOW TO PLAY', 'Everything you need in one screen.')}
       <div class="howto-grid">
         <div class="howto-block">
-          <h4>Flight</h4>
+          <h4>Driving</h4>
           <div class="howto-row"><span class="kbd"><b>W / ↑</b></span><span>Pitch up — also feeds the throttle</span></div>
           <div class="howto-row"><span class="kbd"><b>S / ↓</b></span><span>Pitch down — also bleeds throttle</span></div>
           <div class="howto-row"><span class="kbd"><b>A / D</b></span><span>Roll left / right — this is how you turn</span></div>
@@ -1032,13 +1108,13 @@ export class UI {
   _panelCredits() {
     return `${this._head('CREDITS', `${GAME_NAME} v${VERSION}`)}
       <div class="credits-body">
-        <p>An original browser racing game. Every aircraft, terrain heightfield, cloud, gate, texture, sound and piece of music in this build is generated procedurally at runtime — there are no downloaded art or audio assets.</p>
+        <p>An original browser racing game. Every metre of road, terrain heightfield, cloud, gate, texture, sound and piece of music in this build is generated procedurally at runtime — the only downloaded assets are the four car models.</p>
         <h4>Engine</h4>
-        <p>Rendering runs on three.js (MIT, © three.js authors), vendored locally in <span class="mono">/vendor/three</span>. Everything else — flight model, procedural world generator, AI, audio synthesis, UI — is bespoke to this project.</p>
+        <p>Rendering runs on three.js (MIT, © three.js authors), vendored locally in <span class="mono">/vendor/three</span>. Everything else — driving model, road generator, procedural world, AI, audio synthesis, UI — is bespoke to this project.</p>
         <h4>Systems</h4>
         <p>Seeded route generation · geo-clipmap terrain · streamed world chunks · adaptive quality scaling · Web Audio synthesis · path-space rival AI.</p>
         <h4>3D Asset Pipeline</h4>
-        <p>A Tripo3D generation utility ships in <span class="mono">/tools/tripo</span>. It reads asset definitions, submits generation jobs, polls, downloads, validates and writes an asset manifest into <span class="mono">/Assets/3d</span>. The game loads those models when the manifest lists them and falls back to its procedural airframes when it does not, so the build is always playable. The API key is read from the <span class="mono">TRIPO_API_KEY</span> environment variable and never reaches the browser.</p>
+        <p>A Tripo3D generation utility ships in <span class="mono">/tools/tripo</span>. It reads asset definitions, submits generation jobs, polls, downloads, validates and writes an asset manifest into <span class="mono">/Assets/3d</span>. The game loads those models when the manifest lists them and falls back to its procedural bodies when it does not, so the build is always playable. The API key is read from the <span class="mono">TRIPO_API_KEY</span> environment variable and never reaches the browser.</p>
         <h4>Notes</h4>
         <p>Progress, settings and records are stored in this browser's local storage only. Nothing is uploaded anywhere.</p>
       </div>`;
@@ -1065,16 +1141,16 @@ export class UI {
     pick('[data-difficulty]', (n) => { this.save.set('selectedDifficulty', n.dataset.difficulty); this._renderMenuPanel(); });
     pick('[data-location]', (n) => { this.save.set('selectedLocation', n.dataset.location); this._renderMenuPanel(); });
     pick('[data-weather]', (n) => { this.save.set('selectedWeather', n.dataset.weather); this._renderMenuPanel(); });
-    /* Clicking a card in the hangar both previews it and makes it the aircraft
+    /* Clicking a card in the garage both previews it and makes it the car
      * you will actually fly. Previously the card only previewed and a separate
      * "Select" button in the detail pane committed it, which meant browsing the
      * list looked exactly like choosing from it — the reported bug where the
-     * jet you picked was not the one that launched. Locked airframes still only
+     * car you picked was not the one that launched. Locked cars still only
      * preview; they have an Unlock button instead. */
     pick('[data-craft]', (n) => {
       const id = n.dataset.craft;
-      this.hangarSelection = id;
-      this.callbacks.onHangarPreview?.(id);
+      this.garageSelection = id;
+      this.callbacks.onGaragePreview?.(id);
       if (n.dataset.locked !== '1') {
         this.save.set('selectedCar', id);
         this.audio.ui('confirm');
@@ -1082,7 +1158,7 @@ export class UI {
       }
       this._renderMenuPanel();
     });
-    this._wireHangarDrag();
+    this._wireGarageDrag();
     pick('[data-select-craft]', (n) => {
       this.save.set('selectedCar', n.dataset.selectCraft);
       this.audio.ui('confirm'); this._renderMenuPanel();
@@ -1107,10 +1183,10 @@ export class UI {
     });
   }
 
-  /** Drag anywhere on the hangar panel to spin the live 3D preview. */
-  _wireHangarDrag() {
+  /** Drag anywhere on the garage panel to spin the live 3D preview. */
+  _wireGarageDrag() {
     if (this.menuSection !== 'car') return;
-    const host = $('.hangar', this.dom.menuPanel);
+    const host = $('.garage', this.dom.menuPanel);
     if (!host || host.dataset.dragWired) return;
     host.dataset.dragWired = '1';
     let dragging = false, lastX = 0, moved = 0;
@@ -1125,7 +1201,7 @@ export class UI {
       const dx = e.clientX - lastX;
       lastX = e.clientX;
       moved += Math.abs(dx);
-      this.callbacks.onHangarSpin?.(-dx / 260);
+      this.callbacks.onGarageSpin?.(-dx / 260);
     });
     const end = (e) => {
       if (!dragging) return;
@@ -1148,7 +1224,7 @@ export class UI {
     const wx = wxId === 'random' ? 'Random' : (WEATHER[wxId]?.name || 'Random');
     this.dom.loadout.innerHTML = [
       ['Mode', mode.name], ['Difficulty', diff.name], ['Location', loc],
-      ['Weather', wx], ['Airframe', craft.name],
+      ['Weather', wx], ['Car', craft.name],
     ].map(([k, v]) => `<div class="loadout-chip"><i>${k}</i><b>${v}</b></div>`).join('');
     this.dom.launchSub.textContent = `${mode.name} · ${diff.name} · ${loc} · ${wx}`;
     this.dom.credits.textContent = nf(s.credits);
@@ -1234,7 +1310,7 @@ export class UI {
       seg('graphics', QUALITY_ORDER.map((q) => [q, QUALITY_PRESETS[q].label]), this.activePreset));
     field(gg, 'Resolution Scale', 'Renders below native resolution to buy frame time.',
       slider('resolutionScale', 0.5, 1.5, 0.05, (v) => `${Math.round(v * 100)}%`));
-    field(gg, 'Shadows', 'Sun shadows on terrain and aircraft.', toggle('shadows'));
+    field(gg, 'Shadows', 'Sun shadows on the deck, the terrain and the cars.', toggle('shadows'));
     field(gg, 'Reflections', 'Live environment map — drives metal and glass.', toggle('reflections'));
     field(gg, 'Bloom', 'Glow on engines, gates and highlights.', toggle('bloom'));
     field(gg, 'Motion Blur', 'Speed smear and speed lines at velocity.', toggle('motionBlur'));
@@ -1253,7 +1329,7 @@ export class UI {
 
     /* -- gameplay -- */
     const pg = group('Gameplay');
-    field(pg, 'Flight Sensitivity', 'Control input scaling.', slider('flightSensitivity', 0.4, 1.8, 0.05, (v) => `${v.toFixed(2)}×`));
+    field(pg, 'Steering Sensitivity', 'How far a full lock moves you across the deck.', slider('steerSensitivity', 0.4, 1.8, 0.05, (v) => `${v.toFixed(2)}×`));
     field(pg, 'Camera Sensitivity', 'Chase camera responsiveness.', slider('cameraSensitivity', 0.4, 1.8, 0.05, (v) => `${v.toFixed(2)}×`));
     field(pg, 'HUD Scale', 'Size of every HUD element.', slider('hudScale', 0.75, 1.4, 0.05, (v) => `${Math.round(v * 100)}%`));
     field(pg, 'Invert Pitch', 'Flip the pitch axis.', toggle('invertPitch'));
@@ -1414,7 +1490,7 @@ export class UI {
 
   /** Per-frame HUD refresh. Only touches the DOM when a value actually moved. */
   /**
-   * Combat overlay: one bracket per hostile with its live speed in Mach and
+   * Combat overlay: one bracket per hostile with its live speed and
    * km/h, plus the weapon and lock strip along the bottom.
    *
    * Target boxes are recycled rather than rebuilt — a wave of nine hostiles at
@@ -1431,15 +1507,15 @@ export class UI {
       const n = el('div', 'tgt');
       n.innerHTML = '<i></i><i></i><i></i><i></i>'
         + '<div class="tgt-name"></div>'
-        + '<div class="tgt-hull"><b></b></div>'
+        + '<div class="tgt-chassis"><b></b></div>'
         + '<div class="tgt-lock-label">TARGET LOCKED</div>'
-        + '<div class="tgt-info"><span class="mach"></span> · <span class="kmh"></span></div>';
+        + '<div class="tgt-info"><span class="kmh"></span></div>';
       host.appendChild(n);
       pool.push({
-        root: n, hull: n.querySelector('.tgt-hull b'),
+        root: n, chassis: n.querySelector('.tgt-chassis b'),
         label: n.querySelector('.tgt-lock-label'),
         name: n.querySelector('.tgt-name'),
-        mach: n.querySelector('.mach'), kmh: n.querySelector('.kmh'),
+        kmh: n.querySelector('.kmh'),
       });
     }
     for (let i = 0; i < pool.length; i++) {
@@ -1453,15 +1529,14 @@ export class UI {
       p.root.style.transform = `translate(-50%, -50%) scale(${sc.toFixed(2)})`;
       p.root.classList.toggle('locked', !!b.locked);
       p.root.classList.toggle('tracking', !!b.tracking && !b.locked);
-      p.hull.style.width = `${Math.round(b.health * 100)}%`;
+      p.chassis.style.width = `${Math.round(b.health * 100)}%`;
       p.label.style.display = b.locked ? '' : 'none';
       if (p.name && p.name.textContent !== (b.label || '')) p.name.textContent = b.label || '';
-      p.kmh.textContent = `M ${b.mach}`;
-      p.kmh.textContent = `${b.kmh.toLocaleString('en-US')} km/h`;
+      p.kmh.textContent = `${Math.round(b.kmh)} km/h`;
     }
 
-    /* --- rounds in flight --------------------------------------------------
-     * One label per live missile, riding above it, counting the gap down. Same
+    /* --- rounds in the air -------------------------------------------------
+     * One label per live rocket, riding above it, counting the gap down. Same
      * pooled-node approach as the target brackets: allocation during a fight is
      * the one thing the HUD must not do. */
     const mpool = (this._mslPool ||= []);
@@ -1576,7 +1651,7 @@ export class UI {
   /**
    * The hostile count, top centre.
    *
-   * While the squadron is holding fire at the start of a sortie this shows
+   * While the pack is holding fire at the start of a run this shows
    * that countdown instead of the tally: for those seconds the number that
    * matters is how long you have left to get pointed and moving, not how many
    * of them there are.
@@ -1646,14 +1721,33 @@ export class UI {
     set('score', $('#hud-score'), nf(s.score));
     set('dist', $('#hud-distance'), `${(s.distance / 1000).toFixed(2)} km`);
     set('cps', $('#hud-checkpoints'), String(s.checkpoints));
-    set('spd', $('#hud-speed'), String(Math.round(s.speedKmh)));
-    const mach = s.mach || 0;
-    set('mach', this.dom.kmhValue, mach.toFixed(1));
+    const kmh = s.kmh || 0;
+    set('spd', $('#hud-speed'), String(Math.round(kmh)));
+    /* Gear and revs. The gear is derived from road speed and the rev bar fills
+     * between shifts, so a full-throttle run reads as a sequence of arrivals
+     * rather than one long ramp — and the bar going red is the cue to expect
+     * the next one. */
+    set('gear', this.dom.kmhValue, String(s.gear ?? 1));
     if (this.dom.kmhBlock) {
-      this.dom.kmhBlock.classList.toggle('hot', mach >= SPEED.blurKmh);
-      this.dom.kmhBlock.classList.toggle('max', mach >= SPEED.max - 1);
+      this.dom.kmhBlock.classList.toggle('hot', kmh >= SPEED.redline);
+      this.dom.kmhBlock.classList.toggle('max', kmh >= SPEED.max - 4);
     }
-    set('alt', $('#hud-altitude'), String(Math.round(s.altitude)));
+    if (this.dom.revFill) {
+      const rpm = clamp01(s.rpm ?? 0);
+      this.dom.revFill.style.width = `${Math.round(rpm * 100)}%`;
+      this.dom.revBar.classList.toggle('shift', rpm > 0.88);
+    }
+    /* Drift timer and lateral load: the two numbers that say whether the tyres
+     * are still doing what was asked of them. */
+    set('drift', $('#hud-drift'), `${(s.drift ?? 0) > 0.28 ? (s.driftHold ?? 0).toFixed(1) : '0.0'}s`);
+    if (this.dom.gripBlock) {
+      const lat = Math.abs(s.lateralG ?? 0);
+      set('grip', $('#hud-grip'), lat.toFixed(1));
+      this.dom.gripBlock.classList.toggle('load', lat > 1.4 && (s.drift ?? 0) <= 0.28);
+      this.dom.gripBlock.classList.toggle('slip', (s.drift ?? 0) > 0.28);
+    }
+    this.dom.hud.classList.toggle('airborne', !!s.airborne);
+    set('alt', $('#hud-altitude'), String(Math.round(s.agl)));
     set('hdg', $('#hud-heading'), String(Math.round(s.heading)).padStart(3, '0'));
     set('timer', $('#hud-timer'), s.timerText);
     set('timerLabel', $('#hud-timer-label'), s.timerLabel);
@@ -1671,14 +1765,14 @@ export class UI {
     }
     comboEl.classList.toggle('hot', s.combo >= 2.2);
 
-    // gauges — the speed arc reads across the whole Mach envelope
-    const spdT = clamp01(mach / SPEED.max);
-    const altT = clamp01(s.altitude / 6000);
+    // gauges — the speed arc reads across the whole 0-500 km/h envelope
+    const spdT = clamp01(kmh / SPEED.max);
+    const altT = clamp01(s.agl / 2400);
     const sLen = +this.spdArc.dataset.len;
     const aLen = +this.altArc.dataset.len;
     this.spdArc.style.strokeDashoffset = `${sLen * (1 - spdT)}`;
     this.altArc.style.strokeDashoffset = `${aLen * (1 - altT)}`;
-    $('#hud-altitude').classList.toggle('danger', s.agl < 160);
+    $('#hud-altitude').classList.toggle('danger', s.agl < 120);
 
     // compass
     const idx = ((s.heading % 360) + 360) % 360;
@@ -1687,12 +1781,12 @@ export class UI {
 
     // bars
     $('#boost-fill').style.width = `${clamp01(s.boost) * 100}%`;
-    const hull = $('#hull-fill');
-    hull.style.width = `${clamp01(s.hull) * 100}%`;
-    const hullBar = hull.parentElement;
-    hullBar.classList.toggle('warn', s.hull < 0.5 && s.hull >= 0.25);
-    hullBar.classList.toggle('crit', s.hull < 0.25);
-    set('hullPct', $('#hull-pct'), `${Math.round(s.hull * 100)}%`);
+    const chassis = $('#chassis-fill');
+    chassis.style.width = `${clamp01(s.chassis) * 100}%`;
+    const chassisBar = chassis.parentElement;
+    chassisBar.classList.toggle('warn', s.chassis < 0.5 && s.chassis >= 0.25);
+    chassisBar.classList.toggle('crit', s.chassis < 0.25);
+    set('chassisPct', $('#chassis-pct'), `${Math.round(s.chassis * 100)}%`);
 
     // altitude tape
     $('#alt-tape-fill').style.height = `${altT * 100}%`;
@@ -1700,8 +1794,8 @@ export class UI {
 
     // damage vignette
     const dv = this.dom.damageVig;
-    dv.style.opacity = String(clamp01((1 - s.hull - 0.35) / 0.65) * 0.9);
-    dv.classList.toggle('crit', s.hull < 0.22);
+    dv.style.opacity = String(clamp01((1 - s.chassis - 0.35) / 0.65) * 0.9);
+    dv.classList.toggle('crit', s.chassis < 0.22);
 
     // engine thermal state
     const oh = this.dom.overheat;
@@ -1719,7 +1813,7 @@ export class UI {
     }
 
     // collision warning — its own strip, because it can be up at the same time
-    // as a terrain or hull warning and neither should hide the other.
+    // as a terrain or chassis warning and neither should hide the other.
     const hz = this.dom.hazard;
     if (hz) {
       const on = !!s.hazardText;
@@ -1735,7 +1829,7 @@ export class UI {
     // generic ones — it is the thing about to end the run.
     const warnText = s.warn || (s.agl < 110 ? 'PULL UP'
       : (s.hasRoute !== false && s.corridorOut > 1.35 ? 'OFF ROUTE'
-        : (s.hull < 0.22 ? 'HULL CRITICAL' : '')));
+        : (s.chassis < 0.22 ? 'CHASSIS CRITICAL' : '')));
     if (warnText !== c.warn) {
       c.warn = warnText;
       warn.textContent = warnText;
@@ -1810,7 +1904,7 @@ export class UI {
    *
    * See the RADAR block in config.js for why it is not north-up. Everything
    * here goes through `radarProject`, which resolves a world offset onto the
-   * aircraft's own axes — so a contact that is ahead of you is above your
+   * car's own axes — so a contact that is ahead of you is above your
    * marker, on every heading, and there is no sign left to get backwards.
    */
   _drawRadar(s) {
@@ -1988,7 +2082,7 @@ export class UI {
 
     /* --- the player --------------------------------------------------------
      * A green arrow at the centre, pointing UP — because on a heading-up
-     * display that IS the direction the aircraft is flying, and the letters on
+     * display that IS the direction the car is going, and the letters on
      * the rim say which compass bearing that is. */
     ctx.save();
     ctx.translate(cx, cy);
@@ -2126,7 +2220,7 @@ export class UI {
       if (m) this.callbacks.onLaunchStory?.(m.id);
     });
     click('#brief-back', () => { this.audio.ui('back'); this.showScreen('menu'); });
-    click('#dial-flight', () => this.togglePanel('flight'));
+    click('#dial-drive', () => this.togglePanel('drive'));
     click('#dial-combat', () => this.togglePanel('combat'));
     // Camera zoom. Repeats while held so dragging the framing in is one press
     // rather than eight, and both pointer and touch drive the same path.
@@ -2302,7 +2396,7 @@ export class UI {
       <div class="fact"><i>WEATHER</i><b>${WEATHER[m.weather]?.name || m.weather}</b></div>
       <div class="fact"><i>DIFFICULTY</i><b>${DIFFICULTIES[m.diff]?.name || m.diff}</b></div>
       <div class="fact"><i>EST. LENGTH</i><b>${m.estMinutes} min</b></div>
-      <div class="fact"><i>SQUADRON</i><b>${squadronSize(m.diff, m.pressure).min} hostiles</b></div>
+      <div class="fact"><i>PACK</i><b>${packSize(m.diff, m.pressure).min} hostiles</b></div>
       <div class="fact"><i>REWARD</i><b>◈ ${m.reward.toLocaleString()}</b></div>`;
 
     $('#brief-sub').textContent = cleared
@@ -2357,14 +2451,14 @@ export class UI {
    * instruments: worth reading for the first few runs and then permanently in
    * front of the thing you are actually looking at. Both are CLOSED by default
    * on every device, each behind its own circular dial, and the choice is
-   * remembered — a pilot who wants the legend up gets it up on every launch
+   * remembered — a driver who wants the legend up gets it up on every launch
    * without touching a settings screen.
    * ================================================================== */
 
   /** Settings key and body class for each dial. */
   static get PANELS() {
     return {
-      flight: { key: 'panelFlight', cls: 'panel-flight-off', dial: 'dialFlight' },
+      drive: { key: 'panelDrive', cls: 'panel-drive-off', dial: 'dialDrive' },
       combat: { key: 'panelCombat', cls: 'panel-combat-off', dial: 'dialCombat' },
     };
   }
@@ -2399,7 +2493,7 @@ export class UI {
   /**
    * Hide or show every control overlay in one click.
    *
-   * Everything the pilot does not need in order to fly — the control legend, the
+   * Everything the driver does not need in order to drive — the control legend, the
    * zoom rack, the camera chip, the radar, the touch cluster — goes behind a
    * single body class, so the CSS decides what "chrome" means rather than this
    * method holding a list that drifts. The flight instruments stay: this is a

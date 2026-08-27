@@ -190,7 +190,7 @@ export class PerfMonitor {
  * A *ladder*, not a switch. Level 0 = the chosen preset untouched. Each step
  * down trims the cheapest-to-lose thing first (far particles, shadow refresh,
  * reflection refresh, far prop density, cloud detail, post intensity, LOD),
- * exactly in the order the design brief requires. Player aircraft fidelity,
+ * exactly in the order the design brief requires. Player car fidelity,
  * core lighting, HUD and input responsiveness are never touched.
  * ======================================================================== */
 

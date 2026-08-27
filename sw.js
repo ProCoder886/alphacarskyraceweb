@@ -1,11 +1,12 @@
 /**
- * ALPHA AIRCRAFT RACE 3D — service worker
+ * ALPHA SKY CAR RACE 3D — service worker
  * ---------------------------------------------------------------------------
  * Caches the app shell and the vendored engine so repeat launches start almost
- * instantly and the game keeps working offline. The aircraft .glb files and the
- * Draco decoder are not pre-cached — they are several megabytes and would make
- * the install slow — but the cache-first rule below keeps them after the first
- * launch, so the second launch is offline-capable including the modelled jets.
+ * instantly and the game keeps working offline. The two default cars are
+ * pre-cached with the shell — they are small enough not to slow the install
+ * and the game cannot start without one — while the locked cars and the Draco
+ * decoder are left to the cache-first rule below, which keeps them after the
+ * first launch that touches them.
  *
  * Strategy:
  *   • vendor/ and Assets/ — cache-first (immutable, large, version-pinned)
@@ -14,7 +15,7 @@
  * Bump CACHE_VERSION whenever the shipped files change.
  */
 
-const CACHE_VERSION = 'alpha-aircraft-race-3d-v4';
+const CACHE_VERSION = 'alpha-sky-car-race-3d-v1';
 const SHELL = [
   './',
   './index.html',
@@ -37,6 +38,12 @@ const SHELL = [
   './js/performance.js',
   './vendor/three/build/three.module.min.js',
   './vendor/three/build/three.core.min.js',
+  /* The two cars that are unlocked from the first launch. Everything else in
+   * Assets/ is pulled in on demand by the cache-first rule. */
+  './Assets/3d/vehicles/apex.glb',
+  './Assets/3d/vehicles/apex.lod1.glb',
+  './Assets/3d/vehicles/vulcan.glb',
+  './Assets/3d/vehicles/vulcan.lod1.glb',
 ];
 
 self.addEventListener('install', (event) => {

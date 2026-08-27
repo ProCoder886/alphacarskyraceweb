@@ -163,7 +163,7 @@ export function ridged2(x, y, seed = 0, octaves = 5, lacunarity = 2.07, gain = 0
  * The whole game is at TRUE HUMAN SCALE. A car is 4.6 m long, the deck it
  * drives on is fifty metres across, the towns underneath are the size of towns
  * and the mountains are the size of mountains. Nothing is inflated to make an
- * aircraft look right any more, which is what lets the road read as a road and
+ * car look right any more, which is what lets the road read as a road and
  * the drop off the side of it read as a drop.
  * ======================================================================== */
 
@@ -270,7 +270,7 @@ export const PHYSICS = {
   /** Lapse floor raised with both lit, so the last 50 km/h is not a wait. */
   comboLapse: 1.30,
   /* ---- acceleration -----------------------------------------------------
-   * A hypercar, not an aircraft. `baseThrust` at full throttle and a built
+   * A hypercar, not a car. `baseThrust` at full throttle and a built
    * engine is a little over 16 m/s², which is 0-100 km/h in under two seconds
    * — and then v² drag takes over and the top of the range has to be worked
    * for over distance. Terminal speed is sqrt(thrust / k), so `drag` is what
@@ -278,7 +278,7 @@ export const PHYSICS = {
    * -------------------------------------------------------------------- */
   baseThrust: 15,              // m/s² at full throttle
   dragCoefficient: 0.00148,    // v² drag — sets the 380 km/h dry ceiling
-  /* Rolling resistance. Unlike an aircraft a car is always touching something,
+  /* Rolling resistance. Unlike a car a car is always touching something,
    * and this is what makes coasting bleed speed and the brakes bite. */
   rollingDrag: 1.35,           // m/s² of constant retardation on the deck
   brakeForce: 34,              // m/s² under full braking
@@ -423,7 +423,7 @@ export const QUALITY_ORDER = ['low', 'medium', 'high', 'ultra', 'extreme'];
  * bearings — which is what makes them worth having rather than decoration.
  *
  * `range` is a radius in metres, and at car scale it is a fraction of what an
- * aircraft needed: rivals are on the same ribbon of road you are, a few hundred
+ * car needed: rivals are on the same ribbon of road you are, a few hundred
  * metres either side, and a disc that showed ten kilometres would draw the
  * entire field as one dot in the middle.
  * ======================================================================== */
@@ -515,7 +515,7 @@ export const FRAME_BAND = {
  *
  * `model.quat` puts each one into the game's frame (nose = -Z, up = +Y, right
  * = +X). All four are authored nose +Z, so the correction is a half turn about
- * Y and nothing else — they arrived clean, unlike the aircraft this roster
+ * Y and nothing else — they arrived clean, unlike the car this roster
  * replaces. `model.length` is the bumper-to-bumper length in metres; the mesh
  * is scaled uniformly to it and dropped so the tyres sit ON the deck rather
  * than through it. `exhausts` are in those same metres, in the corrected frame.
@@ -805,9 +805,9 @@ export const SEGMENTS_BY_ID = Object.fromEntries(SEGMENTS.map((s) => [s.id, s]))
 
 export const POWERS = [
   {
-    id: 'powerflight', slot: 1, name: 'MAG-LOCK', short: 'MAG', icon: 'maglock',
+    id: 'maglock', slot: 1, name: 'MAG-LOCK', short: 'MAG', icon: 'maglock',
     desc: 'Energises the deck plates under the car. Gravity stops pulling you off the outside of a corner, hard direction changes stop costing speed and the road ahead lights up. The recovery button when a line has gone wrong.',
-    cooldown: 20, duration: 7.0, color: 0x39f5ff,
+    cooldown: 20, duration: 7.0, color: 0xff2233,
   },
   {
     id: 'turbo', slot: 2, name: 'TURBO SPEED', short: 'TRB', icon: 'turbo',
@@ -817,12 +817,12 @@ export const POWERS = [
   {
     id: 'maneuver', slot: 3, name: 'DRIFT TRIM', short: 'DFT', icon: 'drift',
     desc: 'Competition trim: near-instant steering response, far higher grip and slide limits, and the road seems to slow down while you thread it.',
-    cooldown: 30, duration: 5.0, color: 0x8fd6ff,
+    cooldown: 30, duration: 5.0, color: 0xffd34a,
   },
   {
     id: 'shield', slot: 4, name: 'IMPACT SHIELD', short: 'SHD', icon: 'shield',
     desc: 'Projects a hardened collision envelope around the chassis. Barriers, debris and rival contact are absorbed instead of damaging the car.',
-    cooldown: 40, duration: 8.0, color: 0x5fe4ff,
+    cooldown: 40, duration: 8.0, color: 0xffa38f,
   },
   {
     id: 'phase', slot: 5, name: 'PHASE SHIFT', short: 'PHS', icon: 'phase',
@@ -851,35 +851,35 @@ export const DIFFICULTIES = {
     aiSkill: 0.52, aiAggression: 0.30, aiSpeed: 0.86, aiMistake: 0.22, aiPowerUse: 0.3, aiRubberband: 0.5,
     obstacleDensity: 0.55, trafficDensity: 0.5, routeComplexity: 0.4, weatherSeverity: 0.5,
     turbulence: 0.5, damageScale: 0.6, recoveryWindow: 2.2, rewardMult: 1.0, aiCount: 5, timeBonus: 1.35,
-    squadron: 16, gripBonus: 1.10,
+    pack: 16, gripBonus: 1.10,
   },
   hard: {
     name: 'HARD', order: 1, desc: 'Rivals defend position and the road stops being polite.',
     aiSkill: 0.66, aiAggression: 0.48, aiSpeed: 0.93, aiMistake: 0.14, aiPowerUse: 0.5, aiRubberband: 0.42,
     obstacleDensity: 0.78, trafficDensity: 0.72, routeComplexity: 0.62, weatherSeverity: 0.72,
     turbulence: 0.72, damageScale: 0.8, recoveryWindow: 1.8, rewardMult: 1.35, aiCount: 6, timeBonus: 1.18,
-    squadron: 30, gripBonus: 1.0,
+    pack: 30, gripBonus: 1.0,
   },
   elite: {
     name: 'ELITE', order: 2, desc: 'The championship standard. Intelligent rivals, dense road, real consequences.',
     aiSkill: 0.79, aiAggression: 0.62, aiSpeed: 1.0, aiMistake: 0.08, aiPowerUse: 0.7, aiRubberband: 0.34,
     obstacleDensity: 1.0, trafficDensity: 0.95, routeComplexity: 0.82, weatherSeverity: 0.9,
     turbulence: 0.9, damageScale: 1.0, recoveryWindow: 1.5, rewardMult: 1.75, aiCount: 7, timeBonus: 1.0,
-    squadron: 46, gripBonus: 0.96,
+    pack: 46, gripBonus: 0.96,
   },
   master: {
     name: 'MASTER', order: 3, desc: 'Rivals read your line and close the door before you commit to it.',
     aiSkill: 0.89, aiAggression: 0.76, aiSpeed: 1.06, aiMistake: 0.04, aiPowerUse: 0.85, aiRubberband: 0.24,
     obstacleDensity: 1.25, trafficDensity: 1.15, routeComplexity: 0.94, weatherSeverity: 1.05,
     turbulence: 1.05, damageScale: 1.25, recoveryWindow: 1.2, rewardMult: 2.3, aiCount: 7, timeBonus: 0.9,
-    squadron: 64, gripBonus: 0.92,
+    pack: 64, gripBonus: 0.92,
   },
   legendary: {
     name: 'LEGENDARY', order: 4, desc: 'No mistakes, no mercy, no clean deck. Very few drivers finish.',
     aiSkill: 0.97, aiAggression: 0.92, aiSpeed: 1.12, aiMistake: 0.015, aiPowerUse: 1.0, aiRubberband: 0.16,
     obstacleDensity: 1.55, trafficDensity: 1.35, routeComplexity: 1.0, weatherSeverity: 1.2,
     turbulence: 1.2, damageScale: 1.5, recoveryWindow: 0.95, rewardMult: 3.2, aiCount: 7, timeBonus: 0.82,
-    squadron: 84, gripBonus: 0.88,
+    pack: 84, gripBonus: 0.88,
   },
 };
 export const DIFFICULTY_ORDER = ['normal', 'hard', 'elite', 'master', 'legendary'];
@@ -897,9 +897,9 @@ export const DIFFICULTY_ORDER = ['normal', 'hard', 'elite', 'master', 'legendary
  * @returns {{min: number, max: number}} the floor the road is topped back up
  *   to, and the ceiling waves may grow it to
  */
-export function squadronSize(diff, pressure = 1) {
+export function packSize(diff, pressure = 1) {
   const d = typeof diff === 'string' ? DIFFICULTIES[diff] : diff;
-  const base = d?.squadron ?? COMBAT.minEnemies;
+  const base = d?.pack ?? COMBAT.minEnemies;
   const push = 1 + (pressure - 1) * COMBAT.pressureCount;
   const min = Math.max(1, Math.min(COMBAT.hardCap, Math.round(base * push)));
   const max = Math.max(min, Math.min(COMBAT.hardCap, Math.round(base * COMBAT.headroom * push)));
@@ -924,7 +924,7 @@ export const MODES = {
       'Stay on the deck — the drop off either rail is the run',
       'Chain checkpoints and boost gates to hold the multiplier',
       'The road gets tighter, faster and more inverted the further you get',
-      'Nitrous regenerates; the hull does not',
+      'Nitrous regenerates; the chassis does not',
     ],
     gameOver: [
       'Chassis destroyed',
@@ -1174,7 +1174,7 @@ export const COMBAT = {
   waveInterval: 26,            // s between reinforcement waves
   /* ---- hostile weapon scaling -------------------------------------------
    * The WEAPONS table is the PLAYER's rack. Hostiles fire from the same table,
-   * and a pack of thirty cars each throwing a 644-damage rocket at a 100-hull
+   * and a pack of thirty cars each throwing a 644-damage rocket at a 100-chassis
    * chassis is not a fight, it is a coin flip on the first contact. Rounds NOT
    * launched by the player are scaled by this on the way in.
    * -------------------------------------------------------------------- */
@@ -1302,7 +1302,7 @@ export const COMBAT = {
  * DIFFICULTY comes from three places and all three climb across the fifteen:
  * the difficulty preset, the venue (Green Valley is forgiving, Dense Ice
  * Mountains is not), and `pressure` — a multiplier on the pack floor applied at
- * `COMBAT.pressureCount` strength. See `squadronSize`.
+ * `COMBAT.pressureCount` strength. See `packSize`.
  * ======================================================================== */
 
 /** One phase of a chapter. `text` is what the HUD shows while it is live. */
@@ -1731,7 +1731,7 @@ export const ACHIEVEMENTS = [
 /* ===========================================================================
  * INPUT
  * ------------------------------------------------------------------------
- * A car, not an aircraft. W and S are the throttle and the brake, A and D are
+ * A car, not a car. W and S are the throttle and the brake, A and D are
  * the steering, Q and E lean the body into a manual drift, Space is the
  * nitrous and F is the handbrake. Everything is rebindable.
  * ======================================================================== */
@@ -1799,7 +1799,7 @@ export const BINDING_LABELS = {
  * ------------------------------------------------------------------------ */
 export const CONTROL_GROUPS = [
   {
-    id: 'flight', name: 'DRIVE', tone: 'red',
+    id: 'drive', name: 'DRIVE', tone: 'red',
     items: [
       { action: 'accelerate', short: 'Throttle', icon: 'throttle' },
       { action: 'brake', short: 'Brake', icon: 'brake' },
@@ -1926,7 +1926,7 @@ export const DEFAULT_SAVE = {
      * control legend and the weapons/objective block are worth reading for the
      * first few runs and then permanently in front of the road; each has its
      * own dial on the HUD, and this remembers what the driver chose. */
-    panelFlight: false,
+    panelDrive: false,
     panelCombat: false,
     touchControls: true,
     cameraZoom: 1,

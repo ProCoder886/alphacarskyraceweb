@@ -34,6 +34,26 @@ import { UI, formatTime, formatDistance } from './ui.js';
  */
 const SPEED_STEP = 55;
 
+/**
+ * The gearbox, as one function, so the rev counter and the engine note can
+ * never disagree about what the car is doing.
+ *
+ * `gear` is which of the nine ratios the car is in. `rpm` is where it is
+ * WITHIN that ratio — which is what makes the note reset at every shift
+ * instead of climbing once across the whole run — with a little throttle
+ * mixed in on top so a blip at a steady speed is still audible. Top gear
+ * clamps rather than wrapping: past 440 km/h there is nothing left to shift
+ * into, and the needle has to keep climbing to the limiter.
+ */
+function gearState(kmh, throttle) {
+  const band = Math.floor(kmh / SPEED_STEP);
+  const gear = 1 + Math.min(8, band);
+  const within = band >= 8
+    ? clamp01((kmh - 8 * SPEED_STEP) / SPEED_STEP)
+    : (kmh % SPEED_STEP) / SPEED_STEP;
+  return { gear, rpm: clamp01(within * 0.72 + clamp01(throttle) * 0.28) };
+}
+
 /** How the collision warning names what is about to be hit. */
 const HAZARD_LABEL = {
   building: 'BUILDING', mast: 'MAST', rock: 'ROCK', terrain: 'TERRAIN',
@@ -554,13 +574,13 @@ export class Game {
     this.player.reset(spec, this.menuFlight?.distance ?? 300);
   }
 
-  setHangarMode(active) {
-    this.hangarMode = !!active;
-    if (active && this.hangarSpin === undefined) { this.hangarSpin = -0.9; this.hangarSpinVel = 0; }
+  setGarageMode(active) {
+    this.garageMode = !!active;
+    if (active && this.garageSpin === undefined) { this.garageSpin = -0.9; this.garageSpinVel = 0; }
   }
 
-  spinHangar(delta) {
-    this.hangarSpinVel = clamp((this.hangarSpinVel || 0) + delta * 6, -9, 9);
+  spinGarage(delta) {
+    this.garageSpinVel = clamp((this.garageSpinVel || 0) + delta * 6, -9, 9);
   }
 
   _updateMenu(dt) {
@@ -575,7 +595,7 @@ export class Game {
      * barriers and cloud puffs cannot crowd the thing you are trying to look
      * at — and far enough that the road is a ribbon in the background rather
      * than a wall behind the bodywork. */
-    m.lift = damp(m.lift || 0, this.hangarMode ? 26 : 0, 1.4, dt);
+    m.lift = damp(m.lift || 0, this.garageMode ? 26 : 0, 1.4, dt);
     const prev = _v.copy(this.player.position);
     this.player.position.copy(s.pos)
       .addScaledVector(s.right, lat)
@@ -583,13 +603,13 @@ export class Game {
     /* Cinematic mode banks with the deck; garage mode holds a level, slightly
      * three-quarter presentation attitude so the body reads cleanly. */
     _v2.subVectors(this.player.position, prev);
-    const heading = this.hangarMode
+    const heading = this.garageMode
       ? _v2.copy(s.tangent).setY(0.02).normalize()
       : (_v2.lengthSq() > 0.0001 ? _v2.normalize() : null);
     if (heading) {
-      _m4.lookAt(heading, _zero, this.hangarMode ? _upVec : s.up);
+      _m4.lookAt(heading, _zero, this.garageMode ? _upVec : s.up);
       _quat.setFromRotationMatrix(_m4);
-      this.player.quaternion.slerp(_quat, clamp01(dt * (this.hangarMode ? 2.5 : 4)));
+      this.player.quaternion.slerp(_quat, clamp01(dt * (this.garageMode ? 2.5 : 4)));
     }
     this.player.speed = 62;
     this.player.visual.update(dt, {
@@ -601,11 +621,11 @@ export class Game {
     });
 
     const cam = this.render.camera;
-    if (this.hangarMode) {
+    if (this.garageMode) {
       /* Garage inspection: a close orbit the player can drag, still moving so
        * the exhaust, the plumes and the environment stay live behind it. */
-      this.hangarSpinVel = damp(this.hangarSpinVel || 0, 0, 2.6, dt);
-      this.hangarSpin = (this.hangarSpin || 0) + (this.hangarSpinVel + 0.22) * dt;
+      this.garageSpinVel = damp(this.garageSpinVel || 0, 0, 2.6, dt);
+      this.garageSpin = (this.garageSpin || 0) + (this.garageSpinVel + 0.22) * dt;
       const r = this.player.visual.length * 2.4;
       // Orbit in the CAR's own frame, not world space, so the presentation
       // angle stays constant as the road beneath it turns.
@@ -613,8 +633,8 @@ export class Game {
       const fwd = _v.set(0, 0, -1).applyQuaternion(q);
       const rgt = _v2.set(1, 0, 0).applyQuaternion(q);
       cam.position.copy(this.player.position)
-        .addScaledVector(fwd, -Math.cos(this.hangarSpin) * r)
-        .addScaledVector(rgt, Math.sin(this.hangarSpin) * r)
+        .addScaledVector(fwd, -Math.cos(this.garageSpin) * r)
+        .addScaledVector(rgt, Math.sin(this.garageSpin) * r)
         .addScaledVector(_upVec, r * 0.30 + Math.sin(m.t * 0.4) * 0.25);
       cam.up.set(0, 1, 0);
       cam.lookAt(this.player.position);
@@ -802,6 +822,7 @@ export class Game {
     this._combatWarn = '';
     this._gearBand = undefined;
     this._burnerWas = false;
+    this._loadedWas = false;
     this._bankPrev = undefined;
     this._pitchPrev = undefined;
     this._rollAcc = 0;
@@ -1064,6 +1085,20 @@ export class Game {
       } else this.audio.play('boostOut', { volume: 0.9 });
       this._burnerWas = burnerOn;
     }
+    /* --- the wastegate ------------------------------------------------------
+     * Lifting off a loaded turbo dumps the charge through a valve, and that
+     * chirp is the most recognisable noise a boosted car makes. It is keyed to
+     * the turbo's own state rather than to the throttle alone, so it only ever
+     * fires when there was genuinely boost there to dump — and it latches, so
+     * feathering the throttle at part load does not machine-gun it. */
+    if (this._loadedWas && player.throttle < 0.25) {
+      this.audio.play('blowOff', { step: clamp01(player.speed01), volume: 0.85 });
+      this._loadedWas = false;
+    } else if (player.throttle > 0.6
+      && (player.turboBlend > 0.35 || player.boostBlend > 0.35)) {
+      this._loadedWas = true;
+    }
+
     // Tyre squeal while the tyres are genuinely past the limit.
     if (player.drift > 0.32 && !player.airborne) {
       this.audio.play('tyreSqueal', { volume: clamp01((player.drift - 0.3) * 1.6) * 0.8 });
@@ -1084,6 +1119,7 @@ export class Game {
     }
     this._gearBand = band;
 
+    const gears = gearState(player.kmh, player.throttle);
     this.audio.updateEngine({
       speed01: player.speed01,
       throttle: player.throttle,
@@ -1091,7 +1127,8 @@ export class Game {
       turbo: player.turboBlend,
       accel: player.accel01,
       damage01: player.damage01,
-      altitude01: clamp01((player.altitude - 1800) / 2200),
+      rpm: gears.rpm,
+      gear: gears.gear,
       drift: player.drift,
       airborne: player.airborne ? 1 : 0,
     });
@@ -2076,13 +2113,19 @@ export class Game {
       const cfg = this.runConfig;
       this.ui.showPause(
         `${cfg.mode.name} · ${cfg.difficulty.name} · ${cfg.biome.name}`,
+        /* Eight tiles, so the grid fills two even rows rather than leaving a
+         * ragged one. Labels are short enough not to wrap at the tile width:
+         * GATES is what the HUD calls a checkpoint, and TOP SPEED, ROLLS and
+         * DRIFTS are the three numbers this game is actually about. */
         [
           ['Score', nfmt(Math.round(this.score))],
           ['Distance', `${(this.metrics.distance / 1000).toFixed(2)} km`],
           ['Position', cfg.mode.hasRivals ? `${this.director?.playerPosition ?? 1}` : '—'],
-          ['Checkpoints', nfmt(this.metrics.checkpoints)],
+          ['Gates', nfmt(this.metrics.checkpoints)],
           ['Time', formatTime(this.runTime, false)],
-          ['Hull', `${Math.round((this.player.health / this.player.maxHealth) * 100)}%`],
+          ['Top speed', `${Math.round(this.metrics.topSpeedKmh)}`],
+          ['Drifts', nfmt(this.metrics.drifts || 0)],
+          ['Chassis', `${Math.round((this.player.health / this.player.maxHealth) * 100)}%`],
         ],
       );
       this.ui.setHudVisible(false);
@@ -2222,6 +2265,8 @@ export class Game {
     const p = this.player;
     const cfg = this.runConfig;
     const w = this.world;
+    // Same gearbox the engine note is running on, so the dial cannot lie.
+    const gears = gearState(p.kmh, p.throttle);
 
     // Next checkpoint marker.
     const cp = w.nextCheckpoint(p.lastCheckpointId + 1);
@@ -2339,9 +2384,10 @@ export class Game {
       speedKmh: p.speedKmh,
       kmh: p.kmh,
       speed01n: p.speed01n,
-      gear: 1 + Math.min(8, Math.floor(p.kmh / SPEED_STEP)),
-      rpm: clamp01(((p.kmh % SPEED_STEP) / SPEED_STEP) * 0.72 + p.throttle * 0.28),
+      gear: gears.gear,
+      rpm: gears.rpm,
       drift: p.drift,
+      driftHold: p.driftHold,
       airborne: p.airborne,
       gLoad: p.gLoad,
       lateralG: p.lateralG,
@@ -2355,7 +2401,7 @@ export class Game {
         : (this.save.data.stats.bestSurvivalTime ? formatTime(this.save.data.stats.bestSurvivalTime, false) : '--:--'),
       penaltyText: formatTime(this.penalty || 0),
       boost: p.boost01,
-      hull: p.health / p.maxHealth,
+      chassis: p.health / p.maxHealth,
       corridorOut: p.corridorOut,
       warn: this._combatWarn || '',
       hazardText: this._hazardText || '',
@@ -2495,9 +2541,9 @@ export class Game {
         // Remembered across runs: framing is a preference, not a per-run choice.
         this.save.setSetting('cameraZoom', pct);
       },
-      onHangarMode: (active) => this.setHangarMode(active),
-      onHangarPreview: (id) => this.setShowcaseCar(id),
-      onHangarSpin: (delta) => this.spinHangar(delta),
+      onGarageMode: (active) => this.setGarageMode(active),
+      onGaragePreview: (id) => this.setShowcaseCar(id),
+      onGarageSpin: (delta) => this.spinGarage(delta),
       onResetProgress: () => {
         this.save.reset();
         this.input.resetBindings();
@@ -2526,9 +2572,9 @@ export class Game {
     if (this.director) { this.director.dispose(); this.director = null; }
     if (this.combat) { this.combat.dispose(); this.combat = null; this.ui.clearCombatHud(); }
     this.ui.showScreen('loading');
-    this.ui.setLoadProgress(0, 'Returning to hangar');
+    this.ui.setLoadProgress(0, 'Returning to garage');
     await nextFrame();
-    await this._buildMenuVenue((p) => this.ui.setLoadProgress(p, 'Preparing hangar'));
+    await this._buildMenuVenue((p) => this.ui.setLoadProgress(p, 'Preparing garage'));
     this.enterMenu();
   }
 

@@ -1,11 +1,11 @@
 /**
  * ALPHA CARS RACE 3D — player.js
  * ---------------------------------------------------------------------------
- * The player aircraft: input (keyboard / touch / gamepad), the arcade flight
+ * The player car: input (keyboard / touch / gamepad), the arcade flight
  * model, boost, damage, collision + near-miss detection, and the five special
  * powers.
  *
- * Aircraft frame convention (shared with renderer.js):
+ * Car frame convention (shared with renderer.js):
  *   nose = local -Z · up = local +Y · right wing = local +X
  *   +rotation about local +X  = pitch up
  *   +rotation about local +Y  = yaw left
@@ -13,7 +13,7 @@
  */
 
 import * as THREE from 'three';
-import { Afterburner } from './renderer.js';
+import { ExhaustFlame } from './renderer.js';
 import { sweepCollider, colliderDistance, colliderEscape } from './world.js';
 import {
   PHYSICS, POWERS, WORLD, WEATHER, DEFAULT_BINDINGS, SCORE, SPEED,
@@ -30,7 +30,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 const _tumble = new THREE.Vector3();
 /** Nitrous burns green — the trail colour the reheat washes the exhaust to. */
 const NITROUS_GREEN = new THREE.Color(0x8effc0);
-/* What an exhaust plume turns into a few airframe lengths behind the nozzle:
+/* What an exhaust plume turns into a few chassis lengths behind the nozzle:
  * pale, faintly blue, and almost colourless. Both ends of every engine trail
  * are mixed against this. */
 const TRAIL_VAPOUR = new THREE.Color(0xdde6ee);
@@ -346,14 +346,14 @@ export class CarVisual {
     // Afterburners at every nozzle.
     this.burners = [];
     for (const n of this.nozzles) {
-      const ab = new Afterburner(this.engineRadius, spec.colors.emissive);
+      const ab = new ExhaustFlame(this.engineRadius, spec.colors.emissive);
       ab.group.position.copy(n);
       this.group.add(ab.group);
       this.burners.push(ab);
     }
 
     // Power effect shell (shield / phase / turbo). Rendered back-face only with
-    // a sharp fresnel so it reads as a thin envelope around the airframe rather
+    // a sharp fresnel so it reads as a thin envelope around the chassis rather
     // than a solid ball obscuring the route.
     this._shellMats = {
       shield: render.materials.energy(0x5fe4ff, { intensity: 0.22, hexScale: 2.6, fresnel: 5.5, side: THREE.BackSide, pulse: 0.6 }),
@@ -374,7 +374,7 @@ export class CarVisual {
     this.tipTrails = [];
     if (opts.trails !== false) {
       // Short and tight: an exhaust plume, not a ribbon streamer. The old
-      // lengths buried the airframe under two enormous stripes.
+      // lengths buried the chassis under two enormous stripes.
       const segs = Math.max(8, Math.round(render.quality.preset.trailSegments * (detail >= 2 ? 0.5 : 0.28)));
       for (const n of this.nozzles) {
         /* The car's trail colour, washed most of the way to white. The raw
@@ -895,7 +895,7 @@ export class Player {
     const turbo = this.powers.isActive('turbo');
     const shield = this.powers.isActive('shield');
     const phase = this.powers.isActive('phase');
-    const magLock = this.powers.isActive('powerflight');
+    const magLock = this.powers.isActive('maglock');
     const trim = this.powers.isActive('maneuver');
 
     /* --- where the deck is ---------------------------------------------- */

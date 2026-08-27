@@ -22,7 +22,7 @@
  *
  * Assets are generated ONCE and cached in the repository. The game never calls
  * this API at runtime — if the manifest is empty it uses its procedural
- * airframes, which is the shipped default.
+ * cars, which is the shipped default.
  */
 
 import fs from 'node:fs/promises';
@@ -333,7 +333,7 @@ async function generateOne(asset, defs, apiKey, manifest) {
   const entry = {
     id, category,
     priority: asset.priority || defs.defaults.priority || 'optional',
-    type: category === 'aircraft' ? 'aircraft' : 'prop',
+    type: category === 'vehicles' ? 'vehicle' : 'prop',
     prompt: asset.prompt,
     modelVersion: defs.modelVersion,
     status: 'pending',
@@ -431,7 +431,7 @@ async function main() {
     node tools/tripo/generate-assets.mjs
 
   The game does not need this step: with an empty manifest it builds every
-  airframe and prop procedurally at runtime.
+  car and prop procedurally at runtime.
 `);
     process.exitCode = 1;
     return;
@@ -456,7 +456,7 @@ async function main() {
   for (const f of failed) log(`    ${c.red('✗')} ${f.id}: ${f.error}`);
   log(`\nManifest: ${path.relative(ROOT, MANIFEST)}`);
   log(failed.length
-    ? c.yellow('\nFailed assets fall back to the procedural airframes at runtime — the game stays playable.\n')
+    ? c.yellow('\nFailed assets fall back to the procedural car bodies at runtime — the game stays playable.\n')
     : '');
 }
 

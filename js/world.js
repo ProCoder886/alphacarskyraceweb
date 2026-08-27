@@ -38,7 +38,7 @@ const _c1 = new THREE.Color();
  * boulder and completely the wrong one for architecture. A half-torus arch, a
  * gateway, a twin-tower pair with a plaza between them and a hollow curtain
  * wall all have a large, obvious hole in the middle, and a bounding sphere
- * fills that hole with solid air — which is why an aircraft lined up perfectly
+ * fills that hole with solid air — which is why a car lined up perfectly
  * through the opening still died half a kilometre short of it.
  *
  * Every collider therefore now carries a *shape* alongside the bounding sphere
@@ -53,7 +53,7 @@ const _c1 = new THREE.Color();
  * as the broadphase bound, so chunk rejection, the radar and the forward
  * hazard scan keep working unchanged.
  *
- * The narrow phase is a slab test against the box expanded by the aircraft's
+ * The narrow phase is a slab test against the box expanded by the car's
  * own radius (a Minkowski sum, rounded corners squared off). That is exact
  * along the flight vector, needs no sampling, and therefore cannot tunnel
  * through a thin wall at Mach 30.
@@ -82,7 +82,7 @@ export function boxCollider(pos, half, quat, props) {
  * @param from     segment start (last frame's position)
  * @param dir      normalised segment direction
  * @param len      segment length
- * @param r        the aircraft's own collision radius
+ * @param r        the car's own collision radius
  * @param out      receives the contact point when a hit is reported
  * @returns distance along the segment to first contact, or -1 for a miss
  */
@@ -98,7 +98,7 @@ export function sweepCollider(c, from, dir, len, r, out) {
     return t;
   }
 
-  // --- oriented box, expanded by the aircraft radius -----------------------
+  // --- oriented box, expanded by the car radius -----------------------
   _cbQ.copy(c.quat).invert();
   _cbA.subVectors(from, c.pos).applyQuaternion(_cbQ);      // start in box space
   _cbB.copy(dir).applyQuaternion(_cbQ);                    // direction in box space
@@ -155,7 +155,7 @@ export function colliderEscape(c, point, r, outNormal) {
   _cbQ.copy(c.quat).invert();
   _cbA.subVectors(point, c.pos).applyQuaternion(_cbQ);
   // Penetration on each axis of the expanded box; the shallowest one is the
-  // face the aircraft actually came through.
+  // face the car actually came through.
   const px = c.half.x + r - Math.abs(_cbA.x);
   const py = c.half.y + r - Math.abs(_cbA.y);
   const pz = c.half.z + r - Math.abs(_cbA.z);
@@ -230,7 +230,7 @@ export class TerrainField {
     return out;
   }
 
-  /** Height clamped at the water surface — what an aircraft actually hits. */
+  /** Height clamped at the water surface — what a car actually hits. */
   surface(x, z, lod = 0) {
     const h = this.height(x, z, lod);
     return h < this.waterLevel ? this.waterLevel : h;
@@ -1296,7 +1296,7 @@ function makeRockGeometry(seed) {
 /**
  * Low ground cover. Deliberately cheap — a handful of crossed, tilted quads —
  * because it is scattered in the thousands. Its job is to break up the bare
- * shaded terrain when the aircraft is down in the weeds, which is where the
+ * shaded terrain when the car is down in the weeds, which is where the
  * ground reads as flat geometry rather than landscape.
  */
 function makeShrubGeometry() {
@@ -1415,7 +1415,7 @@ const DEFAULT_SPEC = STRUCTURE_SPECS.house;
  * come from this table rather than from the mesh. Anything not listed is solid
  * through its whole box; the entries that ARE here are the archetypes with a
  * genuine hole in them — the plaza between a twin-tower pair, the open corners
- * of a cruciform church — and listing them is what lets an aircraft lined up on
+ * of a cruciform church — and listing them is what lets a car lined up on
  * the gap actually fly through it instead of dying on a bounding volume.
  */
 const STRUCTURE_PARTS = {
@@ -1761,7 +1761,7 @@ class WorldChunk {
     // Bounding sphere over this chunk's colliders, maintained as they are
     // added. Ground structures push the collider count into the thousands per
     // chunk, and a chunk-level reject turns the broadphase from "test every
-    // collider in the world" into "test the two or three chunks the aircraft
+    // collider in the world" into "test the two or three chunks the car
     // is actually inside".
     this.bMin = new THREE.Vector3(Infinity, Infinity, Infinity);
     this.bMax = new THREE.Vector3(-Infinity, -Infinity, -Infinity);
@@ -3495,7 +3495,7 @@ export class World {
     const p = this.biome.props;
 
     /**
-     * Register a scatter prop as something the aircraft can hit.
+     * Register a scatter prop as something the car can hit.
      *
      * Structures are placed in chunk-local space but collide in world space,
      * so the offset has to be applied here. Only things tall or solid enough to
@@ -3637,7 +3637,7 @@ export class World {
       m.scale(_v1.set(bw, bh, bd));
       m.setPosition(x, h + bh / 2, z);
       // A building is a wall. The collider is a sphere around the upper half of
-      // the tower — where an aircraft actually meets it — sized from the
+      // the tower — where a car actually meets it — sized from the
       // footprint rather than the height, so a 600 m spire is not a 300 m ball
       // of empty air you die inside.
       const r = Math.max(bw, bd) * 0.55;
@@ -4011,7 +4011,7 @@ export class World {
       { id: 'storm', name: 'STORM FRONT', desc: 'Weather closing in', dur: 26, weather: 'storm' },
       { id: 'turbulence', name: 'SEVERE TURBULENCE', desc: 'Hold the line', dur: 18, turb: 2.2 },
       { id: 'debris', name: 'DEBRIS FIELD', desc: 'Obstacles ahead', dur: 20 },
-      { id: 'traffic', name: 'TRAFFIC SURGE', desc: 'Civilian aircraft in the corridor', dur: 22, traffic: 2.2 },
+      { id: 'traffic', name: 'TRAFFIC SURGE', desc: 'Civilian car in the corridor', dur: 22, traffic: 2.2 },
       { id: 'blackout', name: 'CLOUD BLACKOUT', desc: 'Visibility dropping', dur: 16, weather: 'denseCloud' },
       { id: 'lowpass', name: 'LOW ALTITUDE ALERT', desc: 'Terrain rising fast', dur: 20 },
       { id: 'speed', name: 'HIGH SPEED SECTION', desc: 'Clear air — push it', dur: 20, bonus: true },
@@ -4071,7 +4071,7 @@ export class World {
       const perp2 = _v2.lengthSq() - t * t;
       const hit = c.radius + clearance;
       if (perp2 > hit * hit) return;
-      // Narrow phase against the real shape, so an arch the aircraft is lined
+      // Narrow phase against the real shape, so an arch the car is lined
       // up to fly straight through never raises a collision warning.
       const st = sweepCollider(c, from, dir, bestT, clearance, _v3);
       if (st < 0) return;

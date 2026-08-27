@@ -3,7 +3,7 @@
  * ---------------------------------------------------------------------------
  * All presentation: WebGL context, procedural texture/material library, sky and
  * atmosphere, lighting, post-processing stack, the chase-camera rig, the
- * procedural aircraft mesh factory and the VFX systems.
+ * procedural car mesh factory and the VFX systems.
  *
  * Split into focused classes rather than one renderer god-object:
  *   TextureFactory · MaterialLibrary · SkySystem · LightingSystem · PostFX
@@ -151,7 +151,7 @@ export class TextureFactory {
     });
   }
 
-  /* ---- aircraft livery ------------------------------------------------ */
+  /* ---- car livery ------------------------------------------------ */
   /**
    * Body skin: base paint, livery pattern, panel lines, rivet noise, decals.
    * Returns { map, rough } — the roughness map reuses the panel work so the
@@ -1372,7 +1372,7 @@ export class LightingSystem {
     this.hemi = new THREE.HemisphereLight(0x9dbbe0, 0x6b7264, 1.15);
     scene.add(this.hemi);
 
-    // Cool rim from the opposite side gives the airframe a second read.
+    // Cool rim from the opposite side gives the chassis a second read.
     this.rim = new THREE.DirectionalLight(0x9fc0ff, 0.55);
     scene.add(this.rim);
 
@@ -1505,10 +1505,10 @@ const CompositeShader = {
       // smearing — the barrel term is small but it is what sells the punch.
       vec2 warp = dir * dist * uBoost * 0.085;
       vec2 radialVec = -dir * amt - warp;
-      // The player's own aircraft is rigidly attached to the camera, so it does
+      // The player's own car is rigidly attached to the camera, so it does
       // not slide when the camera swings — and it sits right at the focal
       // point. Fading the linear term to almost nothing there keeps the
-      // airframe crisp while the sky around it still smears.
+      // chassis crisp while the sky around it still smears.
       vec2 linearVec = -uCamVel * (0.08 + 0.92 * mask);
 
       vec3 col = vec3(0.0);
@@ -1518,7 +1518,7 @@ const CompositeShader = {
         float w = 1.0 - t * 0.55;
         vec2 off = (radialVec + linearVec) * t;
         // Chroma is a lens artifact: it belongs at the edges. Keeping it near
-        // zero at the focal point stops the player's own aircraft — which sits
+        // zero at the focal point stops the player's own car — which sits
         // right there — from picking up rainbow fringes under reheat.
         float ca = uChroma * (0.12 + dist * 1.55) * (0.35 + t) * (1.0 + uBoost * 1.5);
         vec2 cdir = normalize(dir + 1e-6) * ca;
@@ -1549,7 +1549,7 @@ const CompositeShader = {
         col += vec3(0.30, 0.14, 0.05) * smoothstep(0.45, 1.0, dist) * uBoost * 0.30;
       }
 
-      // Phase Shift — chromatic ghosting while the airframe is desynced.
+      // Phase Shift — chromatic ghosting while the chassis is desynced.
       if (uPhase > 0.001) {
         vec2 o = vec2(0.006, 0.0) * uPhase;
         col = mix(col, vec3(texture2D(tDiffuse, uv + o).r, col.g, texture2D(tDiffuse, uv - o).b), 0.65);
@@ -1777,15 +1777,15 @@ export class PostFX {
 /* ===========================================================================
  * CAMERA RIG
  * ------------------------------------------------------------------------
- * Aircraft convention: nose = local -Z, up = +Y, right wing = +X.
+ * Car convention: nose = local -Z, up = +Y, right wing = +X.
  * ======================================================================== */
 
-// Distances are tuned so the airframe stays a large, readable subject rather
-// than a speck — the aircraft is the thing you are reading to fly.
+// Distances are tuned so the chassis stays a large, readable subject rather
+// than a speck — the car is the thing you are reading to fly.
 /**
- * Chase distances sit 25% closer than the original framing so the airframe
+ * Chase distances sit 25% closer than the original framing so the chassis
  * fills more of the screen and the modelled jets are actually readable.
- * `rigid` modes are bolted to the aircraft; `hideSelf` hides the airframe
+ * `rigid` modes are bolted to the car; `hideSelf` hides the chassis
  * entirely, which is what makes the first-person view first-person.
  */
 /** Pilot zoom range. 100% is the designed framing; 25% is right on the tail. */
@@ -1798,7 +1798,7 @@ const CAM_ZOOM_STEP = 0.15;
  * trust the chevrons; the cockpit is the one that makes an inversion at four
  * hundred feel like something happening to you rather than to a car you are
  * watching. Distances are in metres and the car is four and a half of them
- * long, so these are the real numbers rather than aircraft ones scaled down. */
+ * long, so these are the real numbers rather than car ones scaled down. */
 const CAM_MODES = [
   { id: 'chase', name: 'Chase', dist: 8.6, height: 2.9, look: 26, fov: 66 },
   { id: 'bonnet', name: 'Bonnet', dist: -1.1, height: 1.05, look: 60, fov: 74 },
@@ -1867,7 +1867,7 @@ export class CameraRig {
     if (i >= 0) { this.modeIndex = i; this.mode = CAM_MODES[i]; this.initialised = false; }
   }
   get isCockpit() { return !!this.mode.rigid; }
-  /** True while the view is from inside the aircraft, which must not be drawn. */
+  /** True while the view is from inside the car, which must not be drawn. */
   get hidesCar() { return !!this.mode.hideSelf; }
 
   addShake(amount, freq = 26) {
@@ -1881,7 +1881,7 @@ export class CameraRig {
    * `initialised = false` means the NEXT update() places the whole rig rather
    * than easing into it. Every damped channel has to be in that set: position
    * alone is not enough, because a look target left over from the menu points
-   * the camera at where the hangar was, and the aircraft spends the countdown
+   * the camera at where the garage was, and the car spends the countdown
    * sliding across the frame from the corner it was left in.
    */
   reset() { this.initialised = false; this.onReset?.(); }
@@ -1908,11 +1908,11 @@ export class CameraRig {
     // --- live gameplay zoom ------------------------------------------------
     // The chase camera dollies IN as the jet accelerates and harder still under
     // reheat, so speed reads as the world tearing past the canopy instead of
-    // the airframe shrinking away from you. It rushes in fast on the burner
+    // the chassis shrinking away from you. It rushes in fast on the burner
     // and eases back out slowly, which is what gives the shove its punch.
-    /* The chase camera dollies IN as the aircraft accelerates and harder still
+    /* The chase camera dollies IN as the car accelerates and harder still
      * under reheat, so speed reads as the world tearing past the canopy rather
-     * than the airframe shrinking away. The extreme band pulls in harder again:
+     * than the chassis shrinking away. The extreme band pulls in harder again:
      * at the top of the envelope the camera is right on the tail and the
      * world is coming at you rather than sliding by. */
     const hot = clamp01(params.speedExtreme ?? 0);
@@ -1922,19 +1922,19 @@ export class CameraRig {
       ? damp(this.zoom, zoomTarget, zoomTarget < this.zoom ? 7.0 : 2.4, dt)
       : zoomTarget;
 
-    // --- desired camera position in aircraft space ------------------------
+    // --- desired camera position in car space ------------------------
     // A rigid (first-person) eye point must not drift forward with speed —
-    // it is a fixed seat in the airframe, not a chase distance.
+    // it is a fixed seat in the chassis, not a chase distance.
     const wantScale = params.distanceScale ?? 1;
     this.distScale = this.initialised ? damp(this.distScale, wantScale, 3.2, dt) : wantScale;
     const distance = m.rigid ? m.dist
       : m.dist * this.zoom * this.userZoom * this.distScale;
     // Sitting further back also sits a little higher, so a wide framing looks
-    // down at the airframe instead of along it.
+    // down at the chassis instead of along it.
     const height = m.rigid ? m.height
       : m.height * (1 + speed01 * 0.10) * lerp(1, this.zoom, 0.7) * lerp(1, this.distScale, 0.6);
     this._offset.set(0, height, distance);
-    // Trail slightly outside the turn so the airframe reads against the sky.
+    // Trail slightly outside the turn so the chassis reads against the sky.
     if (!m.rigid) this._offset.x += (params.lateral ?? 0) * -1.1;
     this._offset.applyQuaternion(q);
 
@@ -1944,7 +1944,7 @@ export class CameraRig {
 
     const snap = !this.initialised;
     /* Lag tightens with the extreme band. A loose chase rig at Mach 30 reads
-     * as the aircraft towing the camera around behind it; a tight one reads as
+     * as the car towing the camera around behind it; a tight one reads as
      * the camera struggling to keep up, which is the feeling wanted here. */
     const lag = m.rigid ? 40
       : lerp(5.5, 11.0, speed01) * lerp(1, 1.8, hot) * (params.lagScale ?? 1);
@@ -1967,7 +1967,7 @@ export class CameraRig {
       this.lookAt.z = damp(this.lookAt.z, desiredLook.z, lag * 1.4, dt);
     }
 
-    // --- camera banking follows the airframe roll -------------------------
+    // --- camera banking follows the chassis roll -------------------------
     /* Camera banking follows the CAR, and on this circuit that means it
      * follows the deck — through a corkscrew, through a barrel roll and over
      * the top of a loop. A rig that stays level while the road goes upside
@@ -2001,7 +2001,7 @@ export class CameraRig {
     }
 
     // --- dynamic FOV ------------------------------------------------------
-    // The hangar preview drops the camera to a 34° long lens. Easing back out
+    // The garage preview drops the camera to a 34° long lens. Easing back out
     // of that over half a second is exactly the "why is the jet enormous"
     // moment before the countdown, so a snap resets the lens too.
     /* FOV is the single strongest cue for speed there is: a wider lens moves
@@ -2018,7 +2018,7 @@ export class CameraRig {
     }
   }
 
-  /** Orbit view used by the menu background and the hangar preview. */
+  /** Orbit view used by the menu background and the garage preview. */
   orbit(dt, center, radius, height, speed = 0.18, elapsed = 0) {
     const a = elapsed * speed;
     this.camera.position.set(
@@ -2161,7 +2161,7 @@ function mergeAll(list) { return mergeGeometriesSafe(list, true); }
  * CARS FACTORY
  * ------------------------------------------------------------------------
  * Nose = -Z, up = +Y, right wing = +X. Everything is generated from the
- * `shape` block in config.js so each airframe has a genuinely distinct
+ * `shape` block in config.js so each chassis has a genuinely distinct
  * silhouette, and everything merges down to ~6 draw calls.
  * ======================================================================== */
 
@@ -2572,7 +2572,7 @@ export class Trail {
         uColor: { value: new THREE.Color(color) },
         /* The far end of the ribbon. A jet exhaust is a small hot core that
          * becomes pale vapour almost immediately and then thins away — it is
-         * NOT a coloured stripe of uniform tint hanging behind the aircraft,
+         * NOT a coloured stripe of uniform tint hanging behind the car,
          * which is what a single-colour trail always looks like. Two colours
          * and a fast ramp between them is most of what makes it read as
          * exhaust rather than as a ribbon. */
@@ -2605,7 +2605,7 @@ export class Trail {
            * lives only in the first fraction of the ribbon's length — a sixth
            * power is deliberately abrupt — and everything behind it is pale
            * vapour cooling and spreading, which is what an exhaust plume
-           * actually does within a few airframe lengths of the nozzle. */
+           * actually does within a few chassis lengths of the nozzle. */
           float core = pow(vT, 6.0) * uHeat;
           float body = pow(vT, 2.2);
           vec3 c = mix(uTail, uColor, clamp(core, 0.0, 1.0));
@@ -2673,8 +2673,8 @@ export class Trail {
   dispose() { this.geometry.dispose(); this.material.dispose(); }
 }
 
-/** Afterburner plume: layered additive cones with shock diamonds. */
-export class Afterburner {
+/** ExhaustFlame plume: layered additive cones with shock diamonds. */
+export class ExhaustFlame {
   constructor(radius, color = 0xff8a3a) {
     this.group = new THREE.Group();
     this.uniforms = {
@@ -2732,7 +2732,7 @@ export class Afterburner {
 
     /* --- nitrous fire ------------------------------------------------------
      * Reheat is not just a brighter version of dry thrust — it is combustion
-     * happening behind the aircraft. This is a separate, much longer plume
+     * happening behind the car. This is a separate, much longer plume
      * that only exists while the nitrous is lit: real fire colours running
      * white-hot at the nozzle out through yellow, orange and red to soot, with
      * layered turbulence so the flame boils rather than glows.
@@ -2930,7 +2930,7 @@ export class BurstParticles {
  * inside of the dome.
  *
  * The sky shader already draws a convincing cloud band, but it is infinitely
- * far away: it never passes the aircraft, never occludes a hostile, and never
+ * far away: it never passes the car, never occludes a hostile, and never
  * gives the eye a fixed object to measure Mach 25 against. Which is a problem,
  * because at altitude with a distant horizon there is nothing else nearby —
  * the terrain is kilometres below and the sky does not move.
@@ -2980,7 +2980,7 @@ export class CloudField {
       uOpacity: { value: 0 },
       uMap: { value: texture },
       /* Puffs nearer than this dissolve instead of slapping across the whole
-       * screen as the aircraft passes through one. Without it, entering a
+       * screen as the car passes through one. Without it, entering a
        * cloud is a single frame of full-screen white. */
       uFadeNear: { value: opts.fadeNear ?? 900 },
       uBase: { value: opts.base ?? 1800 },   // world Y of the bottom deck
@@ -2999,7 +2999,7 @@ export class CloudField {
           vUv = uv;
           vec3 world = aOffset * uBox + uDrift * uTime;
           // Wrap the field around the camera in X and Z only — the decks are
-          // meant to stay at their altitude, not follow the aircraft up.
+          // meant to stay at their altitude, not follow the car up.
           vec3 rel = world - uCam + uBox * 0.5;
           rel.x = mod(mod(rel.x, uBox.x) + uBox.x, uBox.x) - uBox.x * 0.5;
           rel.z = mod(mod(rel.z, uBox.z) + uBox.z, uBox.z) - uBox.z * 0.5;
@@ -3541,7 +3541,7 @@ export class VFX {
    * omnidirectional bloom. What sells it is the asymmetry — a short white
    * ignition flash at the nozzle, a cone of exhaust driven BACKWARD along the
    * rail, and then the thing a launch actually leaves behind: a wall of dense
-   * grey smoke hanging in the air where the aircraft used to be, drifting and
+   * grey smoke hanging in the air where the car used to be, drifting and
    * spreading long after the round has gone.
    *
    * @param pos   the pylon
@@ -3568,7 +3568,7 @@ export class VFX {
       color: this._col, colorVar: 0.4, spread: 0.7, dir: back,
     });
     // 3. Efflux smoke: dense, grey, thrown back and then left hanging. This is
-    //    the part that reads as a launch from outside the aircraft.
+    //    the part that reads as a launch from outside the car.
     this._col.set(0xbfc4ca);
     for (let i = 0; i < 5; i++) {
       const q = at.clone().addScaledVector(fwd, -i * 9);
@@ -3606,7 +3606,7 @@ export class VFX {
     /* Both are COPIED, not referenced. Everything below the first stage runs
      * on a later frame, by which point the caller's vectors have moved on —
      * `pos` is a scratch vector the projectile loop reuses, and `vel` belongs
-     * to an aircraft that is still flying, or has just stopped existing. */
+     * to a car that is still flying, or has just stopped existing. */
     const p = pos.clone();
     const vc = vel ? vel.clone() : null;
 
@@ -3766,7 +3766,7 @@ export class RenderSystem {
 
     this.scene = new THREE.Scene();
     /* Near plane at 12 cm. The cockpit camera sits inside a car that is 4.6 m
-     * long, so the aircraft-scale 1.6 m near plane would have clipped away the
+     * long, so the car-scale 1.6 m near plane would have clipped away the
      * bonnet, the mirrors and most of the dashboard. */
     this.camera = new THREE.PerspectiveCamera(66, 16 / 9, 0.12, 42000);
     this.scene.add(this.camera);

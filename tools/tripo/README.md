@@ -1,10 +1,10 @@
 # Tripo3D asset pipeline
 
 Development-side utility that generates the optional 3D assets for
-**Alpha Aircraft Race 3D** and files them under `/Assets/3d/`.
+**Alpha Sky Car Race 3D** and files them under `/Assets/3d/`.
 
-The game **does not need this step**. Every airframe, prop, gate, cloud and
-terrain surface it ships with is generated procedurally in the browser at
+The game **does not need this step**. Every car body, prop, gate, cloud, road
+deck and terrain surface has a version generated procedurally in the browser at
 runtime. This pipeline exists so higher-fidelity sculpted models can be dropped
 in without touching game code: if `Assets/3d/manifest.json` lists an asset with
 `"status": "ready"`, the game loads that GLB; if it does not, the procedural
@@ -85,8 +85,8 @@ missing.
 
 ```json
 {
-  "id": "vector",           // aircraft id from js/config.js, or any prop name
-  "category": "aircraft",   // → /Assets/3d/aircraft/
+  "id": "omega",            // car id from js/config.js, or any prop name
+  "category": "vehicles",   // → /Assets/3d/vehicles/
   "priority": "critical",   // critical assets are loaded during boot; optional ones lazily
   "prompt": "…",
   "targetTriangles": 20000,
@@ -95,10 +95,12 @@ missing.
 }
 ```
 
-Aircraft ids must match `AIRCRAFT[].id` in `js/config.js`. When a matching model
-is registered, the game fits it to that airframe's canonical frame (nose along
-local −Z, scaled to the design length) and keeps the procedural afterburners,
-engine trails and effect shells attached, so gameplay behaviour is unchanged.
+Car ids must match `CARS[].id` in `js/config.js`. When a matching model is
+registered, the game fits it to that car's canonical frame (nose along local
+−Z, scaled to the design length, wheels on the deck) and keeps the procedural
+exhaust flames, tyre smoke and effect shells attached, so gameplay behaviour is
+unchanged. The four cars the game ships with are already registered this way —
+see `Assets/3d/manifest.json`.
 
 ---
 
@@ -111,8 +113,8 @@ engine trails and effect shells attached, so gameplay behaviour is unchanged.
   "generatedAt": "…",
   "assets": [
     {
-      "id": "vector", "category": "aircraft", "priority": "critical",
-      "status": "ready", "file": "Assets/3d/aircraft/vector.glb",
+      "id": "omega", "category": "vehicles", "priority": "critical",
+      "status": "ready", "file": "Assets/3d/vehicles/omega.glb",
       "lods": [{ "level": 0, "ratio": 1, "file": "…" }],
       "bytes": 1234567, "triangles": 18420,
       "compression": "draco", "optimised": true
@@ -121,7 +123,8 @@ engine trails and effect shells attached, so gameplay behaviour is unchanged.
 }
 ```
 
-An empty `assets` array is the shipped default.
+The four shipped cars are listed there; anything this pipeline generates is
+appended to the same array.
 
 ---
 

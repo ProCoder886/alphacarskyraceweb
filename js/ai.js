@@ -120,9 +120,9 @@ export class AIRacer {
     this.health = this.maxHealth;
 
     // Path-space state.
-    /* Which way along the route this aircraft is flying. Racers are always +1
+    /* Which way along the route this car is flying. Racers are always +1
      * — a race has a direction. A hostile can set it to -1 and fly the route
-     * BACKWARDS, which is the whole mechanism behind the U-turn: an aircraft
+     * BACKWARDS, which is the whole mechanism behind the U-turn: a car
      * that can only ever increase its distance-along can overshoot the player
      * and then never see them again. */
     this.pathDir = 1;
@@ -168,7 +168,7 @@ export class AIRacer {
     this._sample = {};
     this.distanceToPlayer = 0;
     this.visible = true;
-    /* How far off the route centre line this aircraft may sit, and how far away
+    /* How far off the route centre line this car may sit, and how far away
      * it is still worth drawing. Both are overridden by the combat subclass:
      * a racer belongs in the corridor and is only ever a few hundred metres
      * from it, while a hostile in open airspace belongs kilometres away and
@@ -176,8 +176,8 @@ export class AIRacer {
      * "derive it from the corridor", which is what a racer wants. */
     this.offsetCap = null;
     this.drawRange = 1600;
-    /* Set false by the combat director when this aircraft is over the mesh
-     * budget for the frame. The aircraft still flies, shoots and paints on the
+    /* Set false by the combat director when this car is over the mesh
+     * budget for the frame. The car still flies, shoots and paints on the
      * radar; it is simply not worth six draw calls at this distance. */
     this.drawAllowed = true;
   }
@@ -228,9 +228,9 @@ export class AIRacer {
     let tv = this.rideHeight;
 
     /* Station keeping. A racer has none — it flies the corridor. A combat
-     * aircraft has a slot several kilometres off the centre line, and holding
+     * car has a slot several kilometres off the centre line, and holding
      * it is the whole reason a formation is a formation: without this the
-     * corridor clamp at the bottom of this method pulls a squadron spread over
+     * corridor clamp at the bottom of this method pulls a pack spread over
      * eight kilometres back onto the racing line within a second of spawning,
      * and the spread might as well not exist. */
     const station = this._station?.(dt, player);
@@ -296,7 +296,7 @@ export class AIRacer {
         const side = Math.sign((player.pathOffsetLateral ?? 0) || 1);
         tl = lerp(tl, -side * radius * 0.45, 0.35 * this.aggression);
       }
-      // Keep clear of the player's aircraft at close quarters (unless aggressive).
+      // Keep clear of the player's car at close quarters (unless aggressive).
       const sep = this.position3.distanceTo(player.position);
       if (sep < 14) {
         const avoid = lerp(1.0, 0.25, this.aggression);
@@ -319,7 +319,7 @@ export class AIRacer {
     }
 
     /* Clamp. A racer is held inside the corridor with a small margin; an
-     * aircraft with its own `offsetCap` — a hostile in open airspace — is held
+     * car with its own `offsetCap` — a hostile in open airspace — is held
      * inside that instead, because there is no corridor to respect in a fight. */
     const maxOff = this.offsetCap ?? radius * WORLD.deckFraction * 0.94;
     tl = clamp(tl, -maxOff, maxOff);
@@ -327,7 +327,7 @@ export class AIRacer {
     if (!this.freeVertical) tv = this.rideHeight;
     // Backstop. This class is subclassed from another module, so an archetype
     // arriving without a field it reads would otherwise turn into a NaN target
-    // — and a NaN here does not throw, it silently teleports the aircraft to
+    // — and a NaN here does not throw, it silently teleports the car to
     // coordinates that fail every comparison it is ever tested against.
     this.targetLateral = Number.isFinite(tl) ? tl : 0;
     this.targetVertical = Number.isFinite(tv) ? tv : 0;
@@ -560,7 +560,7 @@ export class AIRacer {
 }
 
 /* ===========================================================================
- * TRAFFIC — civilian / cargo / drone aircraft sharing the airspace
+ * TRAFFIC — civilian / cargo / drone car sharing the airspace
  * ======================================================================== */
 
 /**

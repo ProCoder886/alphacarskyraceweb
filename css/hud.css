@@ -1,7 +1,7 @@
 /* ===========================================================================
-   ALPHA AIRCRAFT RACE 3D — hud.css
-   Flight HUD: position, compass, timers, speed/altitude arcs, checkpoint
-   marker, radar, powers, hull, objectives, notifications.
+   ALPHA SKY CAR RACE 3D — hud.css
+   Race HUD: position, compass, timers, speed/drop arcs, checkpoint
+   marker, radar, powers, chassis, objectives, notifications.
    Everything scales from --hud-scale so it stays readable on every aspect.
    ======================================================================== */
 
@@ -17,7 +17,7 @@
 .hud.active { opacity: 1; }
 .hud.hidden-hud { opacity: 0 !important; }
 
-.hud-label { font-size: 0.62em; letter-spacing: 0.26em; color: rgba(220, 240, 255, 0.62); text-transform: uppercase; }
+.hud-label { font-size: 0.62em; letter-spacing: 0.26em; color: rgba(255, 224, 220, 0.62); text-transform: uppercase; }
 
 /* ---------------------------------------------------------------------------
  * HUD GEOMETRY — the lanes every block lives inside
@@ -26,8 +26,8 @@
  * one was sized by what looked right on its own. On a wide desktop that is
  * fine; at 1280, and especially in landscape on a phone where the whole frame
  * is 844x390, the blocks grew into each other — the score block under the
- * compass tape, the control legend across the airspeed gauge, the radar inside
- * the flight stick's own drag area.
+ * compass tape, the control legend across the speed gauge, the radar inside
+ * the steering wheel's own drag area.
  *
  * These four values fix that by construction rather than by nudging:
  *
@@ -44,7 +44,7 @@
   --hud-gap: 16px;
   --hud-keepout: calc(min(23vw, 230px) + var(--hud-gap) + 6px);
   --hud-corner: calc(50vw - var(--hud-keepout));
-  /* Vertical: the airspeed and altitude gauges are centred and 300px tall, so
+  /* Vertical: the speed and drop gauges are centred and 300px tall, so
      anything anchored to the top has to stop short of where they begin. */
   --hud-top-max: calc(50vh - 150px - var(--hud-gap) - max(14px, env(safe-area-inset-top)));
 }
@@ -57,51 +57,51 @@
   max-width: var(--hud-corner);
   /* And capped in HEIGHT, which is the half that was missing: the width cap
      keeps the block out of the compass, but the legend opening below it made
-     the whole column tall enough to run down over the airspeed gauge. The cap
+     the whole column tall enough to run down over the speed gauge. The cap
      is on the column, not on the legend — the legend is only the last thing in
      it — and the legend scrolls inside whatever is left. */
   max-height: var(--hud-top-max);
   display: flex; flex-direction: column; align-items: flex-start;
 }
 .hud-tl > .hud-controls { min-height: 0; flex: 0 1 auto; }
-.hud-position { border-bottom: 1px solid rgba(200, 230, 255, 0.24); padding-bottom: 5px; min-width: 132px; }
+.hud-position { border-bottom: 1px solid rgba(255, 214, 210, 0.24); padding-bottom: 5px; min-width: 132px; }
 .hud-position-value { display: flex; align-items: baseline; gap: 7px; margin-top: 2px; }
 .hud-position-value span { font-family: var(--font-num); font-size: 2.5em; line-height: 0.95; font-weight: 300; color: #fff; }
-.hud-position-value em { font-style: normal; font-size: 0.86em; color: rgba(220, 240, 255, 0.55); font-family: var(--font-num); }
+.hud-position-value em { font-style: normal; font-size: 0.86em; color: rgba(255, 224, 220, 0.55); font-family: var(--font-num); }
 
 .hud-score-block { margin-top: 10px; display: flex; align-items: baseline; gap: 10px; }
-.hud-score { font-family: var(--font-num); font-size: 1.05em; color: #eafdff; letter-spacing: 0.04em; }
+.hud-score { font-family: var(--font-num); font-size: 1.05em; color: #fff0ee; letter-spacing: 0.04em; }
 .hud-combo { font-family: var(--font-num); font-size: 0.82em; color: var(--amber); letter-spacing: 0.08em; transition: transform var(--t-fast) var(--ease); }
 .hud-combo.bump { transform: scale(1.28); }
 .hud-combo.hot { color: var(--orange); text-shadow: 0 0 12px rgba(255, 122, 42, 0.85); }
 
 .hud-run-stats { margin-top: 7px; display: flex; gap: 14px; }
 .hud-run-stats span { display: flex; flex-direction: column; }
-.hud-run-stats i { font-style: normal; font-size: 0.54em; letter-spacing: 0.2em; color: rgba(200, 230, 255, 0.45); }
-.hud-run-stats b { font-family: var(--font-num); font-size: 0.80em; font-weight: 400; color: #cfeaff; }
+.hud-run-stats i { font-style: normal; font-size: 0.54em; letter-spacing: 0.2em; color: rgba(255, 214, 210, 0.45); }
+.hud-run-stats b { font-family: var(--font-num); font-size: 0.80em; font-weight: 400; color: #ffd0cf; }
 
 /* ---------------------------------------------------------------------------
  * CONTROL LEGEND
- * Three colour-coded boxes — flight (green), combat (red), system (blue) —
+ * Three colour-coded boxes — drive (red), combat (amber), system (steel) —
  * rather than one long strip, so the group you want is found by colour before
- * a single key cap is read. Sized to be legible at a glance in flight.
+ * a single key cap is read. Sized to be legible at a glance at speed.
  * ------------------------------------------------------------------------ */
 .hud-controls {
   /* Green, to match the dial that opens it. The per-group tones inside stay —
-     FLIGHT green, COMBAT red, SYSTEM blue — so the frame says which panel this
+     DRIVE red, COMBAT amber, SYSTEM steel — so the frame says which panel this
      is and the groups inside say which control is which. */
   margin-top: 8px; padding: 7px; border-radius: 8px;
-  border: 1px solid rgba(93, 255, 156, 0.32);
-  background: linear-gradient(180deg, rgba(8, 26, 18, 0.42), rgba(4, 12, 10, 0.30));
-  box-shadow: 0 0 16px rgba(93, 255, 156, 0.10) inset;
+  border: 1px solid rgba(255, 195, 61, 0.32);
+  background: linear-gradient(180deg, rgba(26, 22, 8, 0.42), rgba(12, 6, 4, 0.30));
+  box-shadow: 0 0 16px rgba(255, 195, 61, 0.10) inset;
   display: flex; flex-wrap: wrap; align-items: flex-start;
-  /* Sized so FLIGHT takes a row of its own and COMBAT + SYSTEM share the next
-     one. Two rows keeps the block clear of the airspeed readout below it,
+  /* Sized so DRIVE takes a row of its own and COMBAT + SYSTEM share the next
+     one. Two rows keeps the block clear of the speed readout below it,
      which a three-row stack ran straight into. */
   gap: 7px; max-width: 100%;
   /* Capped to the space above the gauges and scrolled if it needs more. The
      legend is a reference panel with nineteen controls in it: left to grow it
-     runs straight down over the airspeed readout, which is an instrument. A
+     runs straight down over the speed readout, which is an instrument. A
      panel you scroll beats an instrument you cannot read. */
   max-height: var(--hud-top-max);
   overflow-y: auto; overscroll-behavior: contain;
@@ -115,11 +115,11 @@
  * weapons / objective block — because both of those panels are REFERENCE, not
  * instruments: useful for the first few runs and then permanently in the way of
  * the thing you are actually looking at, which is the sky in front of the
- * aircraft. Both start closed on every device, and the dial is a target big
- * enough to hit with a thumb mid-flight.
+ * car. Both start closed on every device, and the dial is a target big
+ * enough to hit with a thumb mid-corner.
  * ------------------------------------------------------------------------ */
 .panel-dial {
-  --tone: #5dff9c;
+  --tone: #ffd95d;
   position: relative; display: inline-flex; flex-direction: column;
   align-items: center; justify-content: center; gap: 1px;
   width: 3.15rem; height: 3.15rem; padding: 0;
@@ -129,8 +129,8 @@
   pointer-events: auto;
   border: 2px solid color-mix(in srgb, var(--tone) 62%, transparent);
   background: radial-gradient(circle at 50% 34%,
-    color-mix(in srgb, var(--tone) 22%, rgba(5, 12, 22, 0.86)),
-    rgba(4, 10, 20, 0.88) 72%);
+    color-mix(in srgb, var(--tone) 22%, rgba(22, 5, 6, 0.86)),
+    rgba(5, 2, 3, 0.88) 72%);
   color: var(--tone);
   box-shadow:
     0 0 16px color-mix(in srgb, var(--tone) 26%, transparent),
@@ -138,8 +138,13 @@
   backdrop-filter: blur(4px);
   transition: transform var(--t-fast), border-color var(--t-fast), box-shadow var(--t-fast);
 }
-.panel-dial.tone-green { --tone: #5dff9c; }
-.panel-dial.tone-blue  { --tone: #56c8ff; }
+/* Three tones and no more: the team red for driving, amber for the weapons,
+   and a warm steel for everything that is neither. */
+.panel-dial.tone-red   { --tone: #ff4d5a; }
+.panel-dial.tone-amber { --tone: #ffab2e; }
+.panel-dial.tone-steel { --tone: #c8b2b2; }
+.panel-dial.tone-green { --tone: #ff4d5a; }
+.panel-dial.tone-blue  { --tone: #ffab2e; }
 .panel-dial:hover { transform: scale(1.06); border-color: var(--tone); }
 .panel-dial:active { transform: scale(0.96); }
 .panel-dial:focus-visible { outline: 2px solid var(--tone); outline-offset: 3px; }
@@ -158,25 +163,27 @@
 
 /* Closed is the default state: the body carries the class from the first
    frame, so neither panel ever flashes on before the preference is read. */
-body.panel-flight-off .hud-controls { display: none; }
+body.panel-drive-off .hud-controls { display: none; }
 body.panel-combat-off .hud-combat,
 body.panel-combat-off .objective-card { display: none !important; }
 /* Hiding the whole HUD hides the dials too — there would be nothing to open. */
 body.hud-hidden .panel-dial { display: none !important; }
 
 .ctl-group {
-  --tone: rgba(120, 230, 255, 0.9);
+  --tone: rgba(255, 140, 120, 0.9);
   padding: 3px 6px 4px; border-radius: 6px;
   border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
   background: linear-gradient(180deg,
-    color-mix(in srgb, var(--tone) 11%, rgba(5, 12, 22, 0.80)),
-    rgba(4, 10, 20, 0.62));
+    color-mix(in srgb, var(--tone) 11%, rgba(22, 5, 6, 0.80)),
+    rgba(5, 2, 3, 0.62));
   backdrop-filter: blur(3px);
   box-shadow: 0 0 14px color-mix(in srgb, var(--tone) 16%, transparent) inset;
 }
-.ctl-group.tone-green { --tone: #5dff9c; }
-.ctl-group.tone-red   { --tone: #ff6472; }
-.ctl-group.tone-blue  { --tone: #56c8ff; }
+.ctl-group.tone-red   { --tone: #ff4d5a; }
+.ctl-group.tone-amber { --tone: #ffab2e; }
+.ctl-group.tone-steel { --tone: #c8b2b2; }
+.ctl-group.tone-green { --tone: #ff4d5a; }
+.ctl-group.tone-blue  { --tone: #ffab2e; }
 
 .ctl-group-name {
   font-size: 0.44rem; font-weight: 700; letter-spacing: 0.24em;
@@ -193,9 +200,9 @@ body.hud-hidden .panel-dial { display: none !important; }
 .ctl svg { width: 1.25rem; height: 1.25rem; color: var(--tone); flex: none; }
 .ctl-key {
   font-family: var(--font-num); font-size: 0.62rem; line-height: 1; font-weight: 700;
-  padding: 3px 5px; border-radius: 3px; color: #f2fbff;
+  padding: 3px 5px; border-radius: 3px; color: #fff3f2;
   border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent);
-  background: rgba(8, 20, 34, 0.9);
+  background: rgba(34, 8, 9, 0.9);
   box-shadow: 0 1px 0 color-mix(in srgb, var(--tone) 30%, transparent) inset;
 }
 .ctl-name {
@@ -216,10 +223,10 @@ body.hud-hidden .panel-dial { display: none !important; }
 .hud-compass { position: absolute; top: max(14px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); width: min(46%, 460px); }
 .compass-strip { position: relative; height: 22px; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 16%, #000 84%, transparent); }
 .compass-tape { position: absolute; top: 0; left: 0; height: 100%; display: flex; align-items: flex-end; will-change: transform; }
-.ctick { position: relative; flex: 0 0 auto; width: 22px; height: 7px; border-left: 1px solid rgba(210, 235, 255, 0.42); }
-.ctick.major { height: 13px; border-left-color: rgba(230, 250, 255, 0.85); }
-.ctick .clabel { position: absolute; top: -13px; left: 50%; transform: translateX(-50%); font-size: 0.62em; letter-spacing: 0.14em; color: #eafdff; }
-.compass-heading { margin: 3px auto 0; width: 62px; padding: 2px 0; text-align: center; border: 1px solid rgba(210, 235, 255, 0.6); border-radius: 2px; background: rgba(4, 10, 16, 0.5); font-family: var(--font-num); font-size: 0.86em; color: #fff; }
+.ctick { position: relative; flex: 0 0 auto; width: 22px; height: 7px; border-left: 1px solid rgba(255, 211, 210, 0.42); }
+.ctick.major { height: 13px; border-left-color: rgba(255, 232, 230, 0.85); }
+.ctick .clabel { position: absolute; top: -13px; left: 50%; transform: translateX(-50%); font-size: 0.62em; letter-spacing: 0.14em; color: #fff0ee; }
+.compass-heading { margin: 3px auto 0; width: 62px; padding: 2px 0; text-align: center; border: 1px solid rgba(255, 211, 210, 0.6); border-radius: 2px; background: rgba(16, 4, 4, 0.5); font-family: var(--font-num); font-size: 0.86em; color: #fff; }
 
 /* ══════════════════════ TOP RIGHT — timers ═══════════════════════════ */
 .hud-tr {
@@ -229,11 +236,11 @@ body.hud-hidden .panel-dial { display: none !important; }
   text-align: right; z-index: 3; max-width: min(30vw, 22rem);
   display: flex; flex-direction: column; align-items: flex-end;
 }
-.hud-laptime .hud-label { color: rgba(220, 240, 255, 0.55); }
+.hud-laptime .hud-label { color: rgba(255, 224, 220, 0.55); }
 .hud-timer-value { font-family: var(--font-num); font-size: 1.85em; font-weight: 300; color: #fff; line-height: 1.05; margin-top: 2px; }
 .hud-timer-value.urgent { color: var(--red); animation: warnFlash 0.7s ease-in-out infinite; }
-.hud-panel-small { margin-top: 10px; min-width: 208px; border: 1px solid rgba(200, 230, 255, 0.16); border-radius: 3px; background: rgba(6, 12, 19, 0.62); overflow: hidden; }
-.hud-panel-small .row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 5px 10px; font-size: 0.64em; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(215, 235, 255, 0.7); border-bottom: 1px solid rgba(200, 230, 255, 0.10); }
+.hud-panel-small { margin-top: 10px; min-width: 208px; border: 1px solid rgba(255, 214, 210, 0.16); border-radius: 3px; background: rgba(7, 3, 4, 0.62); overflow: hidden; }
+.hud-panel-small .row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 5px 10px; font-size: 0.64em; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(255, 215, 216, 0.7); border-bottom: 1px solid rgba(255, 214, 210, 0.10); }
 .hud-panel-small .row:last-child { border-bottom: none; }
 .hud-panel-small b { font-family: var(--font-num); font-size: 1.12em; letter-spacing: 0.02em; }
 
@@ -244,8 +251,8 @@ body.hud-hidden .panel-dial { display: none !important; }
 .hud-brief {
   display: none; margin-top: 8px; min-width: 208px; max-width: 17rem;
   text-align: left; padding: 5px 8px 6px; border-radius: 4px;
-  border: 1px solid rgba(120, 230, 255, 0.18);
-  background: linear-gradient(180deg, rgba(6, 16, 28, 0.62), rgba(4, 10, 20, 0.44));
+  border: 1px solid rgba(255, 140, 120, 0.18);
+  background: linear-gradient(180deg, rgba(28, 6, 7, 0.62), rgba(5, 2, 3, 0.44));
   opacity: 0.78; transition: opacity 160ms linear;
 }
 .hud-brief.active { display: block; }
@@ -258,7 +265,7 @@ body.hud-hidden .panel-dial { display: none !important; }
 .hud-brief ul { list-style: none; margin: 0; padding: 0; }
 .hud-brief li {
   position: relative; padding-left: 8px; font-size: 0.5em; line-height: 1.42;
-  color: rgba(210, 234, 255, 0.72);
+  color: rgba(255, 210, 210, 0.72);
 }
 .hud-brief li::before { content: "›"; position: absolute; left: 0; opacity: 0.55; }
 body.touch-mode .hud-brief { display: none !important; }
@@ -272,12 +279,12 @@ body.touch-mode .hud-brief { display: none !important; }
 .gauge { position: absolute; top: 50%; transform: translateY(-50%); width: 62px; height: 300px; overflow: visible; }
 .gauge-left { left: 21%; }
 .gauge-right { right: 21%; }
-.gauge-track { fill: none; stroke: rgba(210, 235, 255, 0.16); stroke-width: 1.4; }
-.gauge-fill { fill: none; stroke: rgba(230, 252, 255, 0.92); stroke-width: 2.6; stroke-linecap: round; filter: drop-shadow(0 0 5px rgba(120, 230, 255, 0.75)); transition: stroke-dashoffset 90ms linear; }
-.gauge-ticks line { stroke: rgba(210, 235, 255, 0.34); stroke-width: 1.2; }
-.gauge-ticks line.major { stroke: rgba(230, 250, 255, 0.7); stroke-width: 1.6; }
+.gauge-track { fill: none; stroke: rgba(255, 211, 210, 0.16); stroke-width: 1.4; }
+.gauge-fill { fill: none; stroke: rgba(255, 233, 230, 0.92); stroke-width: 2.6; stroke-linecap: round; filter: drop-shadow(0 0 5px rgba(255, 140, 120, 0.75)); transition: stroke-dashoffset 90ms linear; }
+.gauge-ticks line { stroke: rgba(255, 211, 210, 0.34); stroke-width: 1.2; }
+.gauge-ticks line.major { stroke: rgba(255, 232, 230, 0.7); stroke-width: 1.6; }
 
-/* Fixed width, not a minimum. `min-width` let a five-figure airspeed grow the
+/* Fixed width, not a minimum. `min-width` let a five-figure speed grow the
    box to the right and slide it under the gauge it belongs to — the one
    element it must never touch. Fixed and aligned away from the dial instead. */
 .gauge-readout {
@@ -288,58 +295,58 @@ body.touch-mode .hud-brief { display: none !important; }
 .readout-right { right: calc(21% - 92px - var(--hud-gap)); text-align: left; }
 .readout-label { font-size: 0.66em; letter-spacing: 0.28em; color: var(--lime); text-transform: uppercase; }
 .readout-value { font-family: var(--font-num); font-size: 1.75em; font-weight: 300; color: #fff; line-height: 1.05; }
-.readout-unit { font-size: 0.6em; letter-spacing: 0.2em; color: rgba(215, 235, 255, 0.55); }
+.readout-unit { font-size: 0.6em; letter-spacing: 0.2em; color: rgba(255, 215, 216, 0.55); }
 .readout-left .readout-label { color: var(--lime); }
 .readout-right .readout-label { color: var(--lime); }
 .readout-value.danger { color: var(--red); }
 
-/* Mach — sits directly under the airspeed it is derived from.
-   1 Mach = 1234.8 km/h; the ceiling is Mach 20. */
-.mach-readout {
+/* Gear — sits directly under the speed it is derived from.
+   Nine ratios, 55 km/h apart, the last one open to the 500 ceiling. */
+.gear-readout {
   margin-top: 5px; display: inline-flex; align-items: baseline; gap: 6px;
   padding: 2px 9px 3px; border-radius: 4px;
-  border: 1px solid rgba(120, 230, 255, 0.30);
-  background: linear-gradient(180deg, rgba(8, 20, 34, 0.72), rgba(6, 14, 26, 0.55));
-  box-shadow: 0 0 12px rgba(20, 120, 180, 0.18) inset;
+  border: 1px solid rgba(255, 140, 120, 0.30);
+  background: linear-gradient(180deg, rgba(34, 8, 9, 0.72), rgba(26, 6, 7, 0.55));
+  box-shadow: 0 0 12px rgba(180, 27, 20, 0.18) inset;
 }
-.mach-label { font-size: 0.52em; letter-spacing: 0.26em; color: rgba(200, 235, 255, 0.62); }
-.mach-value {
+.gear-label { font-size: 0.52em; letter-spacing: 0.26em; color: rgba(255, 214, 210, 0.62); }
+.gear-value {
   font-family: var(--font-num); font-size: 1.05em; font-weight: 400; line-height: 1;
-  color: #d8f6ff; text-shadow: 0 0 8px rgba(120, 230, 255, 0.55);
+  color: #ffdbd8; text-shadow: 0 0 8px rgba(255, 140, 120, 0.55);
 }
-/* Past Mach 15 the airframe is in the blur-saturated band; past 19 it is at
+/* Past 425 km/h the engine is on its overheat countdown; at the ceiling it is at
    the ceiling. Colour says which without the player reading the number. */
-.mach-readout.hot { border-color: rgba(255, 176, 74, 0.55); }
-.mach-readout.hot .mach-value { color: #ffce8a; text-shadow: 0 0 10px rgba(255, 160, 60, 0.7); }
-.mach-readout.max { border-color: rgba(255, 96, 96, 0.68); animation: machMax 0.9s ease-in-out infinite; }
-.mach-readout.max .mach-value { color: #ff9d9d; text-shadow: 0 0 12px rgba(255, 80, 80, 0.8); }
-@keyframes machMax { 0%, 100% { box-shadow: 0 0 12px rgba(255, 70, 70, 0.20) inset; } 50% { box-shadow: 0 0 18px rgba(255, 70, 70, 0.45) inset; } }
+.gear-readout.hot { border-color: rgba(255, 176, 74, 0.55); }
+.gear-readout.hot .gear-value { color: #ffce8a; text-shadow: 0 0 10px rgba(255, 160, 60, 0.7); }
+.gear-readout.max { border-color: rgba(255, 96, 96, 0.68); animation: gearMax 0.9s ease-in-out infinite; }
+.gear-readout.max .gear-value { color: #ff9d9d; text-shadow: 0 0 12px rgba(255, 80, 80, 0.8); }
+@keyframes gearMax { 0%, 100% { box-shadow: 0 0 12px rgba(255, 70, 70, 0.20) inset; } 50% { box-shadow: 0 0 18px rgba(255, 70, 70, 0.45) inset; } }
 
 .reticle { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 74px; height: 22px; }
-.reticle-dot { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: rgba(230, 252, 255, 0.85); box-shadow: 0 0 8px rgba(120, 230, 255, 0.9); }
-.reticle-wing { position: absolute; top: 50%; width: 22px; height: 1px; background: rgba(230, 252, 255, 0.55); }
-.reticle-wing.left { left: 0; }
-.reticle-wing.right { right: 0; }
-.reticle-wing::after { content: ""; position: absolute; bottom: 0; width: 1px; height: 5px; background: inherit; }
-.reticle-wing.left::after { right: 0; }
-.reticle-wing.right::after { left: 0; }
+.reticle-dot { position: absolute; left: 50%; top: 50%; width: 5px; height: 5px; margin: -2.5px 0 0 -2.5px; border-radius: 50%; background: rgba(255, 233, 230, 0.85); box-shadow: 0 0 8px rgba(255, 140, 120, 0.9); }
+.reticle-arm { position: absolute; top: 50%; width: 22px; height: 1px; background: rgba(255, 233, 230, 0.55); }
+.reticle-arm.left { left: 0; }
+.reticle-arm.right { right: 0; }
+.reticle-arm::after { content: ""; position: absolute; bottom: 0; width: 1px; height: 5px; background: inherit; }
+.reticle-arm.left::after { right: 0; }
+.reticle-arm.right::after { left: 0; }
 
 /* checkpoint marker projected into screen space */
 .cp-marker { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); text-align: center; opacity: 0; transition: opacity 160ms linear; }
 .cp-marker.show { opacity: 1; }
-.cp-ring { width: 46px; height: 46px; margin: 0 auto; border: 1.6px solid var(--lime); border-radius: 50%; position: relative; animation: markerPulse 1.9s ease-in-out infinite; box-shadow: 0 0 16px rgba(157, 255, 74, 0.35); }
+.cp-ring { width: 46px; height: 46px; margin: 0 auto; border: 1.6px solid var(--lime); border-radius: 50%; position: relative; animation: markerPulse 1.9s ease-in-out infinite; box-shadow: 0 0 16px rgba(255, 195, 61, 0.35); }
 .cp-ring::before, .cp-ring::after { content: ""; position: absolute; background: var(--lime); }
 .cp-ring::before { left: 50%; top: -7px; width: 1px; height: 7px; }
 .cp-ring::after { left: 50%; bottom: -7px; width: 1px; height: 7px; }
 .cp-label { margin-top: 5px; font-size: 0.58em; letter-spacing: 0.24em; color: var(--lime); text-transform: uppercase; }
-.cp-distance { font-family: var(--font-num); font-size: 0.94em; color: #eafdff; }
+.cp-distance { font-family: var(--font-num); font-size: 0.94em; color: #fff0ee; }
 .cp-offscreen { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; transition: opacity 160ms linear; }
 .cp-offscreen.show { opacity: 1; }
 .cp-offscreen::after {
   content: ""; position: absolute; left: -13px; top: -13px;
   border-left: 13px solid transparent; border-right: 13px solid transparent;
   border-bottom: 22px solid var(--lime);
-  filter: drop-shadow(0 0 8px rgba(157, 255, 74, 0.7));
+  filter: drop-shadow(0 0 8px rgba(255, 195, 61, 0.7));
 }
 
 /* ══════════════════════ BOTTOM LEFT — radar ══════════════════════════ */
@@ -347,11 +354,11 @@ body.touch-mode .hud-brief { display: none !important; }
 .radar-wrap { position: relative; width: 152px; height: 152px; }
 #radar { width: 100%; height: 100%; display: block; }
 
-.alt-tape { position: relative; width: 7px; height: 128px; border: 1px solid rgba(200, 230, 255, 0.22); border-radius: 4px; background: rgba(6, 12, 19, 0.5); overflow: hidden; }
-.alt-tape-fill { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(180deg, rgba(157, 255, 74, 0.65), rgba(57, 245, 255, 0.35)); height: 0%; transition: height 120ms linear; }
+.alt-tape { position: relative; width: 7px; height: 128px; border: 1px solid rgba(255, 214, 210, 0.22); border-radius: 4px; background: rgba(7, 3, 4, 0.5); overflow: hidden; }
+.alt-tape-fill { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(180deg, rgba(255, 195, 61, 0.65), rgba(255, 34, 51, 0.35)); height: 0%; transition: height 120ms linear; }
 .alt-tape-mark { position: absolute; left: -3px; right: -3px; height: 2px; background: #fff; box-shadow: 0 0 6px #fff; bottom: 0; transition: bottom 120ms linear; }
 
-/* ══════════════════════ BOTTOM RIGHT — powers & hull ═════════════════ */
+/* ══════════════════════ BOTTOM RIGHT — powers & chassis ═════════════════ */
 /* ---------------------------------------------------------------------------
  * CAMERA ZOOM
  * Sits above the camera chip. Same control on desktop and in mobile landscape,
@@ -361,76 +368,76 @@ body.touch-mode .hud-brief { display: none !important; }
   pointer-events: auto;
   display: flex; align-items: center; gap: 4px;
   padding: 3px; border-radius: 5px;
-  border: 1px solid rgba(120, 230, 255, 0.28);
-  background: linear-gradient(180deg, rgba(8, 20, 34, 0.78), rgba(5, 12, 22, 0.6));
+  border: 1px solid rgba(255, 140, 120, 0.28);
+  background: linear-gradient(180deg, rgba(34, 8, 9, 0.78), rgba(22, 5, 6, 0.6));
 }
 .zoom-btn {
   width: 1.55em; height: 1.55em; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
-  border: 1px solid rgba(160, 220, 255, 0.35); border-radius: 4px;
-  background: rgba(12, 30, 48, 0.85); color: #dff2ff;
+  border: 1px solid rgba(255, 164, 160, 0.35); border-radius: 4px;
+  background: rgba(48, 12, 13, 0.85); color: #ffe0df;
   font-size: 0.86em; font-weight: 700; line-height: 1; cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition: background 90ms, border-color 90ms, transform 90ms;
 }
-.zoom-btn:hover { background: rgba(24, 66, 96, 0.9); border-color: var(--accent); }
+.zoom-btn:hover { background: rgba(96, 26, 24, 0.9); border-color: var(--accent); }
 .zoom-btn:active { transform: scale(0.9); }
 .zoom-btn[disabled] { opacity: 0.32; cursor: default; }
 .zoom-value {
   font-family: var(--font-num); font-size: 0.6em; letter-spacing: 0.06em;
-  min-width: 2.6em; text-align: center; color: #cfeaff;
+  min-width: 2.6em; text-align: center; color: #ffd0cf;
 }
 body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 
 .cam-chip {
   display: flex; align-items: center; gap: 7px;
   padding: 4px 10px 4px 5px; border-radius: 3px;
-  background: rgba(6, 12, 20, 0.55); border: 1px solid rgba(120, 190, 230, 0.20);
+  background: rgba(7, 3, 4, 0.55); border: 1px solid rgba(230, 125, 120, 0.20);
   font-size: 0.62em; letter-spacing: 0.14em; text-transform: uppercase;
-  color: rgba(220, 240, 255, 0.82); pointer-events: none;
+  color: rgba(255, 224, 220, 0.82); pointer-events: none;
 }
 .cam-chip .cam-key {
   min-width: 17px; padding: 1px 0; border-radius: 2px; text-align: center;
-  background: rgba(57, 245, 255, 0.16); border: 1px solid rgba(57, 245, 255, 0.34);
+  background: rgba(255, 34, 51, 0.16); border: 1px solid rgba(255, 34, 51, 0.34);
   color: var(--accent); font-weight: 600; letter-spacing: 0;
 }
 .cam-chip.flash { animation: camFlash 620ms var(--ease) 1; }
 @keyframes camFlash {
-  0% { background: rgba(57, 245, 255, 0.30); border-color: rgba(57, 245, 255, 0.75); }
-  100% { background: rgba(6, 12, 20, 0.55); border-color: rgba(120, 190, 230, 0.20); }
+  0% { background: rgba(255, 34, 51, 0.30); border-color: rgba(255, 34, 51, 0.75); }
+  100% { background: rgba(7, 3, 4, 0.55); border-color: rgba(230, 125, 120, 0.20); }
 }
 
 .hud-br { position: absolute; bottom: max(14px, env(safe-area-inset-bottom)); right: max(18px, env(safe-area-inset-right)); display: flex; flex-direction: column; align-items: flex-end; gap: 9px; }
 .power-rack { display: flex; gap: 7px; }
 .power-cell {
   position: relative; width: 54px; padding: 7px 5px 6px;
-  border: 1px solid rgba(200, 230, 255, 0.20); border-radius: 3px;
-  background: rgba(6, 12, 19, 0.66);
+  border: 1px solid rgba(255, 214, 210, 0.20); border-radius: 3px;
+  background: rgba(7, 3, 4, 0.66);
   text-align: center; overflow: hidden;
   transition: border-color var(--t-fast), background var(--t-fast), transform var(--t-fast);
 }
-.power-cell .pk { font-family: var(--font-num); font-size: 0.56em; color: rgba(210, 240, 255, 0.5); letter-spacing: 0.08em; }
+.power-cell .pk { font-family: var(--font-num); font-size: 0.56em; color: rgba(255, 212, 210, 0.5); letter-spacing: 0.08em; }
 .power-cell .pi { display: block; margin: 2px auto; width: 22px; height: 22px; }
-.power-cell .pn { font-size: 0.54em; letter-spacing: 0.14em; color: rgba(220, 245, 255, 0.72); }
+.power-cell .pn { font-size: 0.54em; letter-spacing: 0.14em; color: rgba(255, 222, 220, 0.72); }
 .power-cell .cd { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0, 0, 0, 0.62); height: 0%; transition: height 100ms linear; }
 .power-cell .cdnum { position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--font-num); font-size: 0.86em; color: #fff; opacity: 0; }
 .power-cell.cooling .cdnum { opacity: 1; }
-.power-cell.ready { border-color: rgba(57, 245, 255, 0.6); }
+.power-cell.ready { border-color: rgba(255, 34, 51, 0.6); }
 .power-cell.ready .pi { filter: drop-shadow(0 0 6px currentColor); }
 .power-cell.just-ready { animation: readyFlash 0.6s var(--ease) 1; }
-.power-cell.active { border-color: var(--lime); background: rgba(30, 62, 24, 0.6); transform: translateY(-2px); }
+.power-cell.active { border-color: var(--lime); background: rgba(62, 49, 24, 0.6); transform: translateY(-2px); }
 .power-cell.active .pn { color: var(--lime); }
 
 .status-stack { display: flex; flex-direction: column; gap: 5px; min-width: 218px; }
 .status-row { display: flex; align-items: center; gap: 9px; }
-.status-key { font-size: 0.56em; letter-spacing: 0.2em; color: rgba(210, 240, 255, 0.55); width: 46px; text-align: right; }
-.bar { position: relative; flex: 1 1 auto; height: 7px; border: 1px solid rgba(200, 230, 255, 0.2); border-radius: 4px; background: rgba(6, 12, 19, 0.6); overflow: hidden; }
+.status-key { font-size: 0.56em; letter-spacing: 0.2em; color: rgba(255, 212, 210, 0.55); width: 46px; text-align: right; }
+.bar { position: relative; flex: 1 1 auto; height: 7px; border: 1px solid rgba(255, 214, 210, 0.2); border-radius: 4px; background: rgba(7, 3, 4, 0.6); overflow: hidden; }
 .bar-fill { height: 100%; width: 100%; border-radius: 3px; transition: width 110ms linear, background 200ms linear; }
-.bar.boost .bar-fill { background: linear-gradient(90deg, rgba(57, 245, 255, 0.55), var(--cyan)); box-shadow: 0 0 10px rgba(57, 245, 255, 0.55); }
-.bar.hull .bar-fill { background: linear-gradient(90deg, rgba(157, 255, 74, 0.6), var(--lime)); box-shadow: 0 0 10px rgba(157, 255, 74, 0.45); }
-.bar.hull.warn .bar-fill { background: linear-gradient(90deg, rgba(255, 182, 72, 0.6), var(--amber)); }
-.bar.hull.crit .bar-fill { background: linear-gradient(90deg, rgba(255, 59, 82, 0.7), var(--red)); animation: warnFlash 0.75s ease-in-out infinite; }
-.status-num { font-family: var(--font-num); font-size: 0.68em; color: #cfeaff; width: 42px; text-align: right; }
+.bar.boost .bar-fill { background: linear-gradient(90deg, rgba(255, 34, 51, 0.55), var(--ember)); box-shadow: 0 0 10px rgba(255, 34, 51, 0.55); }
+.bar.chassis .bar-fill { background: linear-gradient(90deg, rgba(255, 195, 61, 0.6), var(--lime)); box-shadow: 0 0 10px rgba(255, 195, 61, 0.45); }
+.bar.chassis.warn .bar-fill { background: linear-gradient(90deg, rgba(255, 182, 72, 0.6), var(--amber)); }
+.bar.chassis.crit .bar-fill { background: linear-gradient(90deg, rgba(255, 59, 82, 0.7), var(--red)); animation: warnFlash 0.75s ease-in-out infinite; }
+.status-num { font-family: var(--font-num); font-size: 0.68em; color: #ffd0cf; width: 42px; text-align: right; }
 
 /* ---------------------------------------------------------------------------
  * TARGET LOCK RANGE
@@ -439,29 +446,29 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
  * without opening anything.
  * ------------------------------------------------------------------------ */
 .lock-range {
-  /* Below the airframe, not on it: at the chase framing the aircraft occupies
-     the middle of the lower half, and a readout sitting on its nozzles is one
+  /* Below the chassis, not on it: at the chase framing the car occupies
+     the middle of the lower half, and a readout sitting on its tailpipes is one
      you read past rather than read. */
   position: absolute; left: 50%; top: calc(50% + 7.6rem); transform: translateX(-50%);
   display: none; align-items: baseline; gap: 5px;
   padding: 3px 10px 4px; border-radius: 999px;
-  border: 1px solid rgba(120, 230, 255, 0.28);
-  background: rgba(5, 13, 22, 0.62);
+  border: 1px solid rgba(255, 140, 120, 0.28);
+  background: rgba(22, 5, 6, 0.62);
   backdrop-filter: blur(3px);
   white-space: nowrap;
 }
 .lock-range.active { display: flex; }
-.lr-tag { font-size: 0.42rem; letter-spacing: 0.22em; color: rgba(200, 232, 255, 0.6); }
+.lr-tag { font-size: 0.42rem; letter-spacing: 0.22em; color: rgba(255, 214, 210, 0.6); }
 .lr-value {
   font-family: var(--font-num); font-size: 0.92rem; font-weight: 400; line-height: 1;
-  color: #eafdff; text-shadow: 0 0 10px rgba(120, 220, 255, 0.5);
+  color: #fff0ee; text-shadow: 0 0 10px rgba(255, 131, 120, 0.5);
 }
-.lr-unit { font-size: 0.46rem; letter-spacing: 0.12em; color: rgba(200, 232, 255, 0.55); }
+.lr-unit { font-size: 0.46rem; letter-spacing: 0.12em; color: rgba(255, 214, 210, 0.55); }
 /* Locked and reachable: green. Locked but outside the armed weapon's rated
    range: red, and the number is the reason the launch will be refused. */
-.lock-range.locked { border-color: rgba(47, 255, 138, 0.55); box-shadow: 0 0 14px rgba(47, 255, 138, 0.22); }
-.lock-range.locked .lr-value { color: #7dffbc; text-shadow: 0 0 10px rgba(47, 255, 138, 0.6); }
-.lock-range.locked .lr-tag { color: rgba(125, 255, 188, 0.75); }
+.lock-range.locked { border-color: rgba(255, 178, 46, 0.55); box-shadow: 0 0 14px rgba(255, 178, 46, 0.22); }
+.lock-range.locked .lr-value { color: #ffe37d; text-shadow: 0 0 10px rgba(255, 178, 46, 0.6); }
+.lock-range.locked .lr-tag { color: rgba(255, 227, 125, 0.75); }
 .lock-range.far { border-color: rgba(255, 90, 100, 0.55); box-shadow: 0 0 14px rgba(255, 90, 100, 0.22); }
 .lock-range.far .lr-value { color: #ff9aa2; text-shadow: 0 0 10px rgba(255, 90, 100, 0.6); }
 .lock-range.far .lr-tag { color: rgba(255, 154, 162, 0.8); }
@@ -471,19 +478,19 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 /* Blue, to match the dial that opens it — the pilot learns "blue dial, blue
    panel" once and never has to read either label again. */
 .objective-card {
-  border: 1px solid rgba(86, 200, 255, 0.34); border-radius: 3px;
-  background: linear-gradient(180deg, rgba(8, 22, 36, 0.68), rgba(5, 12, 20, 0.58));
-  box-shadow: 0 0 14px rgba(86, 200, 255, 0.10) inset;
+  border: 1px solid rgba(255, 120, 96, 0.34); border-radius: 3px;
+  background: linear-gradient(180deg, rgba(36, 8, 9, 0.68), rgba(20, 5, 6, 0.58));
+  box-shadow: 0 0 14px rgba(255, 120, 96, 0.10) inset;
   padding: 8px 12px 9px;
 }
 .obj-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .obj-tag { font-size: 0.55em; letter-spacing: 0.26em; color: var(--amber); text-transform: uppercase; }
-.obj-mode { font-size: 0.55em; letter-spacing: 0.18em; color: rgba(210, 240, 255, 0.45); text-transform: uppercase; }
-.obj-text { margin-top: 4px; font-size: 0.76em; color: #eafdff; letter-spacing: 0.03em; }
+.obj-mode { font-size: 0.55em; letter-spacing: 0.18em; color: rgba(255, 212, 210, 0.45); text-transform: uppercase; }
+.obj-text { margin-top: 4px; font-size: 0.76em; color: #fff0ee; letter-spacing: 0.03em; }
 .obj-bar { margin-top: 6px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
 .obj-bar-fill { height: 100%; width: 0%; border-radius: 2px; background: linear-gradient(90deg, rgba(255, 182, 72, 0.7), var(--amber)); transition: width 200ms var(--ease); }
-.objective-card.done { border-color: rgba(157, 255, 74, 0.5); }
-.objective-card.done .obj-bar-fill { background: linear-gradient(90deg, rgba(157, 255, 74, 0.7), var(--lime)); }
+.objective-card.done { border-color: rgba(255, 195, 61, 0.5); }
+.objective-card.done .obj-bar-fill { background: linear-gradient(90deg, rgba(255, 195, 61, 0.7), var(--lime)); }
 
 /* ══════════════════════ FEEDS & OVERLAYS ════════════════════════════ */
 /* Sits below the top-right stack (timers + mode briefing) rather than over it. */
@@ -491,8 +498,8 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 .notif {
   padding: 6px 13px; border-radius: 2px;
   border-right: 2px solid var(--accent);
-  background: linear-gradient(90deg, transparent, rgba(6, 14, 22, 0.85));
-  font-size: 0.72em; letter-spacing: 0.14em; text-transform: uppercase; color: #eafdff;
+  background: linear-gradient(90deg, transparent, rgba(22, 6, 7, 0.85));
+  font-size: 0.72em; letter-spacing: 0.14em; text-transform: uppercase; color: #fff0ee;
   animation: notifIn 200ms var(--ease) both;
   white-space: nowrap;
 }
@@ -503,7 +510,7 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 .notif.warn { border-right-color: var(--amber); color: #ffe6b0; }
 .notif.leaving { animation: notifOut 200ms var(--ease) both; }
 
-/* Missile verdicts. Every heavy resolves to exactly one of these, and it has to
+/* Rocket verdicts. Every heavy resolves to exactly one of these, and it has to
  * be readable in the half-second you can spare for it mid-fight — so unlike the
  * other notifications these get the full colour, not just a border tint. */
 .notif.verdict {
@@ -512,8 +519,8 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 }
 .notif.verdict.good {
   color: var(--lime);
-  background: linear-gradient(90deg, transparent, rgba(20, 70, 30, 0.9));
-  text-shadow: 0 0 12px rgba(120, 255, 140, 0.55);
+  background: linear-gradient(90deg, transparent, rgba(70, 56, 20, 0.9));
+  text-shadow: 0 0 12px rgba(255, 217, 120, 0.55);
 }
 .notif.verdict.bad {
   color: var(--red);
@@ -535,10 +542,10 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 .countdown {
   position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%);
   font-size: 5.6em; font-weight: 200; letter-spacing: 0.14em; color: #fff;
-  text-shadow: 0 0 40px rgba(57, 245, 255, 0.75); opacity: 0;
+  text-shadow: 0 0 40px rgba(255, 34, 51, 0.75); opacity: 0;
 }
 .countdown.tick { animation: countPop 0.95s var(--ease) both; }
-.countdown.go { color: var(--lime); text-shadow: 0 0 50px rgba(157, 255, 74, 0.9); }
+.countdown.go { color: var(--lime); text-shadow: 0 0 50px rgba(255, 195, 61, 0.9); }
 
 .warn-strip {
   position: absolute; left: 50%; top: 62%; transform: translateX(-50%);
@@ -584,7 +591,7 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 
 /* ---------------------------------------------------------------------------
  * ENGINE OVERHEAT
- * Above the redline the airframe is on a countdown, so this sits higher than
+ * Above the redline the chassis is on a countdown, so this sits higher than
  * the collision warning and carries its own remaining-heat bar. Both can be
  * on screen at once — being about to hit a tower does not cool the engine.
  * ------------------------------------------------------------------------ */
@@ -610,11 +617,11 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 /* Cooling: the same strip, calmed down, so the pilot can watch the budget
    come back instead of guessing when it is safe to push again. */
 .overheat-strip.cooling {
-  border-color: rgba(120, 200, 255, 0.5); color: #a8dcff;
-  background: linear-gradient(180deg, rgba(8, 30, 48, 0.8), rgba(4, 16, 28, 0.7));
+  border-color: rgba(255, 124, 120, 0.5); color: #ffaba8;
+  background: linear-gradient(180deg, rgba(48, 9, 8, 0.8), rgba(28, 4, 5, 0.7));
   box-shadow: none; text-shadow: none;
 }
-.overheat-strip.cooling .heat-bar b { background: linear-gradient(90deg, #4ad6ff, #9fe8ff); }
+.overheat-strip.cooling .heat-bar b { background: linear-gradient(90deg, #ff5a4a, #ffa79f); }
 .overheat-strip.lvl1 { animation: hazPulse 0.5s ease-in-out infinite; }
 .overheat-strip.lvl2 {
   color: #fff1e2; border-color: #ff5a1e;
@@ -653,9 +660,9 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 /* ═══════════════════ LANDSCAPE ON A PHONE — its own layout ════════════════
  * A phone in landscape is around 844x390. That is a third of the vertical
  * room a laptop has, and the desktop arrangement does not shrink into it — it
- * collapses: the score block ends up under the compass tape, the airspeed
- * readout under the radar, and the radar itself inside the flight stick's own
- * drag area, where every attempt to read it flies the aircraft.
+ * collapses: the score block ends up under the compass tape, the speed
+ * readout under the radar, and the radar itself inside the steering wheel's own
+ * drag area, where every attempt to read it flies the car.
  *
  * So this is a different arrangement rather than a smaller one.
  *
@@ -679,7 +686,7 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
   /* The corner columns get a quarter of the height rather than the formula
      built around gauges that are no longer drawn here, and they CLIP: the cap
      alone does not stop a flex child overflowing it, which is how the controls
-     dial ended up sitting on the airspeed readout. */
+     dial ended up sitting on the speed readout. */
   .hud { --hud-top-max: 26vh; }
   .hud-tl, .hud-tr { overflow: hidden; }
 
@@ -707,7 +714,7 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 }
 
 /* At the narrowest landscape phones — 740 logical pixels and below — the
- * bottom-right cluster (five power cells, the boost and hull bars, the status
+ * bottom-right cluster (five power cells, the boost and chassis bars, the status
  * stack) is simply too wide for the band it shares with the weapons dial. The
  * dial cannot move any further left without landing on the radar, so this is
  * the cluster that gives: smaller cells and a tighter stack, which costs a few
@@ -721,7 +728,7 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 
 body.touch-mode .stick-zone {
   /* Was 42% x 62% — nearly a quarter of the frame, and it reached up over the
-     radar, the panel dials and the airspeed readout. It only ever needs to
+     radar, the panel dials and the speed readout. It only ever needs to
      hold the thumb's arc around a 128px base, and it is a FIXED width so the
      things placed beside it can clear it by a fixed number at every viewport
      rather than at some of them. */
@@ -737,8 +744,8 @@ body.touch-mode .stick-zone {
     position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
     margin: 0; z-index: 40;
     width: max-content; max-width: min(92vw, 620px); max-height: 78vh;
-    background: linear-gradient(180deg, rgba(8, 26, 18, 0.95), rgba(4, 12, 10, 0.92));
-    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.62), 0 0 16px rgba(93, 255, 156, 0.10) inset;
+    background: linear-gradient(180deg, rgba(26, 22, 8, 0.95), rgba(12, 6, 4, 0.92));
+    box-shadow: 0 18px 60px rgba(0, 0, 0, 0.62), 0 0 16px rgba(255, 195, 61, 0.10) inset;
     opacity: 1; pointer-events: auto;
   }
 }
@@ -749,7 +756,7 @@ body.touch-mode .stick-zone {
 
 .target-layer { position: absolute; inset: 0; pointer-events: none; }
 
-/* One hostile: corner brackets, a hull pip and its live speed in both units. */
+/* One hostile: corner brackets, a chassis pip and its live speed in both units. */
 .tgt {
   position: absolute; transform: translate(-50%, -50%);
   width: 4.2rem; height: 4.2rem; margin: 0;
@@ -765,30 +772,30 @@ body.touch-mode .stick-zone {
 .tgt { color: rgba(255, 120, 120, 0.72); }
 .tgt.tracking { color: #ffc24a; }
 /* A solid lock is unmistakably green and unmistakably locked. */
-.tgt.locked { color: #2fff8a; animation: lockPulse 0.55s ease-in-out infinite; }
+.tgt.locked { color: #ffd02f; animation: lockPulse 0.55s ease-in-out infinite; }
 .tgt.locked i { border-width: 2px; box-shadow: 0 0 8px currentColor; }
 @keyframes lockPulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(0.90); } }
 
 .tgt-info {
   position: absolute; left: 50%; top: calc(100% + 3px); transform: translateX(-50%);
   text-align: center; white-space: nowrap; font-family: var(--font-num);
-  font-size: 0.44rem; line-height: 1.25; color: #e7f6ff;
+  font-size: 0.44rem; line-height: 1.25; color: #ffe8e7;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
-.tgt-info .mach { color: #9fe8ff; }
+.tgt-info .gear { color: #ffa79f; }
 .tgt-info .kmh { opacity: 0.72; }
-.tgt-hull {
+.tgt-chassis {
   position: absolute; left: 50%; top: -8px; transform: translateX(-50%);
   width: 3rem; height: 2.5px; border-radius: 2px; background: rgba(255, 255, 255, 0.16);
   overflow: hidden;
 }
-.tgt-hull b { display: block; height: 100%; background: currentColor; }
+.tgt-chassis b { display: block; height: 100%; background: currentColor; }
 /* The lock legend rides with the locked box so "TARGET LOCKED" is where you
    are already looking, not in a corner. */
 .tgt-lock-label {
   position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%);
-  font-size: 0.44rem; letter-spacing: 0.16em; font-weight: 700; color: #2fff8a;
-  text-shadow: 0 0 8px rgba(47, 255, 138, 0.8); white-space: nowrap;
+  font-size: 0.44rem; letter-spacing: 0.16em; font-weight: 700; color: #ffd02f;
+  text-shadow: 0 0 8px rgba(255, 178, 46, 0.8); white-space: nowrap;
 }
 
 /* The callsign rides above the bracket, opposite the lock legend, so a wave of
@@ -800,17 +807,17 @@ body.touch-mode .stick-zone {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
 }
 
-/* --- rounds in flight ---------------------------------------------------
- * The gap between a launched missile and what it is chasing, printed over the
- * missile itself. Ungated by depth: a round 12 km out is exactly when the
+/* --- rounds in the air ---------------------------------------------------
+ * The gap between a launched rocket and what it is chasing, printed over the
+ * rocket itself. Ungated by depth: a round 12 km out is exactly when the
  * number matters most. */
 .msl-tag {
   position: absolute; transform: translate(-50%, -50%);
   font-family: var(--font-num); font-size: 0.46rem; letter-spacing: 0.08em;
   padding: 1px 5px; border-radius: 999px; white-space: nowrap;
-  border: 1px solid rgba(120, 230, 255, 0.45);
-  background: rgba(4, 12, 22, 0.72);
-  color: #cdf1ff; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+  border: 1px solid rgba(255, 140, 120, 0.45);
+  background: rgba(22, 4, 5, 0.72);
+  color: #ffd1cd; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
 }
 /* Terminal phase — the round is about to resolve into a hit or a miss. */
 .msl-tag.near {
@@ -826,14 +833,14 @@ body.touch-mode .stick-zone {
 .hud-hide-btn {
   display: inline-flex; align-items: center; gap: 5px; margin-bottom: 8px;
   padding: 3px 8px; border-radius: 999px; cursor: pointer;
-  border: 1px solid rgba(120, 230, 255, 0.3);
-  background: rgba(6, 14, 24, 0.66);
-  color: rgba(210, 238, 255, 0.8);
+  border: 1px solid rgba(255, 140, 120, 0.3);
+  background: rgba(24, 6, 7, 0.66);
+  color: rgba(255, 212, 210, 0.8);
   font: inherit; font-size: 0.48em; letter-spacing: 0.16em; font-weight: 700;
   transition: border-color var(--t-fast), color var(--t-fast), background var(--t-fast);
 }
 .hud-hide-btn svg { width: 0.95em; height: 0.95em; flex: none; }
-.hud-hide-btn:hover { border-color: var(--accent); color: #eafdff; }
+.hud-hide-btn:hover { border-color: var(--accent); color: #fff0ee; }
 .hud-hide-btn[aria-pressed="true"] { border-color: rgba(255, 182, 72, 0.6); color: var(--amber); }
 
 body.hud-hidden .hud-controls,
@@ -846,15 +853,15 @@ body.hud-hidden .hud-combat,
 body.hud-hidden .objective-card,
 body.hud-hidden .hud-run-stats,
 body.hud-hidden #mobile-controls { display: none !important; }
-/* Flight instruments, the verdict feed and the way back all survive. */
+/* Driving instruments, the verdict feed and the way back all survive. */
 
 /* --- weapon / lock status block ---------------------------------------- */
 .hud-combat {
   display: none; gap: 8px; align-items: center; margin: 0 auto 6px;
   width: max-content; padding: 5px 10px; border-radius: 6px;
-  border: 1px solid rgba(86, 200, 255, 0.38);
-  background: linear-gradient(180deg, rgba(8, 22, 36, 0.76), rgba(4, 10, 20, 0.56));
-  box-shadow: 0 0 16px rgba(86, 200, 255, 0.12) inset;
+  border: 1px solid rgba(255, 120, 96, 0.38);
+  background: linear-gradient(180deg, rgba(36, 8, 9, 0.76), rgba(5, 2, 3, 0.56));
+  box-shadow: 0 0 16px rgba(255, 120, 96, 0.12) inset;
   backdrop-filter: blur(4px);
 }
 .hud-combat.active { display: flex; }
@@ -868,10 +875,10 @@ body.hud-hidden #mobile-controls { display: none !important; }
   background: transparent;
 }
 .lock-strip.tracking .lock-icon { border-color: #ffc24a; }
-.lock-strip.locked .lock-icon { border-color: #2fff8a; box-shadow: 0 0 9px rgba(47, 255, 138, 0.75); }
-.lock-strip.locked .lock-icon::after { background: #2fff8a; }
-.lock-text { font-size: 0.5rem; letter-spacing: 0.16em; color: rgba(220, 240, 255, 0.7); }
-.lock-strip.locked .lock-text { color: #2fff8a; font-weight: 700; }
+.lock-strip.locked .lock-icon { border-color: #ffd02f; box-shadow: 0 0 9px rgba(255, 178, 46, 0.75); }
+.lock-strip.locked .lock-icon::after { background: #ffd02f; }
+.lock-text { font-size: 0.5rem; letter-spacing: 0.16em; color: rgba(255, 224, 220, 0.7); }
+.lock-strip.locked .lock-text { color: #ffd02f; font-weight: 700; }
 .lock-strip.tracking .lock-text { color: #ffc24a; }
 /* Locked, but the armed round cannot reach it. Said before the trigger, not
    after — the launch would be refused. */
@@ -879,16 +886,16 @@ body.hud-hidden #mobile-controls { display: none !important; }
 .lock-strip.outofrange .lock-icon::after { background: transparent; }
 .lock-strip.outofrange .lock-text { color: #ff9aa2; font-weight: 700; }
 
-.weapon-strip { display: flex; align-items: center; gap: 6px; padding-left: 8px; border-left: 1px solid rgba(120, 230, 255, 0.16); }
-.wpn-name { font-size: 0.5rem; letter-spacing: 0.14em; color: #dff2ff; }
+.weapon-strip { display: flex; align-items: center; gap: 6px; padding-left: 8px; border-left: 1px solid rgba(255, 140, 120, 0.16); }
+.wpn-name { font-size: 0.5rem; letter-spacing: 0.14em; color: #ffe0df; }
 .wpn-ammo {
   font-family: var(--font-num); font-size: 0.55rem; letter-spacing: 0.1em;
-  color: var(--lime); text-shadow: 0 0 8px rgba(157, 255, 74, 0.55);
+  color: var(--lime); text-shadow: 0 0 8px rgba(255, 195, 61, 0.55);
 }
 
 /* Guns. No per-weapon keys — the belt cycles on NUM 8 — so the rack shows what
    is loaded and lights the one that is up. */
-.gun-rack { display: flex; gap: 3px; padding-left: 8px; border-left: 1px solid rgba(120, 230, 255, 0.16); }
+.gun-rack { display: flex; gap: 3px; padding-left: 8px; border-left: 1px solid rgba(255, 140, 120, 0.16); }
 .gun-slot {
   display: flex; align-items: center; gap: 4px;
   padding: 4px 6px; border-radius: 3px;
@@ -910,7 +917,7 @@ body.hud-hidden #mobile-controls { display: none !important; }
 
 /* The four heavy weapons and their keys, with the armed one lit. Sits beside
    the lock strip so selecting and firing never needs a menu. */
-.wpn-rack { display: flex; gap: 3px; padding-left: 8px; border-left: 1px solid rgba(120, 230, 255, 0.16); }
+.wpn-rack { display: flex; gap: 3px; padding-left: 8px; border-left: 1px solid rgba(255, 140, 120, 0.16); }
 .wpn-slot {
   display: flex; flex-direction: column; align-items: center; gap: 2px;
   min-width: 2.2rem; padding: 3px 4px; border-radius: 3px;
@@ -929,12 +936,12 @@ body.hud-hidden #mobile-controls { display: none !important; }
 .wpn-slot.armed .wn { color: #ffd7a8; }
 .wpn-slot.armed .wk { color: #fff; border-color: #ff9a4a; }
 .wpn-reload { width: 3.2rem; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
-.wpn-reload i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #4ad6ff, #9dff6a); }
+.wpn-reload i { display: block; height: 100%; width: 0%; background: linear-gradient(90deg, #ff5a4a, #ffc76a); }
 
-.combat-tally { display: flex; gap: 10px; padding-left: 8px; border-left: 1px solid rgba(120, 230, 255, 0.16); }
+.combat-tally { display: flex; gap: 10px; padding-left: 8px; border-left: 1px solid rgba(255, 140, 120, 0.16); }
 .combat-tally span { display: flex; flex-direction: column; align-items: center; }
-.combat-tally i { font-style: normal; font-size: 0.4rem; letter-spacing: 0.16em; color: rgba(200, 230, 255, 0.45); }
-.combat-tally b { font-family: var(--font-num); font-size: 0.72rem; font-weight: 400; color: #cfeaff; }
+.combat-tally i { font-style: normal; font-size: 0.4rem; letter-spacing: 0.16em; color: rgba(255, 214, 210, 0.45); }
+.combat-tally b { font-family: var(--font-num); font-size: 0.72rem; font-weight: 400; color: #ffd0cf; }
 
 @media (max-height: 460px) {
   .hud-combat { padding: 3px 7px; gap: 6px; }
@@ -969,13 +976,13 @@ body.hud-hidden #mobile-controls { display: none !important; }
   width: 7px; height: 7px; border-radius: 50%;
   border: 1px solid rgba(255, 214, 150, 0.45); background: transparent;
 }
-.story-pips i.done { background: rgba(157, 255, 74, 0.85); border-color: rgba(157, 255, 74, 0.9); }
+.story-pips i.done { background: rgba(255, 195, 61, 0.85); border-color: rgba(255, 195, 61, 0.9); }
 .story-pips i.live { background: var(--amber); border-color: var(--amber); box-shadow: 0 0 8px rgba(255, 182, 72, 0.8); }
 
 .obj-hint {
   display: none; margin-top: 5px; padding-top: 5px;
-  border-top: 1px dashed rgba(200, 230, 255, 0.18);
-  font-size: 0.6em; line-height: 1.35; color: rgba(200, 232, 255, 0.62);
+  border-top: 1px dashed rgba(255, 214, 210, 0.18);
+  font-size: 0.6em; line-height: 1.35; color: rgba(255, 214, 210, 0.62);
 }
 .obj-hint.show { display: block; }
 
@@ -1021,13 +1028,65 @@ body.combat-mode { --tc-drop: 1.9rem; }
 }
 .hc-hold[hidden] { display: none; }
 /* Cleared the field: nothing left to shoot at. */
-.hostile-count.clear { border-color: rgba(157, 255, 74, 0.5); }
-.hostile-count.clear .hc-dot { background: var(--lime); box-shadow: 0 0 8px rgba(157, 255, 74, 0.9); }
-.hostile-count.clear .hc-value { color: #d8ffc0; text-shadow: 0 0 10px rgba(157, 255, 74, 0.45); }
-.hostile-count.clear .hc-label { color: rgba(200, 255, 170, 0.7); }
+.hostile-count.clear { border-color: rgba(255, 195, 61, 0.5); }
+.hostile-count.clear .hc-dot { background: var(--lime); box-shadow: 0 0 8px rgba(255, 195, 61, 0.9); }
+.hostile-count.clear .hc-value { color: #ffe8bc; text-shadow: 0 0 10px rgba(255, 195, 61, 0.45); }
+.hostile-count.clear .hc-label { color: rgba(255, 223, 170, 0.7); }
 /* Holding fire: amber, and pulsing, because it is a clock running down. */
 .hostile-count.hold { border-color: rgba(255, 182, 72, 0.6); }
 .hostile-count.hold .hc-dot { background: var(--amber); box-shadow: 0 0 8px rgba(255, 182, 72, 0.9); animation: warnFlash 1s ease-in-out infinite; }
 .hostile-count.hold .hc-value { color: #ffe6b8; text-shadow: 0 0 10px rgba(255, 182, 72, 0.5); }
 .hostile-count.hold .hc-label { color: rgba(255, 220, 170, 0.72); }
 body.hud-hidden .hostile-count { display: none !important; }
+
+/* ===========================================================================
+   THE CAR INSTRUMENTS
+   ------------------------------------------------------------------------
+   Three readouts the car HUD had no use for: the rev bar under the speed,
+   the lateral-load number under the drop, and the drift timer in the run
+   stats. Each one is deliberately small — they are confirmation of something
+   the car is already telling you through the camera, not the primary read.
+   ======================================================================== */
+
+/* Rev bar. Fills between gear changes and flashes at the top of each one, so
+   a full-throttle run reads as a sequence of shifts rather than one long ramp.
+   It goes red past the shift point, which is the only place in this interface
+   where red means "stop" rather than "this is the accent colour". */
+.rev-bar {
+  width: calc(74px * var(--hud-scale)); height: 4px; margin: 5px auto 0;
+  border-radius: 2px; background: rgba(255, 255, 255, 0.10);
+  border: 1px solid var(--line); overflow: hidden;
+}
+.rev-bar > i {
+  display: block; height: 100%; width: 0%;
+  background: linear-gradient(90deg, var(--amber), var(--red-hot));
+  box-shadow: 0 0 8px rgba(255, 34, 51, 0.6);
+  transition: width 60ms linear;
+}
+.rev-bar.shift > i { background: var(--red-hot); box-shadow: 0 0 14px rgba(255, 34, 51, 0.95); }
+
+/* Lateral load. Amber once the tyres are working, red once they are past it. */
+.grip-readout {
+  margin-top: 6px; display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 2px 8px; border-radius: 3px;
+  border: 1px solid var(--line);
+  background: rgba(7, 3, 4, 0.55);
+}
+.grip-label { font-family: var(--font-display); font-size: 0.52rem; letter-spacing: 0.22em; color: var(--text-faint); }
+.grip-value { font-family: var(--font-num); font-size: 0.86rem; color: var(--text); }
+.grip-unit { font-size: 0.52rem; color: var(--text-faint); }
+.grip-readout.load { border-color: rgba(255, 182, 72, 0.55); }
+.grip-readout.load .grip-value { color: var(--amber); }
+.grip-readout.slip { border-color: rgba(255, 34, 51, 0.75); animation: gripFlash 0.5s ease-in-out infinite; }
+.grip-readout.slip .grip-value { color: var(--red-hot); }
+@keyframes gripFlash {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 34, 51, 0.0); }
+  50%      { box-shadow: 0 0 14px 0 rgba(255, 34, 51, 0.45); }
+}
+
+/* Airborne. The whole speed block lifts and glows while the car is off the
+   deck, because air time is scored and you need to know it is running. */
+.hud.airborne .readout-left .readout-value {
+  color: var(--amber);
+  text-shadow: 0 0 18px rgba(255, 182, 72, 0.6);
+}

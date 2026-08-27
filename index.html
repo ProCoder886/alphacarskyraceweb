@@ -3,13 +3,23 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-<meta name="theme-color" content="#05080d" />
-<meta name="description" content="Alpha Aircraft Race 3D — a procedurally generated high-speed aerial racing game running entirely in the browser." />
+<meta name="theme-color" content="#050203" />
+<meta name="description" content="Alpha Sky Car Race 3D — a procedurally generated rollercoaster car racing game, suspended in the sky, running entirely in the browser." />
 <meta name="color-scheme" content="dark" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-<title>ALPHA AIRCRAFT RACE 3D</title>
+<title>ALPHA SKY CAR RACE 3D</title>
+
+<!-- The interface type. Chakra Petch is the display face — squared-off,
+     technical, the lettering a race team paints on a transporter; Rajdhani
+     reads long-form at small sizes; Share Tech Mono is the instrument face and
+     is tabular, so a speed climbing through 300 does not make the digits
+     shuffle sideways. All three carry real fallback stacks, so the interface
+     degrades to a system face rather than to nothing. -->
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" />
 
 <link rel="stylesheet" href="css/main.css" />
 <link rel="stylesheet" href="css/animations.css" />
@@ -17,7 +27,7 @@
 <link rel="stylesheet" href="css/hud.css" />
 <link rel="stylesheet" href="css/mobile.css" />
 
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='12' fill='%23070b12'/><path d='M32 8 L38 30 L58 36 L38 38 L34 56 L30 38 L6 36 L26 30 Z' fill='%2339f5ff'/></svg>" />
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='12' fill='%230a0405'/><path d='M6 40 h52 v5 h-52 z' fill='%23ff2233'/><path d='M13 36 l6-9 h26 l6 9 z' fill='%23ff4d4d'/><circle cx='20' cy='40' r='4.5' fill='%23f3e6e6'/><circle cx='44' cy='40' r='4.5' fill='%23f3e6e6'/></svg>" />
 
 <script type="importmap">
 {
@@ -31,7 +41,7 @@
 <!-- Both reference panels start closed. The classes are on the markup rather
      than only applied by script, so the legend and the weapons block never
      flash on for a frame before the saved preference is read. -->
-<body class="app-booting panel-flight-off panel-combat-off">
+<body class="app-booting panel-drive-off panel-combat-off">
 
 <!-- ═══════════════════════════════ RENDER SURFACE ═══════════════════════ -->
 <div id="viewport">
@@ -47,17 +57,22 @@
   </div>
   <div class="load-inner">
     <div class="load-mark" aria-hidden="true">
-      <svg viewBox="0 0 220 120" class="load-jet">
-        <path class="jet-body" d="M110 8 L124 62 L188 82 L124 88 L116 116 L110 96 L104 116 L96 88 L32 82 L96 62 Z" />
-        <path class="jet-glow" d="M104 96 L110 118 L116 96 Z" />
+      <svg viewBox="0 0 220 120" class="load-car">
+        <!-- The deck, its rails, and a car on it. -->
+        <path class="car-glow" d="M6 92 h208 v4 H6 z" />
+        <path class="car-body" d="M18 88 h184 l-10 -6 H28 z" />
+        <path class="car-body" d="M62 82 l14 -20 h68 l16 20 z" />
+        <path class="car-body" d="M84 62 l10 -12 h32 l12 12 z" />
+        <circle class="car-glow" cx="80" cy="88" r="7" />
+        <circle class="car-glow" cx="146" cy="88" r="7" />
       </svg>
     </div>
-    <h1 class="load-title">ALPHA<span>AIRCRAFT RACE</span><em>3D</em></h1>
-    <div class="load-venue" id="load-venue">Preparing flight systems</div>
+    <h1 class="load-title">ALPHA<span>SKY CAR RACE</span><em>3D</em></h1>
+    <div class="load-venue" id="load-venue">Preparing the grid</div>
     <div class="load-bar-wrap">
       <div class="load-bar"><div class="load-bar-fill" id="load-bar-fill"></div></div>
       <div class="load-bar-meta">
-        <span id="load-stage">Booting flight systems</span>
+        <span id="load-stage">Booting drive systems</span>
         <span id="load-percent">0%</span>
       </div>
     </div>
@@ -84,7 +99,7 @@
   <div class="menu-topbar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true"></div>
-      <div class="brand-text">ALPHA <b>AIRCRAFT RACE</b> <em>3D</em></div>
+      <div class="brand-text">ALPHA <b>SKY CAR RACE</b> <em>3D</em></div>
     </div>
     <div class="topbar-right">
       <div class="credit-chip" title="Credits earned">
@@ -105,7 +120,7 @@
     <div class="loadout" id="loadout-summary"></div>
     <button class="btn btn-launch" id="btn-launch" type="button">
       <span class="launch-label">LAUNCH</span>
-      <span class="launch-sub" id="launch-sub">Endless Flight · Elite · Random</span>
+      <span class="launch-sub" id="launch-sub">Endless Sky Run · Hard · Green Valley</span>
     </button>
   </div>
 </section>
@@ -142,7 +157,7 @@
       </div>
     </div>
     <footer class="brief-foot">
-      <button class="btn btn-ghost" id="brief-back" type="button">Back to hangar</button>
+      <button class="btn btn-ghost" id="brief-back" type="button">Back to garage</button>
       <button class="btn btn-primary btn-launch" id="brief-launch" type="button">
         <span class="launch-label">LAUNCH MISSION</span>
         <span class="launch-sub" id="brief-sub"></span>
@@ -167,15 +182,16 @@
     <div class="hud-run-stats">
       <span><i>DIST</i><b id="hud-distance">0.00 km</b></span>
       <span><i>CP</i><b id="hud-checkpoints">0</b></span>
+      <span><i>DRIFT</i><b id="hud-drift">0.0s</b></span>
     </div>
     <!-- The full control legend. Hidden by default on every device — it is a
          reference, not an instrument, and it was covering a third of the sky.
          The dial beside it is the way back. -->
-    <button class="panel-dial tone-green" id="dial-flight" type="button"
+    <button class="panel-dial tone-red" id="dial-drive" type="button"
             aria-expanded="false" aria-controls="hud-controls"
             title="Show or hide the full control legend">
       <svg class="dial-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
-      <span class="dial-label">CONTROLS</span>
+      <span class="dial-label">DRIVE</span>
     </button>
     <div class="hud-controls" id="hud-controls" aria-hidden="true"></div>
   </div>
@@ -226,10 +242,15 @@
       <div class="readout-label">SPD</div>
       <div class="readout-value" id="hud-speed">0</div>
       <div class="readout-unit">km/h</div>
-      <div class="mach-readout" id="hud-mach-block">
-        <span class="mach-label">MACH</span>
-        <b class="mach-value" id="hud-mach">0.0</b>
+      <!-- Gear and revs, under the speed. The gear is derived from road
+           speed rather than from a gearbox model, so it is a cue rather than a
+           mechanism — but it is the cue that tells you, without reading a
+           number, that the car is still pulling. -->
+      <div class="gear-readout" id="hud-gear-block">
+        <span class="gear-label">GEAR</span>
+        <b class="gear-value" id="hud-gear">1</b>
       </div>
+      <div class="rev-bar" id="rev-bar" aria-hidden="true"><i id="rev-fill"></i></div>
     </div>
 
     <svg class="gauge gauge-right" viewBox="0 0 120 300" aria-hidden="true">
@@ -238,21 +259,28 @@
       <g id="alt-ticks" class="gauge-ticks"></g>
     </svg>
     <div class="gauge-readout readout-right">
-      <div class="readout-label">ALT</div>
+      <div class="readout-label">DROP</div>
       <div class="readout-value" id="hud-altitude">0</div>
-      <div class="readout-unit">m</div>
+      <div class="readout-unit">m to ground</div>
+      <!-- Lateral load and drift state: the two numbers that tell you whether
+           the tyres are still doing what you asked. -->
+      <div class="grip-readout" id="grip-block">
+        <span class="grip-label">LAT</span>
+        <b class="grip-value" id="hud-grip">0.0</b>
+        <span class="grip-unit">g</span>
+      </div>
     </div>
 
     <div class="reticle" aria-hidden="true">
       <span class="reticle-dot"></span>
-      <span class="reticle-wing left"></span>
-      <span class="reticle-wing right"></span>
+      <span class="reticle-arm left"></span>
+      <span class="reticle-arm right"></span>
     </div>
 
     <div class="cp-marker" id="cp-marker" aria-hidden="true">
       <div class="cp-ring"></div>
       <div class="cp-label" id="cp-label">CHECKPOINT</div>
-      <div class="cp-distance" id="cp-distance">0.0 KM</div>
+      <div class="cp-distance" id="cp-distance">0 M</div>
     </div>
     <div class="cp-offscreen" id="cp-offscreen" aria-hidden="true"></div>
     <!-- Target lock range, on its own under the reticle. The weapon panel can
@@ -293,13 +321,13 @@
     <div class="power-rack" id="power-rack"></div>
     <div class="status-stack">
       <div class="status-row">
-        <span class="status-key">BOOST</span>
+        <span class="status-key">NITRO</span>
         <div class="bar boost"><div class="bar-fill" id="boost-fill"></div></div>
       </div>
       <div class="status-row">
-        <span class="status-key">HULL</span>
-        <div class="bar hull"><div class="bar-fill" id="hull-fill"></div></div>
-        <b class="status-num" id="hull-pct">100%</b>
+        <span class="status-key">CHASSIS</span>
+        <div class="bar chassis"><div class="bar-fill" id="chassis-fill"></div></div>
+        <b class="status-num" id="chassis-pct">100%</b>
       </div>
     </div>
   </div>
@@ -308,7 +336,7 @@
   <div class="hud-bc">
     <!-- Same deal as the control legend: the weapon and objective block is
          closed by default and this dial opens it. -->
-    <button class="panel-dial tone-blue" id="dial-combat" type="button"
+    <button class="panel-dial tone-amber" id="dial-combat" type="button"
             aria-expanded="false" aria-controls="hud-combat"
             title="Show or hide the weapons and objective panel">
       <svg class="dial-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
@@ -321,14 +349,14 @@
         <span class="lock-text" id="lock-text">NO TARGET</span>
       </div>
       <div class="weapon-strip">
-        <span class="wpn-name" id="wpn-name">MISSILE</span>
+        <span class="wpn-name" id="wpn-name">SEEKER ROCKET</span>
         <span class="wpn-ammo" title="Unlimited ammunition">∞ AMMO</span>
         <div class="wpn-reload"><i id="wpn-reload-fill"></i></div>
       </div>
       <!-- Guns: left mouse fires, NUM 8 steps through the belt. -->
       <div class="gun-rack" id="gun-rack" title="Left mouse fires · NUM 8 changes gun"></div>
-      <!-- Missiles: right mouse launches, NUM 9 steps through them. -->
-      <div class="wpn-rack" id="wpn-rack" title="Right mouse launches · NUM 9 changes missile"></div>
+      <!-- Rockets: right mouse launches, NUM 9 steps through them. -->
+      <div class="wpn-rack" id="wpn-rack" title="Right mouse launches · NUM 9 changes rocket"></div>
       <div class="combat-tally">
         <span><i>WAVE</i><b id="cbt-wave">1</b></span>
         <span><i>KILLS</i><b id="cbt-kills">0</b></span>
@@ -375,15 +403,15 @@
 <div id="mobile-controls" class="mobile-controls" aria-hidden="true">
   <div class="stick-zone" id="stick-zone">
     <div class="stick-base" id="stick-base"><div class="stick-knob" id="stick-knob"></div></div>
-    <div class="stick-hint">TURN</div>
+    <div class="stick-hint">STEER</div>
   </div>
-  <!-- Manual bank, directly above the stick and outside its drag zone so a
-       press on an arrow is never read as a stick input. -->
+  <!-- Manual drift lean, directly above the wheel and outside its drag zone
+       so a press on an arrow is never read as a steering input. -->
   <div class="touch-roll" id="touch-roll">
-    <button class="tbtn tbtn-roll" data-touch="rollLeft" type="button" aria-label="Roll left">
+    <button class="tbtn tbtn-roll" data-touch="leanLeft" type="button" aria-label="Lean left">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12a7 7 0 1 0-2.4 5.3"/><path d="M4.6 7.4v4.4h4.4"/></svg>
     </button>
-    <button class="tbtn tbtn-roll" data-touch="rollRight" type="button" aria-label="Roll right">
+    <button class="tbtn tbtn-roll" data-touch="leanRight" type="button" aria-label="Lean right">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12a7 7 0 1 1 2.4 5.3"/><path d="M19.4 7.4v4.4H15"/></svg>
     </button>
   </div>
@@ -399,8 +427,8 @@
           <span class="arm-label">GUNS</span>
           <span class="arm-name" id="touch-gun-name">—</span>
         </button>
-        <button class="tbtn tbtn-arm" data-touch="cycleWeapon" id="touch-arm-msl" type="button" aria-label="Toggle missiles">
-          <span class="arm-label">MSL</span>
+        <button class="tbtn tbtn-arm" data-touch="cycleWeapon" id="touch-arm-msl" type="button" aria-label="Toggle rockets">
+          <span class="arm-label">RKT</span>
           <span class="arm-name" id="touch-msl-name">—</span>
         </button>
       </div>
@@ -408,14 +436,19 @@
         <button class="tbtn tbtn-fire tbtn-fire-gun" data-touch="gun" type="button" aria-label="Fire guns">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="7.5"/><path d="M12 1.5v5M12 17.5v5M1.5 12h5M17.5 12h5"/></svg>
         </button>
-        <button class="tbtn tbtn-fire tbtn-fire-msl" data-touch="heavy" type="button" aria-label="Launch missile">
+        <button class="tbtn tbtn-fire tbtn-fire-msl" data-touch="heavy" type="button" aria-label="Launch rocket">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2.2c2.6 2.7 3.9 6 3.9 9.6L12 21l-3.9-9.2c0-3.6 1.3-6.9 3.9-9.6z"/><path d="M8.1 13.4 5 16.6l1.4 3.1M15.9 13.4 19 16.6l-1.4 3.1"/></svg>
         </button>
       </div>
     </div>
+    <!-- Two pedals and a handbrake, in the order a right thumb reaches them.
+         The throttle is the biggest target on the screen because it is the one
+         control that is held for the entire run. -->
     <div class="touch-primary">
-      <button class="tbtn tbtn-brake" data-touch="brake" type="button">BRK</button>
-      <button class="tbtn tbtn-boost" data-touch="boost" type="button">BOOST</button>
+      <button class="tbtn tbtn-hand" data-touch="handbrake" type="button">HAND</button>
+      <button class="tbtn tbtn-brake" data-touch="brake" type="button">BRAKE</button>
+      <button class="tbtn tbtn-boost" data-touch="boost" type="button">NITRO</button>
+      <button class="tbtn tbtn-throttle" data-touch="throttle" type="button">GO</button>
     </div>
   </div>
   <div class="touch-topright">
@@ -478,7 +511,7 @@
   <div class="orient-inner">
     <div class="orient-icon" aria-hidden="true">▭</div>
     <h3>ROTATE YOUR DEVICE</h3>
-    <p>Alpha Aircraft Race 3D is played in landscape. Turn your device sideways to continue.</p>
+    <p>Alpha Sky Car Race 3D is played in landscape. Turn your device sideways to continue.</p>
     <button class="btn btn-primary" id="orient-fullscreen" type="button">Enter fullscreen</button>
   </div>
 </div>
@@ -489,7 +522,7 @@
 
 <noscript>
   <div class="noscript-note">
-    <h2>ALPHA AIRCRAFT RACE 3D</h2>
+    <h2>ALPHA SKY CAR RACE 3D</h2>
     <p>This game requires JavaScript and WebGL. Please enable JavaScript to play.</p>
   </div>
 </noscript>

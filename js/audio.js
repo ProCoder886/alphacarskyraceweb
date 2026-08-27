@@ -1,12 +1,13 @@
 /**
- * ALPHA CARS RACE 3D — audio.js
+ * ALPHA SKY CAR RACE 3D — audio.js
  * ---------------------------------------------------------------------------
  * Every sound in the game is synthesised at runtime with the Web Audio API:
  * no audio files to download, no decode stalls, and the engine note can be
- * driven continuously by the flight model instead of crossfading samples.
+ * driven continuously by the car's own gear and grip model instead of
+ * crossfading samples.
  *
  *   AudioSystem  — context, buses, settings, lifecycle
- *   EngineSynth  — continuous turbine + reheat, driven by speed/throttle/boost
+ *   EngineSynth  — turbocharged V8, driven by revs/throttle/boost/grip
  *   AmbienceSynth— wind, rain, snow hiss, cavern tone
  *   SFXKit       — one-shot UI and gameplay sounds
  *   MusicEngine  — generative adaptive score
@@ -27,8 +28,9 @@ const NOTE = (semitonesFromA4) => 440 * Math.pow(2, semitonesFromA4 / 12);
  * Haas widener.
  *
  * Everything in this engine is synthesised mono, and mono broadband noise sits
- * as a point in the centre of the head — which is exactly why the jet read as
- * small. Delaying one channel by a few milliseconds and rolling its top off
+ * as a point in the centre of the head, which is what makes an engine built
+ * that way read as small. Delaying one channel by a few milliseconds and
+ * rolling its top off
  * slightly makes the same signal occupy the full stereo field without any
  * comb-filtering you can hear, and it is the single biggest difference on
  * headphones. `bass` is fed straight through: low frequencies carry no useful
@@ -53,31 +55,30 @@ function widener(ctx, dest, delayMs = 11, tilt = 4200) {
 }
 
 /**
- * A military turbofan, not an engine block.
+ * The engine.
  *
- * The distinguishing sound of a fighter is a stack of *inharmonic* blade-
- * passing tones from the fan and compressor sitting on top of an enormous
- * broadband core roar — not the buzzy sawtooth of a piston engine, which is
- * what this used to be and why it read as a car. Seven layers:
+ * A turbocharged V8, and it is built the way one actually sounds rather than
+ * the way a jet does. That is not a cosmetic difference — the two are opposite
+ * in every layer that matters:
  *
- *   fan      — blade-passing partials at non-integer multiples of N1, swept
- *              through a resonant bandpass. This is the "whine".
- *   buzzsaw  — a detuned pair that beats against the fan once N1 is high,
- *              giving the shimmering edge a real intake has at speed.
- *   core     — band-passed noise: combustion and the exhaust column, the body
- *              of the sound and most of its level.
- *   rumble   — the low band of that column, kept centred and pushed hard. This
- *              is the chest-hit, and it is what makes it read as military
- *              rather than as an airliner going over.
- *   sub      — a pure tone well below the blade-passing fundamental, so the
- *              weight survives on headphones and small speakers.
- *   hiss     — high-passed noise, the tearing edge of the exhaust plume.
- *   reheat   — sub-bass rumble with an unstable amplitude, plus a mid-band
- *              roar. Afterburners are not smooth, and the wobble is the tell.
+ *   HARMONIC, NOT INHARMONIC. A piston engine's note is a firing frequency and
+ *   its integer harmonics. The old turbofan stack was deliberately detuned off
+ *   the harmonic series, because a real fan's blade-passing tones do not line
+ *   up; doing that here would give a car that sounds like an organ.
  *
- * Airframe noise (the air itself) rides on top, scaled with V², so speed is
- * audible even at idle thrust. Everything but the bass is widened across the
- * stereo field; a low shelf on the way out weights the whole engine downward.
+ *   IT CYCLES. A jet's note climbs once, from idle to the ceiling, over the
+ *   whole run. A car's climbs and RESETS, eight times, and that saw-tooth is
+ *   most of what makes acceleration audible: `rpm` comes in from the gear
+ *   model rather than being derived from speed, so a shift drops the note and
+ *   the climb starts again.
+ *
+ *   IT CHOPS. The exhaust is band-passed noise amplitude-modulated at the
+ *   firing frequency, which is the hard edge on the note — the difference
+ *   between a car and a synthesiser playing a sawtooth.
+ *
+ * On top of that: turbo spool that rises with load and lags it, a wastegate
+ * chirp on lift, tyre roar and wind that both track road speed, a nitrous
+ * hiss, and a knock that appears as the engine takes damage.
  */
 class EngineSynth {
   constructor(ctx, dest, noiseBuffer) {
@@ -86,23 +87,26 @@ class EngineSynth {
     this.out.gain.value = 0;
 
     /* ---- output chain ----------------------------------------------------
-     * The jet is voiced through a low shelf before it reaches the bus, so the
-     * whole engine is weighted toward the bottom of the spectrum the way a
-     * real one is at close range. Mid and top go through the widener; the
-     * sub-bass bypasses it and stays centred. */
+     * Voiced through a low shelf before the bus, so the whole engine is
+     * weighted toward the bottom the way one is from the driver's seat. Mid
+     * and top go through the widener; the sub-bass bypasses it and stays
+     * centred, because low frequencies carry no useful localisation and
+     * splitting them just thins the bottom end. */
     this.shelf = ctx.createBiquadFilter();
     this.shelf.type = 'lowshelf';
-    this.shelf.frequency.value = 190;
-    this.shelf.gain.value = 8.5;
+    this.shelf.frequency.value = 210;
+    this.shelf.gain.value = 8.0;
     this.out.connect(this.shelf);
     this.shelf.connect(dest);
 
-    this.stereo = widener(ctx, this.out, 12, 5200);
+    this.stereo = widener(ctx, this.out, 10, 5600);
     this.centre = this.out;                     // sub-bass path, no widening
 
     this.running = false;
-    this.n1 = 0;              // spool state, 0..1 — lags the throttle
-    this.ignitionUntil = 0;
+    this.rpm = 0;             // 0..1, lags the commanded value
+    this.turbo = 0;           // spool state, lags harder still
+    this.crankUntil = 0;
+    this._lastThrottle = 0;
 
     const noiseSource = (filterType, freq, q, target = this.stereo) => {
       const src = ctx.createBufferSource();
@@ -116,84 +120,103 @@ class EngineSynth {
       return { src, filter: f, gain: g };
     };
 
-    /* ---- fan and compressor: inharmonic blade-passing tones ------------- */
-    this.fanFilter = ctx.createBiquadFilter();
-    this.fanFilter.type = 'bandpass';
-    this.fanFilter.frequency.value = 900;
-    this.fanFilter.Q.value = 1.5;
-    this.fanFilter.connect(this.stereo);
+    /* ---- the note: a harmonic stack through a moving lowpass -------------
+     * Eight partials at integer multiples of the firing frequency, falling off
+     * as 1/n^1.15, run through a lowpass that opens with load. Closing that
+     * filter off-throttle and opening it on is the whole difference between a
+     * car coasting and a car pulling. */
+    this.toneFilter = ctx.createBiquadFilter();
+    this.toneFilter.type = 'lowpass';
+    this.toneFilter.frequency.value = 700;
+    this.toneFilter.Q.value = 0.9;
+    this.toneFilter.connect(this.stereo);
 
-    // Deliberately non-integer: a turbofan's tones do not line up into a
-    // musical harmonic series, and integer multiples sound like an organ.
-    this.fan = [];
-    for (const [mult, gain, type, detune] of [
-      [1.00, 0.055, 'sine', 0],
-      [2.07, 0.042, 'sine', 6],
-      [3.19, 0.030, 'triangle', -8],
-      [4.41, 0.022, 'sine', 11],
-      [6.13, 0.014, 'sine', -14],
-      [8.90, 0.009, 'sine', 17],
-    ]) {
+    this.partials = [];
+    for (let n = 1; n <= 8; n++) {
       const o = ctx.createOscillator();
-      o.type = type; o.detune.value = detune; o.frequency.value = 120 * mult;
-      const g = ctx.createGain(); g.gain.value = gain;
-      o.connect(g); g.connect(this.fanFilter);
-      this.fan.push({ osc: o, mult, base: gain, gain: g });
+      // Sawtooth on the fundamental for body, triangles above it so the stack
+      // does not turn to fizz once eight of them are running.
+      o.type = n === 1 ? 'sawtooth' : n <= 3 ? 'triangle' : 'sine';
+      // A couple of cents of detune per partial: eight perfectly phase-locked
+      // oscillators read as one synthetic tone rather than as eight cylinders.
+      o.detune.value = (n % 2 ? 1 : -1) * (3 + n * 1.6);
+      o.frequency.value = 40 * n;
+      const g = ctx.createGain();
+      g.gain.value = 0.10 / Math.pow(n, 1.15);
+      o.connect(g); g.connect(this.toneFilter);
+      this.partials.push({ osc: o, n, base: 0.10 / Math.pow(n, 1.15), gain: g });
     }
 
-    /* ---- buzzsaw: two close tones that beat as the fan spins up --------- */
-    this.buzz = [];
-    this.buzzGain = ctx.createGain();
-    this.buzzGain.gain.value = 0;
-    this.buzzGain.connect(this.fanFilter);
-    for (const detune of [-9, 11]) {
-      const o = ctx.createOscillator();
-      o.type = 'triangle'; o.detune.value = detune; o.frequency.value = 1400;
-      o.connect(this.buzzGain);
-      this.buzz.push(o);
-    }
+    /* ---- exhaust chop ----------------------------------------------------
+     * Band-passed noise, amplitude-modulated at the firing frequency by an
+     * oscillator wired straight into the gain. This is the hard edge on the
+     * note and the one layer that is unmistakably a piston engine. */
+    this.chop = noiseSource('bandpass', 620, 1.1);
+    this.chopLfo = ctx.createOscillator();
+    this.chopLfo.type = 'sawtooth';
+    this.chopLfo.frequency.value = 40;
+    this.chopDepth = ctx.createGain();
+    this.chopDepth.gain.value = 0;
+    this.chopLfo.connect(this.chopDepth);
+    this.chopDepth.connect(this.chop.gain.gain);
 
-    /* ---- core roar, exhaust hiss, airframe ------------------------------ */
-    this.core = noiseSource('bandpass', 240, 0.55);
-    this.hiss = noiseSource('highpass', 2600, 0.7);
-    this.airframe = noiseSource('highpass', 900, 0.5);
+    /* ---- turbo -----------------------------------------------------------
+     * A pure tone climbing with boost pressure, plus the compressor's own
+     * airflow hiss under it. The whistle lags the throttle by a long way,
+     * which is the whole character of a turbo car. */
+    this.whistle = ctx.createOscillator();
+    this.whistle.type = 'sine';
+    this.whistle.frequency.value = 2200;
+    this.whistleGain = ctx.createGain();
+    this.whistleGain.gain.value = 0;
+    const wf = ctx.createBiquadFilter();
+    wf.type = 'bandpass'; wf.frequency.value = 3400; wf.Q.value = 2.2;
+    this.whistle.connect(this.whistleGain); this.whistleGain.connect(wf); wf.connect(this.stereo);
+    this.induction = noiseSource('bandpass', 1800, 1.4);
 
-    /* ---- sub-bass: the part you feel -------------------------------------
-     * Two centred layers under everything else. `rumble` is the low band of
-     * the exhaust column — the chest-hit — and `sub` is a pure tone an octave
-     * and a half below the blade-passing fundamental, which is what gives a
-     * military jet its weight on headphones where a small speaker cannot
-     * reproduce the noise floor down there at all. */
-    this.rumble = noiseSource('lowpass', 90, 1.6, this.centre);
+    /* ---- tyres and wind --------------------------------------------------
+     * Both track ROAD SPEED rather than engine load, so a car coasting at four
+     * hundred still sounds like it is doing four hundred. Tyre roar is the
+     * deck under the contact patch; wind is everything the body is pushing
+     * out of the way, and it goes with v². */
+    this.tyres = noiseSource('bandpass', 320, 0.6);
+    this.wind = noiseSource('highpass', 1100, 0.5);
+
+    /* ---- the bottom end --------------------------------------------------
+     * Two centred layers. `rumble` is the low band of the exhaust — the
+     * chest-hit — and `sub` is a tone an octave below the firing frequency,
+     * which is what gives the engine weight on headphones where a small
+     * speaker cannot reproduce the noise floor down there at all. */
+    this.rumble = noiseSource('lowpass', 95, 1.5, this.centre);
     this.sub = ctx.createOscillator();
     this.sub.type = 'sine';
-    this.sub.frequency.value = 42;
+    this.sub.frequency.value = 40;
     this.subGain = ctx.createGain();
     this.subGain.gain.value = 0;
     this.sub.connect(this.subGain); this.subGain.connect(this.centre);
 
-    /* ---- reheat: sub rumble with an unstable amplitude ------------------- */
-    this.reheat = noiseSource('lowpass', 130, 1.1, this.centre);
-    this.reheatMid = noiseSource('bandpass', 420, 0.8);
-    this.instability = ctx.createGain();
-    this.instability.gain.value = 1;
-    // Two incommensurate LFOs so the wobble never settles into a pattern.
-    this.lfoA = ctx.createOscillator(); this.lfoA.frequency.value = 7.3;
-    this.lfoB = ctx.createOscillator(); this.lfoB.frequency.value = 11.9;
+    /* ---- nitrous ---------------------------------------------------------
+     * A bottle emptying: broad hiss with an unstable amplitude, plus a low
+     * roar under it. Two incommensurate LFOs so the flutter never settles into
+     * a pattern the ear can predict. */
+    this.nitrous = noiseSource('highpass', 2400, 0.7);
+    this.nitrousLow = noiseSource('lowpass', 150, 1.0, this.centre);
+    this.lfoA = ctx.createOscillator(); this.lfoA.frequency.value = 8.7;
+    this.lfoB = ctx.createOscillator(); this.lfoB.frequency.value = 13.3;
     this.lfoAG = ctx.createGain(); this.lfoAG.gain.value = 0;
     this.lfoBG = ctx.createGain(); this.lfoBG.gain.value = 0;
-    this.lfoA.connect(this.lfoAG); this.lfoAG.connect(this.reheat.gain.gain);
-    this.lfoB.connect(this.lfoBG); this.lfoBG.connect(this.reheatMid.gain.gain);
+    this.lfoA.connect(this.lfoAG); this.lfoAG.connect(this.nitrous.gain.gain);
+    this.lfoB.connect(this.lfoBG); this.lfoBG.connect(this.nitrousLow.gain.gain);
 
-    /* ---- damage: compressor stall stutter -------------------------------- */
-    this.damageOsc = ctx.createOscillator();
-    this.damageOsc.type = 'sawtooth';
-    this.damageOsc.frequency.value = 41;
-    this.damageGain = ctx.createGain();
-    this.damageGain.gain.value = 0;
-    const df = ctx.createBiquadFilter();
-    df.type = 'lowpass'; df.frequency.value = 260;
-    this.damageOsc.connect(this.damageGain); this.damageGain.connect(df); df.connect(this.centre);
+    /* ---- damage: detonation knock ---------------------------------------- */
+    this.knockOsc = ctx.createOscillator();
+    this.knockOsc.type = 'square';
+    this.knockOsc.frequency.value = 62;
+    this.knockGain = ctx.createGain();
+    this.knockGain.gain.value = 0;
+    const kf = ctx.createBiquadFilter();
+    kf.type = 'bandpass'; kf.frequency.value = 340; kf.Q.value = 3.4;
+    this.knockOsc.connect(this.knockGain); this.knockGain.connect(kf); kf.connect(this.centre);
   }
 
   start() {
@@ -201,12 +224,14 @@ class EngineSynth {
     this.running = true;
     const t = this.ctx.currentTime;
     try {
-      for (const f of this.fan) f.osc.start(t);
-      for (const b of this.buzz) b.start(t);
-      for (const n of [this.core, this.hiss, this.airframe, this.reheat, this.reheatMid, this.rumble]) n.src.start(t);
+      for (const p of this.partials) p.osc.start(t);
+      for (const n of [this.chop, this.induction, this.tyres, this.wind,
+        this.rumble, this.nitrous, this.nitrousLow]) n.src.start(t);
+      this.chopLfo.start(t);
+      this.whistle.start(t);
       this.lfoA.start(t); this.lfoB.start(t);
       this.sub.start(t);
-      this.damageOsc.start(t);
+      this.knockOsc.start(t);
     } catch (e) { /* already started */ }
     this.out.gain.cancelScheduledValues(t);
     this.out.gain.setValueAtTime(this.out.gain.value, t);
@@ -214,27 +239,46 @@ class EngineSynth {
   }
 
   /**
-   * Cold start: the starter motor winds the fan up, the igniters light the
-   * can, and the core settles to idle. Called once when a run begins.
+   * Cold start: the starter motor cranks, the engine catches, and the idle
+   * settles. Called once when a run begins, and it is the one moment in the
+   * game where the car is quiet enough to hear itself.
    */
   ignite() {
     const t = this.ctx.currentTime;
-    this.n1 = 0;
-    this.ignitionUntil = t + 2.6;
-    // A short low thump as the fuel lights.
+    this.rpm = 0;
+    this.turbo = 0;
+    this.crankUntil = t + 1.5;
+
+    // The starter: a whirring band-passed noise that speeds up.
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.0001, t);
+    cg.gain.exponentialRampToValueAtTime(0.16, t + 0.10);
+    cg.gain.exponentialRampToValueAtTime(0.0001, t + 1.05);
+    const cs = this.ctx.createBufferSource();
+    cs.buffer = this.chop.src.buffer;
+    cs.loop = true;
+    const cf = this.ctx.createBiquadFilter();
+    cf.type = 'bandpass'; cf.Q.value = 3.2;
+    cf.frequency.setValueAtTime(240, t);
+    cf.frequency.exponentialRampToValueAtTime(560, t + 0.95);
+    cs.connect(cf); cf.connect(cg); cg.connect(this.out);
+    cs.start(t); cs.stop(t + 1.1);
+
+    // The catch: a hard low thump as the first cylinders fire, then a flare.
     const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t + 1.15);
-    g.gain.exponentialRampToValueAtTime(0.34, t + 1.22);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 2.0);
+    g.gain.setValueAtTime(0.0001, t + 0.92);
+    g.gain.exponentialRampToValueAtTime(0.46, t + 0.99);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.75);
     const src = this.ctx.createBufferSource();
-    src.buffer = this.core.src.buffer;
+    src.buffer = this.chop.src.buffer;
     src.loop = true;
     const f = this.ctx.createBiquadFilter();
     f.type = 'lowpass';
-    f.frequency.setValueAtTime(90, t + 1.15);
-    f.frequency.exponentialRampToValueAtTime(700, t + 2.0);
+    f.frequency.setValueAtTime(120, t + 0.92);
+    f.frequency.exponentialRampToValueAtTime(900, t + 1.3);
+    f.frequency.exponentialRampToValueAtTime(420, t + 1.75);
     src.connect(f); f.connect(g); g.connect(this.out);
-    src.start(t + 1.1); src.stop(t + 2.2);
+    src.start(t + 0.9); src.stop(t + 1.85);
   }
 
   stop() {
@@ -244,11 +288,14 @@ class EngineSynth {
     this.out.gain.linearRampToValueAtTime(0, t + 0.4);
   }
 
-  /** @param s {speed01, throttle, boost, turbo, accel, damage01, altitude01} */
+  /**
+   * @param s {speed01, throttle, boost, turbo, accel, damage01,
+   *           rpm, gear, drift, airborne}
+   */
   update(s) {
     const ctx = this.ctx;
     const t = ctx.currentTime;
-    const set = (param, v, k = 0.09) => param.setTargetAtTime(v, t, k);
+    const set = (param, v, k = 0.08) => param.setTargetAtTime(v, t, k);
 
     /* Every field defaults. An AudioParam handed a NaN throws, and one throw
      * inside the engine update leaves the whole synth half-written for the
@@ -256,95 +303,105 @@ class EngineSynth {
      * channel rather than taking the engine down with it. `clamp01(undefined)`
      * is NaN, not 0, which is exactly the trap this closes. */
     const spd = clamp01(s.speed01 ?? 0);
-    const boost = clamp01(s.boost ?? 0);
-    const thr = clamp01(s.throttle ?? 1);
-    /* The Turbo stage, and how hard the airframe is CHANGING speed.
-     *
-     * Turbo is its own channel rather than more `boost` because the two
-     * together are the only route to the top of the envelope, and the ear
-     * should be able to tell that both are lit — a combined run has to sound
-     * like more engine than either one alone, not like the same engine louder.
-     *
-     * `accel` is signed. Gaining speed loads the core up; shedding it — the
-     * air brake — unloads it, which is what makes F audible as well as
-     * visible. Without this the note tracked speed alone, so working up to
-     * Mach 20 and sitting at Mach 20 sounded exactly the same. */
-    const turbo = clamp01(s.turbo ?? 0);
+    const nos = clamp01(s.boost ?? 0);
+    const thr = clamp01(s.throttle ?? 0);
+    const turboPower = clamp01(s.turbo ?? 0);
     const accel = clamp(s.accel ?? 0, -1, 1);
     const gaining = Math.max(0, accel);
-    const losing = Math.max(0, -accel);
+    const drift = clamp01(s.drift ?? 0);
+    const air = clamp01(s.airborne ?? 0);
 
-    // N1 lags: a big fan takes seconds to spool, and hearing that lag is most
-    // of what separates a jet from anything with pistons.
-    const spooling = t < this.ignitionUntil;
-    const n1Target = spooling ? 0.34 : clamp01(0.30 + thr * 0.42 + spd * 0.36
-      + boost * 0.22 + turbo * 0.14 + gaining * 0.09 - losing * 0.12);
-    this.n1 += (n1Target - this.n1) * (spooling ? 0.010 : 0.030);
-    const n1 = this.n1;
+    /* Revs. The gear model hands in a 0..1 position within the current ratio,
+     * which is what makes the note reset at every shift instead of climbing
+     * once across the whole run. Falling back to speed keeps a caller that has
+     * no gear model audible rather than silent. */
+    const cranking = t < this.crankUntil;
+    const rpmTarget = cranking ? 0.10
+      : clamp01(0.14 + (s.rpm ?? spd) * 0.72 + thr * 0.16 + gaining * 0.06);
+    /* Revs rise fast and fall slower — a light flywheel picks up quicker than
+     * it slows down, and the asymmetry is audible on every lift. */
+    const rise = rpmTarget > this.rpm;
+    this.rpm += (rpmTarget - this.rpm) * (cranking ? 0.02 : rise ? 0.20 : 0.11);
+    const rpm = this.rpm;
 
-    // Blade-passing fundamental: ~95 Hz at idle to ~430 Hz at full chat.
-    const f0 = lerp(95, 430, Math.pow(n1, 1.15));
-    for (const f of this.fan) {
-      set(f.osc.frequency, f0 * f.mult, 0.12);
-      // Higher partials only appear as the fan loads up.
-      set(f.gain.gain, f.base * lerp(0.35, 1.25, n1) * (f.mult > 4 ? n1 : 1));
+    // Firing frequency: ~34 Hz at idle to ~250 Hz on the limiter.
+    const f0 = lerp(34, 250, Math.pow(rpm, 1.05));
+    for (const p of this.partials) {
+      set(p.osc.frequency, Math.min(f0 * p.n, 14000), 0.05);
+      /* Upper partials only appear under load. Off the throttle the stack
+       * collapses to its bottom three, which is exactly what a car coasting
+       * sounds like from inside it. */
+      const load = p.n <= 3 ? 1 : lerp(0.18, 1.0, thr) * lerp(0.5, 1.0, rpm);
+      set(p.gain.gain, p.base * lerp(0.55, 1.35, rpm) * load);
     }
-    set(this.fanFilter.frequency, lerp(600, 3600, Math.pow(n1, 0.8)), 0.12);
-    set(this.fanFilter.Q, lerp(1.1, 3.4, n1));
+    // The lowpass is the throttle: shut off-power, wide open on it.
+    set(this.toneFilter.frequency, lerp(420, 5200, thr * 0.72 + rpm * 0.28), 0.06);
+    set(this.toneFilter.Q, lerp(0.7, 1.8, thr));
 
-    // Buzzsaw only bites near military power.
-    const buzz = clamp01((n1 - 0.62) / 0.38);
-    for (const b of this.buzz) set(b.frequency, f0 * 5.4, 0.12);
-    set(this.buzzGain.gain, buzz * 0.030 * lerp(0.6, 1.0, thr));
+    // Exhaust chop at the firing frequency. The depth is the aggression.
+    set(this.chopLfo.frequency, f0, 0.05);
+    set(this.chop.filter.frequency, lerp(420, 1500, rpm), 0.08);
+    set(this.chop.gain.gain, lerp(0.05, 0.30, rpm) * lerp(0.55, 1.2, thr));
+    set(this.chopDepth.gain, lerp(0.03, 0.16, rpm) * lerp(0.4, 1.1, thr));
 
-    // Core roar — the body of the sound. Voiced lower and louder than a
-    // civil turbofan: the combustion band on a military engine sits well under
-    // 500 Hz and it is most of what you hear from behind.
-    set(this.core.filter.frequency, lerp(130, 620, n1), 0.12);
-    set(this.core.gain.gain, lerp(0.09, 0.52, n1) * lerp(0.75, 1.15, thr));
+    /* Turbo. Spools slowly toward load and bleeds off slowly too, so lifting
+     * mid-corner leaves the whistle hanging for a beat — which is what makes a
+     * turbo car sound like a turbo car rather than a big naturally-aspirated
+     * one. */
+    const boostTarget = clamp01(thr * 0.85 + rpm * 0.35 + nos * 0.4 - 0.12);
+    this.turbo += (boostTarget - this.turbo) * (boostTarget > this.turbo ? 0.035 : 0.055);
+    const tb = clamp01(this.turbo);
+    set(this.whistle.frequency, lerp(1500, 7200, Math.pow(tb, 0.8) * lerp(0.5, 1, rpm)), 0.09);
+    set(this.whistleGain.gain, Math.pow(tb, 1.6) * 0.055 * lerp(0.5, 1, rpm));
+    set(this.induction.filter.frequency, lerp(1200, 3600, tb));
+    set(this.induction.gain.gain, tb * 0.075 * lerp(0.6, 1.1, thr));
 
-    // Sub-bass. The rumble tracks thrust; the tone tracks the fan an octave
-    // and a half down, so it moves with the engine instead of droning.
-    set(this.rumble.filter.frequency, lerp(62, 128, n1), 0.15);
-    set(this.rumble.gain.gain, lerp(0.10, 0.44, Math.pow(n1, 0.85)) + boost * 0.42 + turbo * 0.26);
-    set(this.sub.frequency, clamp(f0 * 0.34, 26, 118), 0.14);
-    set(this.subGain.gain, lerp(0.045, 0.185, Math.pow(n1, 1.2)) + boost * 0.19 + turbo * 0.12);
-    // Exhaust tearing. Tears harder while the airframe is still gaining.
-    set(this.hiss.filter.frequency, lerp(2200, 5200, spd));
-    set(this.hiss.gain.gain, lerp(0.012, 0.095, Math.pow(spd, 1.3))
-      + boost * 0.105 + turbo * 0.06 + gaining * 0.045);
-    // Airframe: the air itself, which is loud in a fast jet even at idle.
-    set(this.airframe.filter.frequency, lerp(700, 1800, spd));
-    set(this.airframe.gain.gain, Math.pow(spd, 1.9) * 0.115);
+    /* Tyres and wind. Both cut hard while the car is off the deck — silence
+     * where road noise should be is the single strongest cue that the wheels
+     * are not touching anything, and it costs nothing. */
+    const grounded = 1 - air;
+    set(this.tyres.filter.frequency, lerp(220, 900, spd), 0.10);
+    set(this.tyres.gain.gain, (lerp(0.02, 0.19, Math.pow(spd, 1.2)) + drift * 0.14) * grounded);
+    set(this.wind.filter.frequency, lerp(900, 3200, spd));
+    set(this.wind.gain.gain, Math.pow(spd, 1.9) * 0.14);
 
-    /* Reheat: unstable by nature, and enormous. Both stages feed it and the
-     * combined figure is allowed past what either reaches alone — nitrous and
-     * Turbo together is the loudest the aircraft ever is, and it should be
-     * unmistakably that rather than a slightly hotter version of nitrous. */
-    const fire = clamp01(boost * 0.78 + turbo * 0.46);
-    set(this.reheat.gain.gain, fire * 0.86 + Math.pow(n1, 3) * 0.05);
-    set(this.reheat.filter.frequency, lerp(95, 178, fire));
-    set(this.reheatMid.gain.gain, fire * 0.40);
-    set(this.reheatMid.filter.frequency, lerp(300, 680, fire));
-    // The instability itself: a bigger plume flickers harder.
-    set(this.lfoAG.gain, fire * 0.21);
-    set(this.lfoBG.gain, fire * 0.115);
+    // The bottom end tracks the engine, not the road.
+    set(this.rumble.filter.frequency, lerp(64, 132, rpm), 0.14);
+    set(this.rumble.gain.gain, lerp(0.10, 0.42, Math.pow(rpm, 0.85)) * lerp(0.6, 1.15, thr) + nos * 0.30);
+    set(this.sub.frequency, clamp(f0 * 0.5, 24, 118), 0.12);
+    set(this.subGain.gain, lerp(0.05, 0.175, Math.pow(rpm, 1.15)) + nos * 0.16 + turboPower * 0.10);
 
-    // A damaged compressor stalls and surges.
+    /* Nitrous: the bottle emptying. Both stages feed it and the combined
+     * figure is allowed past what either reaches alone — nitrous and Turbo
+     * together is the loudest the car ever is, and it should be unmistakably
+     * that rather than a slightly louder version of nitrous. */
+    const fire = clamp01(nos * 0.82 + turboPower * 0.42);
+    set(this.nitrous.gain.gain, fire * 0.30);
+    set(this.nitrous.filter.frequency, lerp(2600, 5400, fire));
+    set(this.nitrousLow.gain.gain, fire * 0.42);
+    set(this.nitrousLow.filter.frequency, lerp(110, 220, fire));
+    set(this.lfoAG.gain, fire * 0.10);
+    set(this.lfoBG.gain, fire * 0.14);
+
+    // A damaged engine knocks, and knocks irregularly.
     const dmg = clamp01(((s.damage01 ?? 0) - 0.45) / 0.55);
-    set(this.damageGain.gain, dmg * 0.055 * (0.4 + Math.random() * 0.6), 0.05);
-    if (dmg > 0.02) this.damageOsc.frequency.setTargetAtTime(31 + Math.random() * 34, t, 0.06);
+    set(this.knockGain.gain, dmg * 0.075 * (0.35 + Math.random() * 0.65), 0.04);
+    if (dmg > 0.02) this.knockOsc.frequency.setTargetAtTime(f0 * (0.5 + Math.random() * 0.4), t, 0.05);
 
-    // Thin air carries less of the note.
-    set(this.out.gain, lerp(1, 0.74, clamp01(s.altitude01 || 0)));
+    this._lastThrottle = thr;
+    set(this.out.gain, 1);
   }
 
   dispose() {
     try {
-      for (const f of this.fan) f.osc.stop();
-      for (const b of this.buzz) b.stop();
-      for (const n of [this.core, this.hiss, this.airframe, this.reheat, this.reheatMid, this.rumble]) n.src.stop();
-      this.lfoA.stop(); this.lfoB.stop(); this.sub.stop(); this.damageOsc.stop();
+      for (const p of this.partials) p.osc.stop();
+      this.chopLfo.stop();
+      this.whistle.stop();
+      for (const n of [this.chop, this.induction, this.tyres, this.wind,
+        this.rumble, this.nitrous, this.nitrousLow]) n.src.stop();
+      this.lfoA.stop(); this.lfoB.stop();
+      this.sub.stop();
+      this.knockOsc.stop();
     } catch (e) { /* not started */ }
     this.out.disconnect();
   }
@@ -487,7 +544,7 @@ class SFXKit {
     switch (name) {
       /* ---- UI ---- */
       // UI sounds share a house style: a short filtered transient over a low
-      // body note, so they sit in the same mix as the jet rather than sounding
+      // body note, so they sit in the same mix as the car rather than sounding
       // like a different application. Every one is guarded — the menu fires
       // these on pointer move and they would otherwise stack into a buzz.
       case 'hover':
@@ -544,7 +601,7 @@ class SFXKit {
         this._tone({ freq: 420, type: 'sawtooth', dur: 0.28, gain: 0.11 * v, sweep: 900, filter: { type: 'lowpass', freq: 900, sweep: 3200, q: 4 } });
         break;
       case 'collision':
-        // Airframe strike: skin panel deforming, then the structure ringing,
+        // Bodywork strike: a panel deforming, then the structure ringing,
         // with a real impact under it.
         this._noise({ dur: 0.07, gain: 0.60 * v, type: 'highpass', freq: 3600, sweep: -2100, attack: 0.0008 });
         this._noise({ dur: 0.50, gain: 0.44 * v, type: 'bandpass', freq: 1500, sweep: -1220, q: 1.6 });
@@ -582,19 +639,21 @@ class SFXKit {
         this._tone({ freq: 300, type: 'sine', dur: 0.55, gain: 0.13 * v, sweep: 500, filter: { type: 'bandpass', freq: 900, q: 6 } });
         break;
       case 'boost':
-        // Reheat light-off: raw fuel hits the jet pipe and goes off with a
-        // thump, then the plume settles into a roar.
+        // The solenoid opening: a mechanical click, then the bottle starting
+        // to empty into the plenum.
         if (!this._guard('boost', 340)) return;
         this._tone({ freq: 62, type: 'sine', dur: 0.42, gain: 0.26 * v, sweep: -18 });
-        this._noise({ dur: 0.14, gain: 0.24 * v, type: 'lowpass', freq: 420, sweep: 900, q: 1.2 });
-        this._noise({ dur: 0.75, gain: 0.19 * v, type: 'bandpass', freq: 260, sweep: 1500, q: 1.1, delay: 0.05 });
+        this._noise({ dur: 0.05, gain: 0.20 * v, type: 'bandpass', freq: 3800, sweep: -1400, q: 5.0, attack: 0.001 });
+        this._noise({ dur: 0.75, gain: 0.19 * v, type: 'highpass', freq: 2200, sweep: 1900, q: 0.8, delay: 0.04 });
         break;
-      case 'burnerLight': {
-        // The fire itself: raw fuel dumped into the jet pipe going off. A hard
-        // percussive crack, a low detonation body that drops an octave, then a
-        // long roaring wash of flame that decays as the plume stabilises. This
-        // is deliberately loud — it is the loudest single event in the game.
-        if (!this._guard('burnerLight', 300)) return;
+      case 'burnerLight':
+      case 'nitrousOpen': {
+        /* The bottle going in. A hard solenoid crack, a low detonation body as
+         * the charge lights, then a long roaring wash that decays as delivery
+         * stabilises. Deliberately loud — it is the loudest single event in
+         * the game, because it is the one that takes the car to a speed
+         * nothing else reaches. */
+        if (!this._guard('nitrousOpen', 300)) return;
         this._noise({ dur: 0.055, gain: 0.52 * v, type: 'highpass', freq: 2600, sweep: 5200, attack: 0.001 });
         this._tone({ freq: 132, type: 'sawtooth', dur: 0.30, gain: 0.40 * v, sweep: -96, attack: 0.002,
           filter: { type: 'lowpass', freq: 900, sweep: -520, q: 2.2 } });
@@ -605,37 +664,42 @@ class SFXKit {
         this._noise({ dur: 0.95, gain: 0.15 * v, type: 'highpass', freq: 3200, sweep: -2100, delay: 0.03 });
         break;
       }
-      case 'machStep': {
-        /* Passing a Mach band on the way UP.
-         *
-         * A jet accelerating through its range is not one continuous note: the
-         * intakes reschedule, the nozzle steps, and the whole airframe settles
-         * into a new place every few Mach. Without a marker the climb from
-         * cruise to the ceiling is twenty Mach of the same sound getting
-         * slightly louder, and the player has no sense of covering ground.
-         *
-         * `opts.step` (0..1) is how far up the range the band sits, so the
-         * cue climbs with it — low and mechanical down low, hard and metallic
-         * at the top of the envelope where the airframe is complaining.
-         * ------------------------------------------------------------------ */
-        if (!this._guard('machStep', 260)) return;
-        const k = clamp01(opts.step ?? 0.5);
-        // Intake schedule: a bass step that rises with the band.
-        this._tone({ freq: 58 + k * 46, type: 'square', dur: 0.17, gain: 0.30 * v, sweep: 20 + k * 34,
-          attack: 0.002, filter: { type: 'lowpass', freq: 240 + k * 220, q: 3.0 } });
-        this._tone({ freq: 34 + k * 20, type: 'sine', dur: 0.44, gain: 0.34 * v, sweep: 16, attack: 0.006 });
-        // Nozzle stepping — short, metallic, and brighter the higher you are.
-        this._noise({ dur: 0.05, gain: (0.10 + k * 0.16) * v, type: 'bandpass',
-          freq: 2400 + k * 2200, sweep: -1200, q: 4.5, attack: 0.001, delay: 0.01 });
-        // The airframe settling into the new band behind it.
-        this._noise({ dur: 0.40 + k * 0.25, gain: (0.12 + k * 0.14) * v, type: 'bandpass',
-          freq: 700 + k * 900, sweep: 500 + k * 900, q: 0.9, attack: 0.010, delay: 0.03 });
+      case 'stuntBank': {
+        /* Banking a stunt — an inversion, a loop, a landed jump. A rising
+         * two-note chime with a hit under it, climbing with `opts.step` so a
+         * run that keeps scoring keeps escalating rather than repeating one
+         * sound thirty times. */
+        if (!this._guard('stuntBank', 200)) return;
+        const q = clamp01(opts.step ?? 0.5);
+        this._tone({ freq: 392 + q * 120, type: 'triangle', dur: 0.13, gain: 0.16 * v, sweep: 180 });
+        this._tone({ freq: 588 + q * 180, type: 'sine', dur: 0.26, gain: 0.13 * v, delay: 0.07, sweep: 120 });
+        this._tone({ freq: 54, type: 'sine', dur: 0.34, gain: 0.24 * v, sweep: -14, attack: 0.004 });
+        this._noise({ dur: 0.09, gain: 0.10 * v, type: 'bandpass', freq: 2600, sweep: 1800, q: 2.4 });
+        break;
+      }
+      case 'blowOff': {
+        /* The wastegate. Boost that was on its way to a suddenly closed
+         * throttle has to go somewhere, and where it goes is out through a
+         * valve — a hard chirp that flutters as the pressure drops. `opts.step`
+         * is how much boost there was, so a lift at full chat is a bark and a
+         * lift off part throttle is a tut. */
+        if (!this._guard('blowOff', 220)) return;
+        const k = clamp01(opts.step ?? 0.6);
+        this._noise({ dur: 0.05 + k * 0.06, gain: (0.12 + k * 0.22) * v, type: 'bandpass',
+          freq: 2600 + k * 1400, sweep: -1500, q: 3.4, attack: 0.001 });
+        this._noise({ dur: 0.14 + k * 0.14, gain: (0.06 + k * 0.12) * v, type: 'highpass',
+          freq: 3400, sweep: -1900, delay: 0.02 });
+        this._tone({ freq: 210 + k * 160, type: 'triangle', dur: 0.09, gain: 0.08 * v, sweep: -140,
+          filter: { type: 'bandpass', freq: 1800, q: 4 } });
         break;
       }
       case 'gearShift': {
-        // Jet gear change: the accessory gearbox stepping up a ratio. Heavy
-        // mechanical engagement — a bass thump with a metallic dog-clutch bite
-        // over it, then the shaft settling at the new speed.
+        /* An upshift. Three things happen inside a tenth of a second and all
+         * three are audible: the dog ring engages (a hard metallic bite), the
+         * wastegate dumps the boost that was on its way to a closed throttle
+         * (the chirp), and the engine picks the note back up in the new ratio.
+         * The last one is what makes a shift feel like progress rather than an
+         * interruption. */
         if (!this._guard('gearShift', 300)) return;
         this._tone({ freq: 74, type: 'square', dur: 0.20, gain: 0.44 * v, sweep: -26, attack: 0.002,
           filter: { type: 'lowpass', freq: 260, q: 3.0 } });
@@ -650,28 +714,20 @@ class SFXKit {
         break;
       }
       case 'boostOut':
-        // Reheat cut — the plume collapses.
+        // The bottle closing, and the exhaust settling back down.
         if (!this._guard('boostOut', 340)) return;
         this._noise({ dur: 0.42, gain: 0.13 * v, type: 'bandpass', freq: 900, sweep: -700, q: 1.3 });
         this._tone({ freq: 130, type: 'sine', dur: 0.28, gain: 0.08 * v, sweep: -70 });
         break;
-      case 'sonicBoom':
-        if (!this._guard('sonicBoom', 5000)) return;
-        this._noise({ dur: 0.06, gain: 0.42 * v, type: 'highpass', freq: 1800, sweep: 2600 });
-        this._tone({ freq: 44, type: 'sine', dur: 1.0, gain: 0.30 * v, sweep: -18, delay: 0.02 });
-        this._noise({ dur: 0.9, gain: 0.20 * v, type: 'lowpass', freq: 1200, sweep: -1050, q: 0.7, delay: 0.03 });
-        break;
       case 'flyby':
-        // A rival going past: the plume arrives after the airframe does.
+        /* A rival going past. Doppler in two halves: the approach arrives
+         * bright and rising, the departure falls away behind it, and the gap
+         * between them is the pass itself. */
         if (!this._guard('flyby', 700)) return;
-        this._noise({ dur: 0.55, gain: 0.16 * v, type: 'bandpass', freq: 2400, sweep: -1900, q: 0.9 });
-        this._noise({ dur: 0.75, gain: 0.13 * v, type: 'lowpass', freq: 900, sweep: -620, q: 0.8, delay: 0.09 });
-        break;
-      case 'stallWarn':
-        // The aural warning every fast jet has: an insistent two-tone.
-        if (!this._guard('stallWarn', 900)) return;
-        this._tone({ freq: 740, type: 'square', dur: 0.11, gain: 0.06 * v, filter: { type: 'lowpass', freq: 2000 } });
-        this._tone({ freq: 560, type: 'square', dur: 0.11, gain: 0.06 * v, delay: 0.14, filter: { type: 'lowpass', freq: 2000 } });
+        this._noise({ dur: 0.34, gain: 0.15 * v, type: 'bandpass', freq: 900, sweep: 1500, q: 1.1 });
+        this._noise({ dur: 0.62, gain: 0.17 * v, type: 'bandpass', freq: 2100, sweep: -1700, q: 0.9, delay: 0.20 });
+        this._tone({ freq: 150, type: 'sawtooth', dur: 0.55, gain: 0.09 * v, sweep: -80, delay: 0.16,
+          filter: { type: 'lowpass', freq: 1100, q: 2.0 } });
         break;
       /* ---- weapons ---- */
       case 'gunFire':
@@ -708,7 +764,7 @@ class SFXKit {
          * round is far enough away that all you have left is a receding hiss.
          *
          * The old version fired the whole thing at once, which is why a
-         * several-hundred-kilo round leaving the wing sounded like a click.
+         * several-hundred-kilo round leaving the rail sounded like a click.
          * Everything below is delayed into its place, and the motor is now the
          * long loud part rather than a tail on the end of a transient.
          * ------------------------------------------------------------------ */
@@ -839,6 +895,55 @@ class SFXKit {
       case 'overtake':
         this._tone({ freq: 520, type: 'triangle', dur: 0.22, gain: 0.10 * v, sweep: 520 });
         break;
+      /* ---- the road ------------------------------------------------------
+       * Five sounds that only exist because the game is now a car on a deck.
+       * Every one of them is a thing the driving model raises as an event, so
+       * they are cues rather than decoration. */
+      case 'tyreSqueal': {
+        /* Rubber past its limit. A band-passed squeal whose centre frequency
+         * wanders — a fixed one reads as a synthesiser tone — over the low
+         * scrub of the contact patch tearing. Guarded hard: this fires every
+         * frame the tyres are sliding and must read as one continuous squeal
+         * rather than a machine gun. */
+        if (!this._guard('tyreSqueal', 110)) return;
+        const w = 1150 + Math.random() * 900;
+        this._noise({ dur: 0.30, gain: 0.13 * v, type: 'bandpass', freq: w, sweep: (Math.random() - 0.5) * 800, q: 7.5, attack: 0.02 });
+        this._noise({ dur: 0.26, gain: 0.09 * v, type: 'bandpass', freq: w * 1.9, sweep: -400, q: 9.0, attack: 0.03 });
+        this._noise({ dur: 0.24, gain: 0.06 * v, type: 'lowpass', freq: 420, sweep: -160, q: 0.9 });
+        break;
+      }
+      case 'scrape':
+        // The rail. Metal on metal, and sparks.
+        if (!this._guard('scrape', 130)) return;
+        this._noise({ dur: 0.22, gain: 0.20 * v, type: 'bandpass', freq: 2600 + Math.random() * 1400, sweep: -900, q: 3.2, attack: 0.004 });
+        this._noise({ dur: 0.16, gain: 0.14 * v, type: 'highpass', freq: 5200, sweep: -1800 });
+        this._tone({ freq: 88, type: 'square', dur: 0.14, gain: 0.16 * v, sweep: -26,
+          filter: { type: 'lowpass', freq: 500, q: 2.2 } });
+        break;
+      case 'airborne':
+        /* Going light. The road noise is about to disappear, so this is a
+         * short upward whoosh that hands over to that silence — the absence is
+         * the cue, and this is what makes the absence legible. */
+        if (!this._guard('airborne', 500)) return;
+        this._noise({ dur: 0.34, gain: 0.11 * v, type: 'bandpass', freq: 700, sweep: 1600, q: 0.8, attack: 0.02 });
+        this._tone({ freq: 180, type: 'sine', dur: 0.30, gain: 0.07 * v, sweep: 140 });
+        break;
+      case 'land':
+        // Coming back down clean: suspension compressing, tyres taking it up.
+        if (!this._guard('land', 160)) return;
+        this._tone({ freq: 62, type: 'sine', dur: 0.24, gain: 0.26 * v, sweep: -20, attack: 0.003 });
+        this._noise({ dur: 0.13, gain: 0.16 * v, type: 'lowpass', freq: 620, sweep: -320, q: 1.1, attack: 0.002 });
+        this._noise({ dur: 0.30, gain: 0.08 * v, type: 'bandpass', freq: 1400, sweep: -700, q: 2.0, delay: 0.03 });
+        break;
+      case 'landHard':
+        // Bottoming out. The bump stops, the floor, and a bang.
+        if (!this._guard('landHard', 200)) return;
+        this._noise({ dur: 0.05, gain: 0.42 * v, type: 'highpass', freq: 2200, sweep: -1400, attack: 0.001 });
+        this._tone({ freq: 46, type: 'sine', dur: 0.60, gain: 0.44 * v, sweep: -15, attack: 0.003 });
+        this._tone({ freq: 128, type: 'square', dur: 0.16, gain: 0.24 * v, sweep: -70, attack: 0.002,
+          filter: { type: 'lowpass', freq: 700, q: 2.6 } });
+        this._noise({ dur: 0.42, gain: 0.17 * v, type: 'bandpass', freq: 900, sweep: -520, q: 1.0, delay: 0.02 });
+        break;
       case 'warn':
         if (!this._guard('warn', 480)) return;
         this._tone({ freq: 400, type: 'sawtooth', dur: 0.20, gain: 0.09 * v, sweep: -110, filter: { type: 'lowpass', freq: 1400 } });
@@ -861,7 +966,7 @@ const SCALES = {
 };
 
 const TRACKS = {
-  // Four menu beds. They rotate on every return to the menu so the hangar is
+  // Four menu beds. They rotate on every return to the menu so the garage is
   // not the same eight bars for the whole session.
   menu: { root: -9, scale: 'dorian', bpm: 92, prog: [0, 5, 3, 4], baseIntensity: 0.35, pad: 1.0, arp: 0.4, drums: 0.25 },
   menu2: { root: -12, scale: 'lydian', bpm: 78, prog: [0, 4, 2, 6], baseIntensity: 0.30, pad: 1.3, arp: 0.3, drums: 0.12 },
@@ -1065,7 +1170,7 @@ export class AudioSystem {
 
       /* ---- master voicing ------------------------------------------------
        * A low shelf and a narrow lift around 55 Hz put real weight under the
-       * whole mix — jet, cannon and detonations alike — and a small presence
+       * whole mix — engine, cannon and detonations alike — and a small presence
        * bump keeps the top from being buried by it. The limiter then holds the
        * peaks, which is what lets everything below it run this hot without
        * clipping on a burst of explosions. */
@@ -1176,7 +1281,7 @@ export class AudioSystem {
 
   /**
    * Rotate through the four menu beds. Called instead of setMusic('menu') so
-   * every trip back to the hangar gets a different one.
+   * every trip back to the garage gets a different one.
    */
   setMenuMusic(intensity) {
     const beds = ['menu', 'menu3', 'menu2', 'menu4'];
