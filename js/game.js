@@ -1111,6 +1111,9 @@ export class Game {
       gear: gears.gear,
       drift: player.drift,
       airborne: player.airborne ? 1 : 0,
+      // The brakes make their own noise, and lock-up is the part that matters.
+      brake: player.smoothControls?.brake ?? 0,
+      lockUp: player.vehicle?.lockUp ?? 0,
     });
     this.audio.setEnvironment(WEATHER[world.weatherId], player.speed01, world.biome.ceiling ? 1 : 0);
     const intensity = clamp01(0.30 + player.speed01 * 0.42 + (1 - player.health / player.maxHealth) * 0.30

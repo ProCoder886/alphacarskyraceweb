@@ -199,6 +199,23 @@ class EngineSynth {
      * A bottle emptying: broad hiss with an unstable amplitude, plus a low
      * roar under it. Two incommensurate LFOs so the flutter never settles into
      * a pattern the ear can predict. */
+    /* ---- brakes ----------------------------------------------------------
+     * Two layers, because a brake makes two noises. The pads are a broadband
+     * scrape that comes up with pedal pressure; the rotor squeal is a narrow
+     * resonant tone that only appears when a wheel is close to locking, which
+     * is exactly the moment the driver needs to be told. Keeping them separate
+     * means threshold braking sounds different from standing on it. */
+    this.brakePads = noiseSource('bandpass', 1400, 1.1);
+    this.brakeSqueal = ctx.createOscillator();
+    this.brakeSqueal.type = 'sawtooth';
+    this.brakeSqueal.frequency.value = 2400;
+    this.squealGain = ctx.createGain();
+    this.squealGain.gain.value = 0;
+    const sqf = ctx.createBiquadFilter();
+    sqf.type = 'bandpass'; sqf.frequency.value = 2600; sqf.Q.value = 7.5;
+    this.brakeSqueal.connect(this.squealGain); this.squealGain.connect(sqf);
+    sqf.connect(this.stereo);
+
     this.nitrous = noiseSource('highpass', 2400, 0.7);
     this.nitrousLow = noiseSource('lowpass', 150, 1.0, this.centre);
     this.lfoA = ctx.createOscillator(); this.lfoA.frequency.value = 8.7;
@@ -226,7 +243,8 @@ class EngineSynth {
     try {
       for (const p of this.partials) p.osc.start(t);
       for (const n of [this.chop, this.induction, this.tyres, this.wind,
-        this.rumble, this.nitrous, this.nitrousLow]) n.src.start(t);
+        this.rumble, this.nitrous, this.nitrousLow, this.brakePads]) n.src.start(t);
+      this.brakeSqueal.start(t);
       this.chopLfo.start(t);
       this.whistle.start(t);
       this.lfoA.start(t); this.lfoB.start(t);
@@ -247,38 +265,92 @@ class EngineSynth {
     const t = this.ctx.currentTime;
     this.rpm = 0;
     this.turbo = 0;
-    this.crankUntil = t + 1.5;
+    this.crankUntil = t + 1.9;
+    const ctx = this.ctx;
 
-    // The starter: a whirring band-passed noise that speeds up.
-    const cg = this.ctx.createGain();
-    cg.gain.setValueAtTime(0.0001, t);
-    cg.gain.exponentialRampToValueAtTime(0.16, t + 0.10);
-    cg.gain.exponentialRampToValueAtTime(0.0001, t + 1.05);
-    const cs = this.ctx.createBufferSource();
-    cs.buffer = this.chop.src.buffer;
-    cs.loop = true;
-    const cf = this.ctx.createBiquadFilter();
-    cf.type = 'bandpass'; cf.Q.value = 3.2;
-    cf.frequency.setValueAtTime(240, t);
-    cf.frequency.exponentialRampToValueAtTime(560, t + 0.95);
+    /* A real start is four distinct events and you can hear every one of them:
+     * the solenoid engaging, the starter dragging the engine over against
+     * compression, the first cylinders catching, and the flare as the ECU
+     * over-fuels before settling to idle. Running them together as one whoosh
+     * is what makes a start sound like a sound effect instead of an engine. */
+
+    // 1. The solenoid: a hard click as the starter engages.
+    const click = ctx.createGain();
+    click.gain.setValueAtTime(0.0001, t);
+    click.gain.exponentialRampToValueAtTime(0.22, t + 0.006);
+    click.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+    const cs0 = ctx.createBufferSource();
+    cs0.buffer = this.chop.src.buffer; cs0.loop = true;
+    const cf0 = ctx.createBiquadFilter();
+    cf0.type = 'bandpass'; cf0.frequency.value = 1800; cf0.Q.value = 2.2;
+    cs0.connect(cf0); cf0.connect(click); click.connect(this.out);
+    cs0.start(t); cs0.stop(t + 0.12);
+
+    /* 2. The starter. Not a smooth ramp — it LABOURS, dragging the engine
+     * over compression and speeding up between strokes, so the whir is
+     * amplitude-modulated at the cranking rate. */
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.0001, t + 0.05);
+    cg.gain.exponentialRampToValueAtTime(0.20, t + 0.18);
+    cg.gain.setValueAtTime(0.20, t + 1.05);
+    cg.gain.exponentialRampToValueAtTime(0.0001, t + 1.30);
+    const cs = ctx.createBufferSource();
+    cs.buffer = this.chop.src.buffer; cs.loop = true;
+    const cf = ctx.createBiquadFilter();
+    cf.type = 'bandpass'; cf.Q.value = 3.6;
+    cf.frequency.setValueAtTime(210, t + 0.05);
+    cf.frequency.exponentialRampToValueAtTime(520, t + 1.15);
+    // Compression strokes: a slow chop that speeds up as the engine spins.
+    const drag = ctx.createOscillator();
+    drag.type = 'sawtooth';
+    drag.frequency.setValueAtTime(7.5, t);
+    drag.frequency.linearRampToValueAtTime(15, t + 1.15);
+    const dragDepth = ctx.createGain();
+    dragDepth.gain.value = 0.11;
+    drag.connect(dragDepth); dragDepth.connect(cg.gain);
+    drag.start(t); drag.stop(t + 1.35);
     cs.connect(cf); cf.connect(cg); cg.connect(this.out);
-    cs.start(t); cs.stop(t + 1.1);
+    cs.start(t + 0.05); cs.stop(t + 1.35);
 
-    // The catch: a hard low thump as the first cylinders fire, then a flare.
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t + 0.92);
-    g.gain.exponentialRampToValueAtTime(0.46, t + 0.99);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 1.75);
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.chop.src.buffer;
-    src.loop = true;
-    const f = this.ctx.createBiquadFilter();
-    f.type = 'lowpass';
-    f.frequency.setValueAtTime(120, t + 0.92);
-    f.frequency.exponentialRampToValueAtTime(900, t + 1.3);
-    f.frequency.exponentialRampToValueAtTime(420, t + 1.75);
-    src.connect(f); f.connect(g); g.connect(this.out);
-    src.start(t + 0.9); src.stop(t + 1.85);
+    // 3. The catch: three uneven cylinder thumps as it picks up.
+    for (const [at, amp] of [[1.02, 0.34], [1.13, 0.44], [1.21, 0.52]]) {
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + at);
+      g.gain.exponentialRampToValueAtTime(amp, t + at + 0.018);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.20);
+      const src = ctx.createBufferSource();
+      src.buffer = this.chop.src.buffer; src.loop = true;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 260;
+      src.connect(f); f.connect(g); g.connect(this.out);
+      src.start(t + at); src.stop(t + at + 0.24);
+    }
+
+    /* 4. The flare. It over-revs on the first fuelling and falls back to idle,
+     * and that drop is the moment the car reads as ALIVE rather than switched
+     * on. Driving the harmonic stack directly so it is the engine flaring
+     * rather than a noise layered over it. */
+    const flareTop = 190, idleF = 44;
+    for (const p of this.partials) {
+      const f = p.osc.frequency;
+      f.cancelScheduledValues(t + 1.20);
+      f.setValueAtTime(Math.min(60 * p.n, 14000), t + 1.20);
+      f.exponentialRampToValueAtTime(Math.min(flareTop * p.n, 14000), t + 1.46);
+      f.exponentialRampToValueAtTime(Math.min(idleF * p.n, 14000), t + 2.15);
+    }
+    const flare = ctx.createGain();
+    flare.gain.setValueAtTime(0.0001, t + 1.20);
+    flare.gain.exponentialRampToValueAtTime(0.30, t + 1.44);
+    flare.gain.exponentialRampToValueAtTime(0.0001, t + 2.20);
+    const fs = ctx.createBufferSource();
+    fs.buffer = this.chop.src.buffer; fs.loop = true;
+    const ff = ctx.createBiquadFilter();
+    ff.type = 'bandpass'; ff.Q.value = 1.1;
+    ff.frequency.setValueAtTime(420, t + 1.20);
+    ff.frequency.exponentialRampToValueAtTime(900, t + 1.46);
+    ff.frequency.exponentialRampToValueAtTime(300, t + 2.15);
+    fs.connect(ff); ff.connect(flare); flare.connect(this.out);
+    fs.start(t + 1.18); fs.stop(t + 2.25);
   }
 
   stop() {
@@ -290,7 +362,7 @@ class EngineSynth {
 
   /**
    * @param s {speed01, throttle, boost, turbo, accel, damage01,
-   *           rpm, gear, drift, airborne}
+   *           rpm, gear, drift, airborne, brake, lockUp}
    */
   update(s) {
     const ctx = this.ctx;
@@ -378,6 +450,16 @@ class EngineSynth {
     const fire = clamp01(nos * 0.82 + turboPower * 0.42);
     set(this.nitrous.gain.gain, fire * 0.30);
     set(this.nitrous.filter.frequency, lerp(2600, 5400, fire));
+
+    /* Brakes. Pads scale with pedal and with how fast the disc is turning —
+     * a brake at a standstill makes no noise at all — and the squeal only
+     * arrives near lock-up, sliding up in pitch as the wheel stops. */
+    const brake = clamp01(s.brake ?? 0);
+    const lock = clamp01(s.lockUp ?? 0);
+    set(this.brakePads.gain.gain, brake * spd * 0.14 * grounded, 0.05);
+    set(this.brakePads.filter.frequency, lerp(900, 2200, brake), 0.06);
+    set(this.squealGain.gain, Math.pow(lock, 1.6) * brake * spd * 0.055 * grounded, 0.04);
+    set(this.brakeSqueal.frequency, lerp(1900, 3400, lock), 0.05);
     set(this.nitrousLow.gain.gain, fire * 0.42);
     set(this.nitrousLow.filter.frequency, lerp(110, 220, fire));
     set(this.lfoAG.gain, fire * 0.10);
@@ -398,7 +480,8 @@ class EngineSynth {
       this.chopLfo.stop();
       this.whistle.stop();
       for (const n of [this.chop, this.induction, this.tyres, this.wind,
-        this.rumble, this.nitrous, this.nitrousLow]) n.src.stop();
+        this.rumble, this.nitrous, this.nitrousLow, this.brakePads]) n.src.stop();
+      this.brakeSqueal.stop();
       this.lfoA.stop(); this.lfoB.stop();
       this.sub.stop();
       this.knockOsc.stop();

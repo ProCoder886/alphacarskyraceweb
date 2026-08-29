@@ -247,6 +247,7 @@ export class VehicleModel {
     this.oversteer = 0;
     this._axLag = 0;
     this._ayLag = 0;
+    this.lastGrip = 0;
   }
 
   get gear() { return this.gearbox.gear + 1; }
@@ -456,6 +457,10 @@ export class VehicleModel {
     this.understeer = clamp01(-balance * 2.6);
     this.oversteer = clamp01(balance * 2.6);
 
+    /* Kept for the caller's steering-lock calculation, which runs before this
+     * does and therefore needs last frame's number. */
+    this.lastGrip = (latFront + latRear) / this.mass;
+
     return {
       tractiveAccel,
       gripFront: latFront / this.mass,
@@ -464,6 +469,22 @@ export class VehicleModel {
       wheelSpin: this.wheelSpin,
       lockUp: this.lockUp,
     };
+  }
+
+  /**
+   * How the BODY sits on its springs, for the renderer.
+   *
+   * `drop` is how far the shell has settled from its static ride height, and
+   * pitch and roll are the front-to-rear and side-to-side differences. Moving
+   * the body and leaving the tyres on the road is the right way round: a car
+   * dives onto its nose under braking, it does not lift its wheels.
+   */
+  bodyState() {
+    const stat = this.spec.powertrain.suspensionRest * 0.42;
+    let mean = 0;
+    for (const w of this.wheels) mean += w.compression;
+    mean /= this.wheels.length;
+    return { drop: mean - stat, pitch: this.pitch, roll: this.roll };
   }
 
   /** Per-wheel state for the renderer: travel, spin and steer. */

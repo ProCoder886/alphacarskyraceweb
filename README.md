@@ -56,7 +56,7 @@ Mobile play is landscape-only; portrait shows a rotate prompt.
 | `H` | Look back |
 | `Esc` | Pause |
 | `F11` | Fullscreen |
-| `C` | Toggle camera (chase / bonnet / cockpit) |
+| `C` | Toggle camera (chase / bonnet / cockpit / bird's eye) |
 | `F8` | Debug overlay (FPS, seed, draw calls, world stats) |
 
 Gamepads and touch are supported. Everything is rebindable in Settings.

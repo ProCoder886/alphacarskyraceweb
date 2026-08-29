@@ -523,11 +523,20 @@ export class CarVisual {
     const rollWant = clamp((state.lateralG || 0) * 0.55 + cb.lean * 0.4, -1, 1);
     cb.roll = damp(cb.roll ?? 0, rollWant, l, dt);
 
+    /* Attitude. The damped control blends carry the exaggerated, readable
+     * part; the suspension's own pitch and roll are added on top so what the
+     * springs are actually doing reaches the screen. */
+    const sus = state.body || { drop: 0, pitch: 0, roll: 0 };
     this.group.rotation.set(
-      PHYSICS.pitchVisual * cb.pitch,
+      PHYSICS.pitchVisual * cb.pitch + sus.pitch * PHYSICS.suspensionPitchGain,
       PHYSICS.yawVisual * cb.drift,
-      -PHYSICS.rollVisual * cb.roll,
+      -PHYSICS.rollVisual * cb.roll - sus.roll * PHYSICS.suspensionRollGain,
     );
+    /* And the shell settles on its springs. A car dives onto its nose under
+     * braking and squats on its tail under power; moving the wheels instead,
+     * which is what this did before, is the same numbers applied to the wrong
+     * half of the car. */
+    this.group.position.y = damp(this.group.position.y, -sus.drop, 18, dt);
 
     /* --- the wheels ------------------------------------------------------
      * Three separate things, and they have to stay separate or they fight:
@@ -542,9 +551,17 @@ export class CarVisual {
       for (let i = 0; i < this.wheels.length; i++) {
         const vw = this.wheels[i], pw = state.wheels[i];
         if (!vw || !pw) continue;
-        if (vw.steerNode) vw.steerNode.rotation.y = WHEEL_STEER_SIGN * pw.steer;
+        if (vw.steerNode) {
+          vw.steerNode.rotation.y = WHEEL_STEER_SIGN
+            * clamp(pw.steer * PHYSICS.steerVisualGain, -PHYSICS.steerLock, PHYSICS.steerLock);
+        }
         vw.node.rotation.x = WHEEL_SPIN_SIGN * pw.angle;
-        vw.node.position.y = vw.localRest.y + (pw.travel || 0) / vw.scale;
+        /* The tyres stay on the road. What moves is the shell above them —
+         * see the body block below. Only the DIFFERENCE between this corner
+         * and the body's mean settle shows up here, which is the bit of
+         * travel that is genuinely this wheel's rather than the whole car's. */
+        vw.node.position.y = vw.localRest.y
+          + ((pw.travel || 0) - (state.body?.drop || 0)) / vw.scale;
       }
     }
     // A little suspension travel, so a landing lands.
@@ -716,7 +733,13 @@ export class Player {
     this.landing = 0;            // how hard the last touchdown was, 0..1
     this.drift = 0;              // 0..1, how far past the grip limit the tyres are
     this.driftHold = 0;          // seconds the current slide has been held
-    this.yawOffset = 0;          // rad the body is turned out of the deck line
+    /** Where the nose points, in radians off the deck's own direction.
+     *  This is a STATE now, integrated from the yaw rate, not a slip angle
+     *  read back off the lateral velocity — see the bicycle model in update. */
+    this.heading = 0;
+    /** Sideways velocity the tyres could not hold: a slide down a bank. */
+    this.slideVel = 0;
+    this.yawOffset = 0;          // rad the body is drawn turned out of its line
     this.fell = false;           // over the rail and on the way down
 
     this.speed = 0;
@@ -865,6 +888,8 @@ export class Player {
     this.drift = 0;
     this.driftHold = 0;
     this.yawOffset = 0;
+    this.heading = 0;
+    this.slideVel = 0;
     this.lateralVel = 0;
     this.vertVel = 0;
     this.airTime = 0;
@@ -908,13 +933,14 @@ export class Player {
       .addScaledVector(s.right, this.lateral)
       .addScaledVector(s.up, this.height);
 
-    /* Heading: down the deck, turned out by however sideways the car actually
-     * is (its lateral velocity against its forward speed) plus the extra angle
-     * a slide hangs out. A car that points exactly where it is going never
-     * looks like it is driving. */
-    const slip = Math.atan2(this.lateralVel, Math.max(12, this.speed));
-    const want = clamp(slip + this.drift * PHYSICS.driftYaw * Math.sign(this.lateralVel || 1), -0.9, 0.9);
-    this.yawOffset = dt > 0 ? damp(this.yawOffset, want, 9, dt) : want;
+    /* Where the nose points. `heading` is the real thing — the state the
+     * bicycle model integrates — and a slide hangs the tail out further still
+     * on top of it. Reading the angle back off the lateral velocity, which is
+     * what this used to do, gave a car that pointed almost straight ahead
+     * while travelling sideways. */
+    const want = clamp(this.heading + this.drift * PHYSICS.driftYaw
+      * Math.sign(this.slideVel || this.heading || 1), -1.0, 1.0);
+    this.yawOffset = dt > 0 ? damp(this.yawOffset, want, 14, dt) : want;
 
     _v.copy(s.tangent).multiplyScalar(Math.cos(this.yawOffset))
       .addScaledVector(s.right, Math.sin(this.yawOffset)).normalize();
@@ -1043,8 +1069,21 @@ export class Player {
      * on the wheels, which is where it belongs. Multiplying μ as well would
      * count it twice. */
 
-    const steerLock = PHYSICS.steerLock
-      * lerp(1, PHYSICS.steerLockHigh, clamp01(this.speed / PHYSICS.maxSpeed));
+    /* Steering lock, and it is a function of speed rather than a constant.
+     *
+     * The angle needed for a given cornering acceleration is δ = a·L/v², so
+     * the lock that puts the car exactly on its grip limit falls off as the
+     * square of speed. Full stick therefore means the same thing at every
+     * speed — right at the edge — instead of meaning "thirty degrees", which
+     * at 100 km/h is a spin and at 400 is a crash. Low speed still gets the
+     * full mechanical lock, because that is a car park.
+     *
+     * The margin lets full lock ask for slightly more than the tyres have, so
+     * a deliberate slide is still available to anyone who wants one. */
+    const gripNow = Math.max(4, this.vehicle.lastGrip || PHYSICS.gripBase);
+    const steerLock = Math.min(PHYSICS.steerLock,
+      gripNow * Math.max(1.2, this.vehicle.wheelbase) * PHYSICS.steerMargin
+        / Math.max(30, this.speed * this.speed));
     /* Nitrous is torque, not a separate shove: it multiplies what the engine
      * makes, so it arrives through the same gearbox and the same tyres and can
      * still be wasted as wheelspin. */
@@ -1111,13 +1150,9 @@ export class Player {
      * end ran out of friction circle first.
      * ------------------------------------------------------------------ */
     const steerAuth = this.agility * stunScale
-      * lerp(1, PHYSICS.steerSpeedFalloff, clamp01(this.speed / PHYSICS.maxSpeed))
       * (trim ? 1.9 * this.trimScale : 1) * (turbo ? 0.80 : 1)
       * (this.airborne ? PHYSICS.airControl : 1)
       * (1 - this.vehicle.understeer * 0.34);
-    const aWant = sc.steer * PHYSICS.steerAccel * steerAuth
-      + sc.lean * PHYSICS.steerAccel * 0.35 * steerAuth
-      - this.lateralVel * PHYSICS.lateralDamp;
 
     /* Airborne, the wheels carry no load and the model correctly returns no
      * grip — but a car with literally zero authority in the air is unflyable
@@ -1126,22 +1161,71 @@ export class Player {
       ? PHYSICS.gripBase * 0.05
       : Math.max(0.4, veh.gripTotal);
 
-    let aTyre = aWant - aExt;
-    let slide = 0;
-    if (Math.abs(aTyre) > grip) {
-      slide = (Math.abs(aTyre) - grip) / Math.max(1, grip);
-      aTyre = Math.sign(aTyre) * grip;
-    }
-    /* No extra slide term here on purpose. A rear axle spending all of its
-     * friction circle on traction genuinely has none left for cornering — but
-     * that shows up as a smaller `grip` above, which only bites when the
-     * driver actually asks the car to turn. Forcing a slide from the balance
-     * alone put the car in a permanent drift at full throttle in a straight
-     * line, which is not what a friction circle says. */
-    const aNet = aExt + aTyre;
-    this.lateralVel = clamp(this.lateralVel + aNet * dt, -PHYSICS.steerMax, PHYSICS.steerMax);
+    /* --- steering: a bicycle model ----------------------------------------
+     * The front wheels turn, that gives the car a yaw rate, the yaw rate
+     * rotates the whole car, and the car travels WHERE ITS NOSE POINTS.
+     *
+     * That ordering is the entire difference between driving and strafing.
+     * The model this replaces applied a lateral acceleration straight to the
+     * car and then pointed the nose along the resulting slip angle — which at
+     * 300 km/h is about seven degrees for ten metres a second of sideways
+     * movement. The car crabbed across the deck almost square to its own
+     * direction of travel, which is exactly why it read as something sliding
+     * rather than something driving.
+     *
+     * Here lateral velocity is not a state at all. It is v·sin(heading): the
+     * car cannot move sideways without first turning, and turning takes time
+     * and grip. Countersteering works, the nose leads the corner, and a lane
+     * change is a pair of inputs rather than a slide.
+     * ------------------------------------------------------------------ */
+    const wb = Math.max(1.2, this.vehicle.wheelbase);
+    const delta = clamp(sc.steer, -1, 1) * steerLock * steerAuth;
+
+    /* The kinematic yaw rate the steering geometry asks for, and the most the
+     * tyres can actually support — cornering acceleration is v·ψ̇, so the grip
+     * budget caps the yaw rate directly, and harder the faster you go. */
+    const yawWant = this.speed * Math.tan(delta) / wb;
+    const yawCap = grip / Math.max(7, this.speed);
+    let yawRate = clamp(yawWant, -yawCap, yawCap);
+    let slide = Math.max(0, Math.abs(yawWant) - yawCap) / Math.max(0.05, yawCap);
+
+    /* The deck turns underneath the car, so simply holding a line through a
+     * corner means out-turning it. Doing all of that by hand at 500 km/h is
+     * not driving, it is typing — so the assist supplies most of the deck's
+     * own rotation and leaves the driver the part that matters. It scales
+     * down with difficulty: on Legendary you are steering nearly all of it. */
+    const deckYaw = kLat * this.speed;
+    yawRate += deckYaw * PHYSICS.steerAssist * (difficulty?.steerAssist ?? 1);
+
+    // Yaw damping: the rear tyres resist the car being turned across its own
+    // path, which is what stops a nudge of steering spinning it.
+    yawRate -= this.heading * PHYSICS.yawDamp * clamp01(this.speed / 40);
+
+    this.heading = clamp(this.heading + (yawRate - deckYaw) * dt,
+      -PHYSICS.headingMax, PHYSICS.headingMax);
+
+    /* --- camber, and sliding down it --------------------------------------
+     * Gravity running across a banked deck moves the car without turning it,
+     * so it is a translation and not a yaw. The tyres hold it out of whatever
+     * is left of the budget after the cornering force is paid for; the rest
+     * is a slide down the bank, scrubbed off as the tyres bite again. */
+    const aCorner = Math.abs(yawRate) * this.speed;
+    const gripLeft = Math.max(0, grip - aCorner);
+    const aCamber = -PHYSICS.gravity * s.right.y;
+    const heldCamber = clamp(aCamber, -gripLeft, gripLeft);
+    const spill = aCamber - heldCamber;
+    if (Math.abs(spill) > 0.1) slide = Math.max(slide, Math.abs(spill) / Math.max(1, grip));
+
+    // Lean is a weight shift across the car, not a steering input: it moves
+    // the line without changing where the nose points.
+    this.slideVel += (spill + sc.lean * PHYSICS.leanAccel * steerAuth) * dt;
+    this.slideVel = damp(this.slideVel, 0, this.airborne ? 0.5 : PHYSICS.slideScrub, dt);
+    this.slideVel = clamp(this.slideVel, -PHYSICS.steerMax, PHYSICS.steerMax);
+
+    this.lateralVel = clamp(this.speed * Math.sin(this.heading) + this.slideVel,
+      -PHYSICS.steerMax, PHYSICS.steerMax);
     this.lateral += this.lateralVel * dt;
-    this.lateralG = clamp(aTyre / PHYSICS.gravity, -4, 4);
+    this.lateralG = clamp((yawRate * this.speed + heldCamber) / PHYSICS.gravity, -4, 4);
 
     /* Drift bookkeeping: how far past the limit, how long it has been held,
      * and one banked drift on the exit when a long one is finally caught. */
@@ -1163,11 +1247,29 @@ export class Player {
      * point there is nothing left. Mag-Lock puts it all back, which is why it
      * is the power you reach for when a line has gone wrong. `holdDown` is the
      * same figure the suspension is loaded with, computed once above. */
+
+    /* A ramp raises the ground under the car. Nothing special happens at the
+     * lip: the surface simply stops being there, the car keeps the vertical
+     * speed the climb gave it, and it flies. That is what a ramp does, and
+     * doing it this way means the launch angle always matches the wedge the
+     * player can actually see. */
+    const rampNow = world.path.rampLift(this.distanceAlong);
+    const floor = this.rideHeight + rampNow;
+    const rampRate = (rampNow - (this._rampWas || 0)) / Math.max(1e-4, dt);
+    this._rampWas = rampNow;
+
     const aVert = -holdDown - v2pre * kVert;
     this.vertG = clamp(-aVert / PHYSICS.gravity, -4, 8);
     this.vertVel += aVert * dt;
     this.height += this.vertVel * dt;
-    if (this.height <= this.rideHeight) {
+    if (rampNow > 0 && !this.airborne && this.height <= floor + 0.15) {
+      // Riding up the wedge: the surface carries the car and hands it the
+      // climb rate, which becomes the launch the moment the ramp runs out.
+      this.height = floor;
+      this.vertVel = Math.max(this.vertVel, rampRate);
+    }
+
+    if (this.height <= floor) {
       if (this.airborne) {
         const impact = Math.abs(this.vertVel);
         this.landing = clamp01(impact / PHYSICS.landingHarsh);
@@ -1182,11 +1284,11 @@ export class Player {
         this.airborne = false;
         this.airTime = 0;
       }
-      this.height = this.rideHeight;
+      this.height = floor;
       this.vertVel = Math.max(0, this.vertVel);
       this.landing = damp(this.landing, 0, 4, dt);
     } else {
-      if (!this.airborne && this.height > this.rideHeight + 0.25) {
+      if (!this.airborne && this.height > floor + 0.25) {
         this.airborne = true;
         this.events.push({ type: 'airborne' });
       }
@@ -1197,23 +1299,41 @@ export class Player {
      * The one failure state that only exists because the road is in the sky.
      * Past the shoulder plus the run-off there is nothing under the car, and
      * everything below is a very long way down. */
-    const edge = s.radius + WORLD.runoff;
-    if (Math.abs(this.lateral) > edge) {
-      this._leaveRoad(s);
-      return;
-    }
-    // Inside the shoulder, the rail itself pushes back rather than letting the
-    // car sit on top of it.
-    if (Math.abs(this.lateral) > s.radius - 0.4) {
-      const over = Math.abs(this.lateral) - (s.radius - 0.4);
-      this.lateralVel -= Math.sign(this.lateral) * over * 46 * dt;
-      if (this.collisionCooldown <= 0 && over > 0.8) {
+    /* The guard rail is a BARRIER, not a suggestion.
+     *
+     * It used to push back with a soft spring, which a car arriving at four
+     * hundred with any lateral speed simply drove through — so the failure
+     * mode of every mistake was falling off the road. Now the rail holds: on
+     * the deck the car is stopped at the barrier line, scrubbed and scraped
+     * along it, and the only way past it is OVER it, which needs the wheels
+     * off the ground. That keeps the long drop as a real failure state — get
+     * it wrong on a ramp or a crest and you can still clear the rail — while
+     * ordinary contact costs you a corner instead of the run. */
+    const railLine = s.radius - PHYSICS.railInset;
+    const railTop = this.rideHeight + PHYSICS.railHeight;
+    const overRail = Math.abs(this.lateral) - railLine;
+    const canClear = this.airborne && this.height > railTop;
+
+    if (canClear) {
+      // Airborne above the rail: past the run-off there is nothing under you.
+      if (Math.abs(this.lateral) > s.radius + WORLD.runoff) { this._leaveRoad(s); return; }
+    } else if (overRail > 0) {
+      const side = Math.sign(this.lateral) || 1;
+      // Hard stop at the barrier, and the sideways speed dies against it.
+      this.lateral = side * railLine;
+      this.slideVel *= 0.10;
+      // Scraping along a wall turns the nose back down the road.
+      this.heading = damp(this.heading, 0, 9, dt);
+      if (this.collisionCooldown <= 0 && overRail > 0.35) {
         this.collisionCooldown = 0.25;
         this.speed *= 0.94;
         this.applyDamage(4 * (difficulty?.damageScale ?? 1) * this.damageScale, 'barrier');
         this.render.vfx.sparkBurst(this.position, this.forward, 16, 0xffcc66);
         this.render.rig.addShake(0.35, 30);
         this.events.push({ type: 'railScrape' });
+      } else if (this.collisionCooldown <= 0) {
+        this.events.push({ type: 'railScrape' });
+        this.collisionCooldown = 0.18;
       }
     }
 
@@ -1271,6 +1391,7 @@ export class Player {
     this.speed01 = clamp01(this.speed / this.topSpeed);
     this.visual.update(dt, {
       wheels: this.wheelVisuals,
+      body: this.vehicle.bodyState(),
       position: this.position, quaternion: this.quaternion,
       throttle: this.throttle, boost: this.boostBlend, speed01: this.speed01,
       speed01n: this.speed01n, speedExtreme: this.speedExtreme,
@@ -1328,6 +1449,7 @@ export class Player {
     this.terrainWarning = 1;
     this.visual.update(dt, {
       wheels: this.wheelVisuals,
+      body: this.vehicle.bodyState(),
       position: this.position, quaternion: this.quaternion,
       throttle: 0, boost: 0, speed01: 0, speed01n: 0, speedExtreme: 0,
       steer: 0, lean: 0, drift: 0, alive: true, accel: 0, brake: 0,
@@ -1403,6 +1525,8 @@ export class Player {
     this.vertVel = 0;
     this.drift = 0;
     this.yawOffset = 0;
+    this.heading = 0;
+    this.slideVel = 0;
     this.smoothControls.steer = this.smoothControls.lean = 0;
     return true;
   }

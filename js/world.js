@@ -24,6 +24,19 @@ import {
 } from './config.js';
 import { disposeObject } from './performance.js';
 
+/**
+ * How much longer than the segment table every stretch of road is built.
+ *
+ * Curvature is turn over distance and grade is rise over distance, so the one
+ * lever that makes the whole road gentler without changing a single segment's
+ * character is to give each of them more road to do it in.
+ */
+const PATH_STRETCH = 1.45;
+
+/** Odds a segment carries a jump ramp, and the least road between two. */
+const RAMP_CHANCE = 0.30;
+const RAMP_MIN_GAP = 1900;
+
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
@@ -312,6 +325,8 @@ export class RacePath {
     this.coaster = this.biome?.coaster || {};
     this.nodes = [];
     this.segments = [];
+    /** Jump ramps along the road: {dist, len, rise}. See `rampLift`. */
+    this.ramps = [];
     this.spacing = WORLD.pathNodeSpacing;
     this.complexity = difficulty.routeComplexity;
     this.lastTypeId = null;
@@ -458,6 +473,26 @@ export class RacePath {
     return rng.float(lo, hi);
   }
 
+  /**
+   * How high the ramp surface stands above the deck at this distance.
+   *
+   * One function, used by BOTH the car and the wedge that is drawn, so what
+   * launches the car is exactly what the player can see. The profile eases in
+   * and leaves at full height — a ramp ends, it does not taper away, and the
+   * discontinuity at the lip is what throws the car into the air.
+   */
+  rampLift(dist) {
+    const list = this.ramps;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const r = list[i];
+      if (dist < r.dist) continue;
+      if (dist > r.dist + r.len) break;
+      const t = (dist - r.dist) / r.len;
+      return r.rise * (t * t * (3 - 2 * t));
+    }
+    return 0;
+  }
+
   extendSegments(count = 1) {
     for (let n = 0; n < count; n++) this._buildSegment();
   }
@@ -468,7 +503,11 @@ export class RacePath {
     const cur = this.cursor;
     const co = this.coaster;
     const curveScale = (co.curve ?? 1) * lerp(0.82, 1.25, this.complexity);
-    const nodes = Math.max(5, Math.round(seg.nodes * lerp(1.15, 0.9, this.complexity)));
+    /* Longer segments than the shape table asks for. Curvature is turn over
+     * distance, so stretching every segment is the cheapest way to make the
+     * road read as something surveyed rather than something folded. */
+    const nodes = Math.max(7, Math.round(seg.nodes * PATH_STRETCH
+      * lerp(1.15, 0.95, this.complexity)));
 
     const turnMag = lerp(seg.turn[0], seg.turn[1], rng.next()) * rng.sign() * curveScale;
     const pitchTarget = lerp(seg.pitch[0], seg.pitch[1], rng.next());
@@ -476,6 +515,28 @@ export class RacePath {
       * (co.width ?? 1) * lerp(1.12, 0.86, this.complexity);
     const aglTarget = this._targetAGL(seg, rng);
     const startIndex = this.nodes.length;
+    /* Jump ramps. Rare and far apart on purpose: the point of one is that you
+     * see it coming from a long way off, commit, and fly. Scattering them
+     * about would turn the road into a skate park. Nothing is placed on a
+     * loop, in a tunnel or on a lift hill, where being launched is either
+     * impossible or fatal. */
+    if (this.ramps && !seg.tunnel && !seg.lift && seg.id !== 'loop'
+      && this.nodes.length && this.rng.next() < RAMP_CHANCE) {
+      const last = this.ramps[this.ramps.length - 1];
+      const here = this.nodes[this.nodes.length - 1].dist + this.spacing * 2;
+      if (!last || here - last.dist > RAMP_MIN_GAP) {
+        this.ramps.push({
+          dist: here,
+          /* Sized for the speeds this game runs at. The launch angle is
+           * atan(rise/len), so a couple of metres over thirty gives about five
+           * degrees — enough to get real air at 300 km/h without being a wall
+           * to anything arriving slowly. */
+          len: rng.float(30, 46),
+          rise: rng.float(2.2, 3.4),
+          half: 0,                       // filled in when the deck width is known
+        });
+      }
+    }
     /* How hard the deck leans into its own turn. `bank` is the segment's own
      * weight, `banking` is the venue's, and the product is multiplied by the
      * instantaneous turn rate — so a straight never banks and a hairpin banks
@@ -531,12 +592,24 @@ export class RacePath {
        * across the segment. One extra term, and it is the difference between
        * a road that only ever goes one way and one that changes its mind. */
       const dir = snake ? Math.sin(f * Math.PI * (snake + 1)) : ease;
-      const turnRate = (turnMag / nodes) * dir * 2.2;
+      /* 1.45, not 2.2. The whole turn is still delivered — `dir` averages
+       * 2/π across the segment — but spread over enough distance that the
+       * curvature a car actually feels stays inside what its tyres can hold at
+       * racing speed. A road that turns faster than that is not a corner, it
+       * is a corner you cannot take. */
+      const turnRate = (turnMag / nodes) * dir * 1.45;
       cur.heading += turnRate;
 
-      const humpPitch = humps ? Math.sin(f * Math.PI * humps * 2) * 0.34 : 0;
-      cur.pitch = damp(cur.pitch, pitchTarget * ease + humpPitch, 3.2, 4 / nodes);
-      cur.pitch = clamp(cur.pitch, -0.95, 0.95);
+      /* Grade. Camelback humps are a third of what they were, the approach
+       * to a new grade is damped in more slowly, and the whole thing is held
+       * inside a believable maximum. Fifty-four degrees — the old clamp — is
+       * not a road, it is a wall; even a coaster lift hill tops out around
+       * thirty, and everything that is not a lift or a drop stays gentler
+       * still so the deck reads as an elevated highway. */
+      const humpPitch = humps ? Math.sin(f * Math.PI * humps * 2) * 0.12 : 0;
+      cur.pitch = damp(cur.pitch, pitchTarget * ease + humpPitch, 1.9, 4 / nodes);
+      const pitchCap = (seg.lift || seg.drop) ? 0.52 : 0.26;
+      cur.pitch = clamp(cur.pitch, -pitchCap, pitchCap);
 
       /* Bank follows the TURN RATE, not the segment: enter and exit flat,
        * fully committed in the middle. Corkscrew and barrel-roll segments add
@@ -3750,26 +3823,30 @@ export class World {
     for (let n = chunk.startNode; !this.mode?.noRings && n < chunk.endNode; n++) {
       const node = this.path.nodes[n];
       if (!node) break;
-      // One chain every few nodes, not every node — ring chains should be
-      // punctuation along the route, not a tunnel of overlapping hoops.
-      if (n % 3 !== 0) continue;
+      /* One chain every seventh node and only about a third of those, so
+       * gates are punctuation along the road rather than a tunnel of hoops
+       * to be flown down. They were dense enough before that the road read as
+       * a slalom course; a handful you have to go looking for is worth more
+       * than a corridor you cannot miss. */
+      if (n % 7 !== 0) continue;
       const seg = node.seg;
       const density = (seg.rings || 1) * 1.0;
-      if (rng.next() > density * 0.62) continue;
-      const chain = rng.int(2, 5);
+      if (rng.next() > density * 0.30) continue;
+      const chain = rng.int(2, 3);
       const lateralPhase = rng.float(0, TAU);
       /* Gates weave ACROSS the deck rather than orbiting a corridor: the road
        * is the only place the car can be, so a chain that leaves it is a chain
-       * nobody can take. The amplitude is a fraction of the driving surface
-       * and the hoops sit just above it. */
-      const amp = node.radius * WORLD.deckFraction * rng.float(0.20, 0.62);
+       * nobody can take. They hang WELL clear of the surface now — sitting a
+       * hoop on the tarmac makes it look like street furniture, and part of
+       * the appeal of a road in the sky is the things floating over it. */
+      const amp = node.radius * WORLD.deckFraction * rng.float(0.18, 0.52);
       for (let k = 0; k < chain; k++) {
         const d = node.dist + k * (this.path.spacing / chain);
         const s = this.path.sample(d, this._sample);
         const ph = lateralPhase + k * 1.15;
         const pos = s.pos.clone()
           .addScaledVector(s.right, Math.sin(ph) * amp)
-          .addScaledVector(s.up, 5.4);
+          .addScaledVector(s.up, 13.5 + Math.sin(ph * 0.7) * 2.5);
         const kind = rng.weighted([
           { id: 'standard', w: 6 }, { id: 'boost', w: 2.2 },
           { id: 'precision', w: 1.4 }, { id: 'bonus', w: 0.8 },
@@ -3779,6 +3856,54 @@ export class World {
         chunk.group.add(ring.object);
         chunk.rings.push(ring);
         chunk.animated.push(ring);
+      }
+    }
+    yield;
+
+    /* --- jump ramps --------------------------------------------------
+     * A wedge across most of the deck, built from the same profile the car
+     * drives up (`RacePath.rampLift`), so what launches you is exactly what
+     * you can see. Cross-sections rather than a stretched box, because the
+     * deck banks and rolls underneath and a rigid box would sink into it. */
+    {
+      const first = this.path.nodes[chunk.startNode];
+      const last = this.path.nodes[Math.min(chunk.endNode, this.path.nodes.length - 1)];
+      if (first && last) {
+        for (const r of this.path.ramps) {
+          if (r.dist + r.len < first.dist || r.dist > last.dist) continue;
+          const STEPS = 8;
+          const pos = [], idx = [];
+          for (let i = 0; i <= STEPS; i++) {
+            const d = r.dist + (i / STEPS) * r.len;
+            const sm = this.path.sample(d, this._sample);
+            const half = sm.radius * WORLD.deckFraction * 0.82;
+            const lift = this.path.rampLift(d);
+            for (const side of [-1, 1]) {
+              const base = sm.pos.clone().addScaledVector(sm.right, side * half);
+              pos.push(base.x, base.y, base.z);                                  // foot
+              const top = base.clone().addScaledVector(sm.up, lift);
+              pos.push(top.x, top.y, top.z);                                     // surface
+            }
+          }
+          // Four columns per station: L-foot, L-top, R-foot, R-top.
+          for (let i = 0; i < STEPS; i++) {
+            const a = i * 4, b = (i + 1) * 4;
+            idx.push(a + 1, b + 1, a + 3, b + 1, b + 3, a + 3);      // running surface
+            idx.push(a, a + 1, b, b, a + 1, b + 1);                  // left cheek
+            idx.push(a + 2, b + 2, a + 3, b + 2, b + 3, a + 3);      // right cheek
+          }
+          const e = STEPS * 4;
+          idx.push(e, e + 2, e + 1, e + 1, e + 2, e + 3);            // the lip
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          geo.setIndex(idx);
+          geo.computeVertexNormals();
+          const mesh = new THREE.Mesh(geo,
+            this.materials.roadDeck(this.biome?.coaster?.deck || 'tarmac'));
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          chunk.group.add(mesh);
+        }
       }
     }
     yield;

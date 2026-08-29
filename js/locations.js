@@ -138,7 +138,7 @@ export const LOCATIONS = [
      * generator is allowed to turn, and `width` scales the deck. */
     coaster: {
       deck: 'tarmac', pylon: 'lattice', rail: 0xff3a3a, glow: 0xff6b4a,
-      height: [520, 1150], curve: 0.90, width: 1.12, banking: 1.0, loops: 0.55,
+      height: [291, 598], curve: 0.90, width: 1.12, banking: 1.0, loops: 0.55,
     },
     weather: ['clear', 'brightSun', 'partlyCloudy', 'floatingClouds',
       'suspendedClouds', 'goldenHour', 'sunrise', 'dawn', 'sunset', 'overcast', 'cloudy', 'fog'],
@@ -178,7 +178,7 @@ export const LOCATIONS = [
     hazards: ['thermal', 'dust', 'sandDrift'],
     coaster: {
       deck: 'sandstone', pylon: 'monolith', rail: 0xff5a1e, glow: 0xffa23c,
-      height: [640, 1400], curve: 0.80, width: 1.18, banking: 0.9, loops: 0.45,
+      height: [358, 728], curve: 0.80, width: 1.18, banking: 0.9, loops: 0.45,
     },
     weather: ['clear', 'brightSun', 'floatingClouds', 'goldenHour', 'sunrise', 'sunset',
       'dawn', 'dustStorm', 'partlyCloudy', 'cloudy', 'heatHaze'],
@@ -219,7 +219,7 @@ export const LOCATIONS = [
     hazards: ['lowCloud', 'mist', 'canopyShear'],
     coaster: {
       deck: 'timber', pylon: 'timberBent', rail: 0xff2f2f, glow: 0xff8a4a,
-      height: [340, 780], curve: 1.20, width: 0.94, banking: 1.15, loops: 0.85,
+      height: [190, 406], curve: 1.20, width: 0.94, banking: 1.15, loops: 0.85,
     },
     weather: ['clear', 'fog', 'fogBank', 'cloudy', 'overcast', 'dawn', 'suspendedClouds',
       'floatingClouds', 'goldenHour', 'sunrise', 'sunset', 'mistRain'],
@@ -259,7 +259,7 @@ export const LOCATIONS = [
     hazards: ['iceSheet', 'whiteout', 'crosswind'],
     coaster: {
       deck: 'ice', pylon: 'seracColumn', rail: 0xff4d4d, glow: 0x9fe8ff,
-      height: [700, 1900], curve: 1.05, width: 0.98, banking: 1.25, loops: 0.70,
+      height: [392, 988], curve: 1.05, width: 0.98, banking: 1.25, loops: 0.70,
       grip: 0.72,
     },
     weather: ['snow', 'heavySnow', 'frozenFog', 'clear', 'brightSun', 'overcast', 'darkClouds',
@@ -304,7 +304,7 @@ export const LOCATIONS = [
     hazards: ['towerWake', 'lowCloud', 'holoGlare'],
     coaster: {
       deck: 'neonSteel', pylon: 'steelBox', rail: 0xff1f4a, glow: 0xff2f6a,
-      height: [420, 980], curve: 1.15, width: 1.02, banking: 1.1, loops: 0.95,
+      height: [235, 510], curve: 1.15, width: 1.02, banking: 1.1, loops: 0.95,
     },
     weather: ['clear', 'brightSun', 'cloudy', 'floatingClouds', 'suspendedClouds',
       'goldenHour', 'sunrise', 'sunset', 'dawn', 'overcast', 'darkClouds', 'night', 'neonNight'],
@@ -349,7 +349,7 @@ export const LOCATIONS = [
     hazards: ['lightning', 'windShear', 'flyingDebris'],
     coaster: {
       deck: 'stone', pylon: 'stoneArch', rail: 0xff3a3a, glow: 0xffb648,
-      height: [420, 900], curve: 0.95, width: 1.08, banking: 1.0, loops: 0.60,
+      height: [235, 468], curve: 0.95, width: 1.08, banking: 1.0, loops: 0.60,
       grip: 0.88,
     },
     weather: ['clear', 'brightSun', 'sunrise', 'dawn', 'goldenHour', 'sunset',

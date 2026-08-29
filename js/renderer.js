@@ -1799,10 +1799,23 @@ const CAM_ZOOM_STEP = 0.15;
  * hundred feel like something happening to you rather than to a car you are
  * watching. Distances are in metres and the car is four and a half of them
  * long, so these are the real numbers rather than car ones scaled down. */
+/**
+ * The camera positions, cycled by `C`.
+ *
+ * Chase sits 40% closer than it used to. The old framing put the car small in
+ * the middle of a lot of road, which reads as watching a car rather than
+ * driving one; pulling in fills the lower frame with bodywork and wheels and
+ * makes the speed land. Bird's-eye is the opposite extreme and earns its place
+ * as a way to read the road ahead through a technical section.
+ */
 const CAM_MODES = [
-  { id: 'chase', name: 'Chase', dist: 8.6, height: 2.9, look: 26, fov: 66 },
+  { id: 'chase', name: 'Chase', dist: 5.15, height: 1.85, look: 24, fov: 68 },
   { id: 'bonnet', name: 'Bonnet', dist: -1.1, height: 1.05, look: 60, fov: 74 },
   { id: 'cockpit', name: 'Cockpit', dist: -0.35, height: 0.72, look: 90, fov: 80, rigid: true, hideSelf: true },
+  /* Straight down the deck from above. The look-ahead is short because from
+   * up here the road is already all in frame, and the FOV is tight so the car
+   * does not shrink to a speck at the centre of it. */
+  { id: 'birdseye', name: "Bird's Eye", dist: 9.5, height: 26, look: 10, fov: 58 },
 ];
 
 /**
