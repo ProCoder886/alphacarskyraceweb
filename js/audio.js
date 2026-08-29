@@ -497,9 +497,15 @@ class EngineSynth {
 class AmbienceSynth {
   constructor(ctx, dest, noiseBuffer) {
     this.ctx = ctx;
+    /* Everything routes through this so the whole bed can be taken off in one
+     * move. Weather ambience belongs to the RACE, not to the application: it
+     * used to keep running under the menus, the pause screen and the results
+     * because nothing ever told it to stop, so a wet venue meant rain in the
+     * garage. It starts silent and only the track turns it up. */
     this.out = ctx.createGain();
-    this.out.gain.value = 1;
+    this.out.gain.value = 0;
     this.out.connect(dest);
+    this.active = 0;
 
     const mkNoise = (type, freq, q, gain) => {
       const src = ctx.createBufferSource();
@@ -532,6 +538,14 @@ class AmbienceSynth {
       if (!n.started) { try { n.src.start(t); n.started = true; } catch (e) { /* noop */ } }
     }
     try { this.lfo.start(t); } catch (e) { /* noop */ }
+  }
+
+  /** Fade the whole weather bed in or out. Off everywhere but on track. */
+  setActive(on) {
+    const t = this.ctx.currentTime;
+    this.active = on ? 1 : 0;
+    this.out.gain.cancelScheduledValues(t);
+    this.out.gain.setTargetAtTime(this.active, t, on ? 0.35 : 0.22);
   }
 
   set(weather, speed01, cavern = 0) {
@@ -1360,6 +1374,17 @@ export class AudioSystem {
 
   setEnvironment(weather, speed01, cavern) {
     if (this.ready) try { this.ambience.set(weather, speed01, cavern); } catch (e) { /* noop */ }
+  }
+
+  /**
+   * Turn the weather bed on or off.
+   *
+   * Rain, wind and snow hiss belong to a run. Leaving them playing under the
+   * menus, the pause screen and the results is what put rain in the garage on
+   * a wet venue, so the track owns this and everything else silences it.
+   */
+  setAmbience(on) {
+    if (this.ready) try { this.ambience.setActive(!!on); } catch (e) { /* noop */ }
   }
 
   /**

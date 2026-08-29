@@ -564,121 +564,72 @@ export const FRAME_BAND = {
  * Stats are 0..1 and are mapped onto real physics numbers in player.js.
  * ======================================================================== */
 
+/**
+ * The car.
+ *
+ * One car, and it is the model that ships: `red_sports_car_game_ready.glb`,
+ * authored to the html5-racing-vehicle-v1 schema. Its own embedded metadata is
+ * the source of everything below that is not geometry — mass, centre of mass,
+ * suspension rates, gear ratios, brake torque, steering range, drive layout.
+ *
+ * Where the metadata and the mesh disagree, the MESH wins. The schema declares
+ * a generic 0.33 m wheel radius; the wheels actually modelled on this body
+ * measure 0.53 m at the front and 0.69 m at the rear. Trusting the declaration
+ * would put the physics somewhere the player cannot see, so the rig is
+ * measured off the geometry at load time (see `CarFactory._measureWheels`) and
+ * only the non-geometric tuning is read from here.
+ */
 export const CARS = [
   {
-    id: 'apex', name: 'VX-9 APEX', class: 'Grand Tourer',
-    desc: 'A front-mid GT in circuit livery. Long wheelbase, huge underbody area and the most progressive breakaway on the grid — it tells you it is going before it goes, which is why every new driver starts here.',
-    stats: { speed: 0.84, accel: 0.84, handling: 0.92, boost: 0.82, durability: 0.78 },
+    id: 'apex', name: 'RS-1 APEX', class: 'Sports Prototype',
+    desc: 'The car. Front-mid layout, rear-wheel drive, and a chassis that tells you what the tyres are doing before they do it — long wheelbase, wide rear track and the most progressive breakaway you will find at this speed.',
+    stats: { speed: 0.92, accel: 0.90, handling: 0.90, boost: 0.88, durability: 0.82 },
     ability: 'Active Aero — 25% more grip while the nitrous is lit.',
     abilityKey: 'aero',
     unlock: { type: 'default' },
-    colors: { primary: 0x2fd96b, secondary: 0x15161a, accent: 0x8bff9f, emissive: 0x9dff4a, trail: 0xa8ffb8 },
+    colors: { primary: 0xd42027, secondary: 0x15161a, accent: 0xff6a52, emissive: 0xff3a2a, trail: 0xff8a6a },
     model: {
       file: 'Assets/3d/vehicles/apex.glb',
       lod1: 'Assets/3d/vehicles/apex.lod1.glb',
-      // Authored nose +Z / roof +Y. A half turn about Y puts the nose on -Z.
+      /* The schema says up +Y, forward +Z, right +X. The game drives down −Z,
+       * so a half turn about Y is the whole correction. */
       quat: [0, 1, 0, 0],
-      length: 4.62,
-      exhausts: [[0.42, -0.42, 2.18], [-0.42, -0.42, 2.18]],
+      // recommendedLengthMeters, straight from the model's own metadata.
+      length: 4.6,
+      exhausts: [[0.40, -0.40, 2.15], [-0.40, -0.40, 2.15]],
       exhaustRadius: 0.09,
     },
+    /* Declared by the model, and used verbatim by the powertrain below. The
+     * one exception is peak torque: the schema's 320 Nm is a real road-car
+     * figure and this game's drag needs about eighteen times that to reach
+     * 500 km/h, so the game's own number stands and the honest one is recorded
+     * here beside it. */
+    declared: {
+      massKg: 1500,
+      centreOfMassM: [0, 0.52, -0.05],
+      chassisHalfExtentsM: [0.9, 0.42, 2.05],
+      suspensionRestM: 0.28,
+      suspensionStiffnessNPerM: 35000,
+      suspensionDampingNPerMS: 4500,
+      frictionSlip: 1.15,
+      maxSteeringRad: 0.5,
+      maxBrakeTorqueNm: 4200,
+      enginePeakTorqueNm: 320,
+      finalDrive: 3.42,
+      gearRatios: [3.6, 2.19, 1.52, 1.15, 0.91, 0.72],
+      drive: 'rwd',
+    },
+    /* The parametric fallback body, used only if the .glb fails to load. Its
+     * numbers track the real model's so the two are interchangeable. */
     shape: {
-      length: 4.62, width: 2.07, height: 1.31, wheelbase: 2.72, trackWidth: 1.74,
-      wheelR: 0.36, wheelW: 0.30, noseDrop: 0.30, tailRise: 0.10, cabin: 0.46,
+      length: 4.6, width: 2.06, height: 1.62, wheelbase: 2.39, trackWidth: 1.92,
+      wheelR: 0.53, wheelW: 0.30, noseDrop: 0.30, tailRise: 0.10, cabin: 0.46,
       cabinBack: 0.06, roofDrop: 0.30, wing: 0.35, wingH: 0.28, diffuser: 0.5,
       splitter: 0.7, sideScoop: 0.5, livery: 'blade',
     },
   },
-  {
-    id: 'vulcan', name: 'RS-7 VULCAN', class: 'Track Hypercar',
-    desc: 'A homologation special with a fixed wing you could stand on. It does not turn so much as re-aim, but nothing on the grid runs away down a long deck like it does once the turbos are lit.',
-    stats: { speed: 0.98, accel: 0.92, handling: 0.68, boost: 0.90, durability: 0.84 },
-    ability: 'Ram Intake — nitrous recharges 35% faster above 300 km/h.',
-    abilityKey: 'ramair',
-    // All four driven: it re-aims rather than turns, exactly as billed.
-    powertrainOver: { drive: 'awd', frontBias: 0.48 },
-    unlock: { type: 'default' },
-    colors: { primary: 0xd12222, secondary: 0x18090a, accent: 0xff5a3c, emissive: 0xff7a2a, trail: 0xff8a6a },
-    model: {
-      file: 'Assets/3d/vehicles/vulcan.glb',
-      lod1: 'Assets/3d/vehicles/vulcan.lod1.glb',
-      quat: [0, 1, 0, 0],
-      length: 4.84,
-      exhausts: [[0.34, -0.34, 2.30], [-0.34, -0.34, 2.30]],
-      exhaustRadius: 0.11,
-    },
-    shape: {
-      length: 4.84, width: 2.16, height: 1.42, wheelbase: 2.80, trackWidth: 1.84,
-      wheelR: 0.38, wheelW: 0.34, noseDrop: 0.34, tailRise: 0.16, cabin: 0.44,
-      cabinBack: 0.02, roofDrop: 0.34, wing: 0.85, wingH: 0.52, diffuser: 0.9,
-      splitter: 1.0, sideScoop: 0.8, livery: 'ember',
-    },
-  },
-  {
-    id: 'venom', name: 'GT-4 VENOM', class: 'Mid-Engine Prototype',
-    desc: 'Everything heavy is between the axles and everything else was thrown away. It changes direction like the road just moved under it, and it will spit you off the outside rail the one time you ask for more than it has.',
-    stats: { speed: 0.90, accel: 0.94, handling: 0.98, boost: 0.86, durability: 0.60 },
-    ability: 'Snap Rotation — the drift trim rotates 30% harder and settles faster.',
-    abilityKey: 'trim',
-    // Mid-engine: the mass sits over the driven axle, and it rotates.
-    powertrainOver: { frontBias: 0.40, cgHeight: 0.42 },
-    unlock: { type: 'credits', cost: 12000 },
-    colors: { primary: 0x6ef23a, secondary: 0x101a0c, accent: 0xc4ff5a, emissive: 0x9dff4a, trail: 0xd8ff8a },
-    model: {
-      file: 'Assets/3d/vehicles/venom.glb',
-      lod1: 'Assets/3d/vehicles/venom.lod1.glb',
-      quat: [0, 1, 0, 0],
-      length: 4.70,
-      exhausts: [[0.30, -0.36, 2.22], [-0.30, -0.36, 2.22]],
-      exhaustRadius: 0.10,
-    },
-    shape: {
-      length: 4.70, width: 2.30, height: 1.19, wheelbase: 2.66, trackWidth: 1.94,
-      wheelR: 0.37, wheelW: 0.36, noseDrop: 0.38, tailRise: 0.06, cabin: 0.40,
-      cabinBack: -0.06, roofDrop: 0.28, wing: 0.45, wingH: 0.22, diffuser: 1.0,
-      splitter: 0.9, sideScoop: 1.0, livery: 'venom',
-    },
-  },
-  {
-    id: 'phantom', name: 'XR-1 PHANTOM', class: 'Nitrous Special',
-    desc: 'A chassis built around the bottle rather than the engine. The nitrous stage is a second powerplant with its own cooling, and on a long deck it simply refuses to stop pulling.',
-    stats: { speed: 0.92, accel: 0.90, handling: 0.80, boost: 1.00, durability: 0.70 },
-    ability: 'Deep Reserves — 30% more nitrous in the bottle.',
-    abilityKey: 'reserves',
-    unlock: { type: 'credits', cost: 28000 },
-    colors: { primary: 0xf2c032, secondary: 0x1a1508, accent: 0xffd24a, emissive: 0xffb648, trail: 0xffd98a },
-    model: {
-      file: 'Assets/3d/vehicles/phantom.glb',
-      lod1: 'Assets/3d/vehicles/phantom.lod1.glb',
-      quat: [0, 1, 0, 0],
-      length: 4.76,
-      exhausts: [[0.38, -0.36, 2.24], [-0.38, -0.36, 2.24]],
-      exhaustRadius: 0.10,
-    },
-    shape: {
-      length: 4.76, width: 2.22, height: 1.30, wheelbase: 2.74, trackWidth: 1.88,
-      wheelR: 0.37, wheelW: 0.34, noseDrop: 0.33, tailRise: 0.14, cabin: 0.42,
-      cabinBack: 0.0, roofDrop: 0.31, wing: 0.75, wingH: 0.46, diffuser: 0.8,
-      splitter: 0.9, sideScoop: 0.9, livery: 'chevron',
-    },
-  },
-  {
-    id: 'omega', name: 'OM-X OMEGA', class: 'Legendary Prototype',
-    desc: 'An experimental drivetrain wrapped in a body that should not be legal on this circuit. Nitrous measured in the wrong units. Reserved for drivers who have proven everything else.',
-    stats: { speed: 1.00, accel: 0.98, handling: 0.90, boost: 1.00, durability: 0.76 },
-    ability: 'Overcharge — 35% more nitrous thrust at the top of the envelope.',
-    abilityKey: 'overcharge',
-    powertrainOver: { drive: 'awd', frontBias: 0.46 },
-    unlock: { type: 'achievement', id: 'legend', label: 'Win a race on Legendary difficulty' },
-    colors: { primary: 0x14161b, secondary: 0x2b2f38, accent: 0xff2f4a, emissive: 0xff3a3a, trail: 0xff7a5a },
-    shape: {
-      length: 4.92, width: 2.32, height: 1.16, wheelbase: 2.86, trackWidth: 1.98,
-      wheelR: 0.39, wheelW: 0.38, noseDrop: 0.42, tailRise: 0.08, cabin: 0.38,
-      cabinBack: -0.08, roofDrop: 0.26, wing: 0.95, wingH: 0.56, diffuser: 1.2,
-      splitter: 1.1, sideScoop: 1.1, livery: 'omega',
-    },
-  },
 ];
+
 
 /* ===========================================================================
  * POWERTRAIN
@@ -744,17 +695,49 @@ export const POWERTRAIN = {
  */
 for (const car of CARS) {
   const st = car.stats;
+  /* A model authored to the vehicle schema carries its own tuning. Prefer it
+   * over anything derived: these are the numbers the person who prepared the
+   * asset chose, and reading them here means the asset and the game cannot
+   * drift apart.
+   *
+   * Peak torque is the one deliberate override. The declared 320 Nm is what a
+   * real car of this size makes; against `PHYSICS.dragCoefficient` it tops out
+   * somewhere near 190 km/h, and this game's ceiling is 500. Everything else —
+   * mass, centre of mass, spring and damper rates, brake torque, steering
+   * range, ratios, final drive, drive layout — is used exactly as declared. */
+  const d = car.declared || {};
+  const springScale = PHYSICS.deckGravity / 9.81;   // the deck is magnetised
+
   car.powertrain = {
     ...POWERTRAIN,
+    mass: d.massKg ?? POWERTRAIN.mass,
+    cgHeight: d.centreOfMassM ? d.centreOfMassM[1] : POWERTRAIN.cgHeight,
+    /* Front bias from the declared centre of mass along the car: the schema
+     * puts it 0.05 m behind the midpoint, which on a 2.39 m wheelbase is a
+     * touch under half on the nose. */
+    frontBias: d.centreOfMassM
+      ? clamp(0.5 - (d.centreOfMassM[2] / Math.max(1, (d.chassisHalfExtentsM?.[2] ?? 2) * 2)), 0.35, 0.60)
+      : POWERTRAIN.frontBias,
+    gears: d.gearRatios ?? POWERTRAIN.gears,
+    finalDrive: d.finalDrive ?? POWERTRAIN.finalDrive,
+    drive: d.drive ?? POWERTRAIN.drive,
+    /* Brake torque and spring rates are declared for 1 g. The deck holds the
+     * car down at `PHYSICS.deckGravity`, so both are scaled by the same factor
+     * — otherwise the car would sit on its bump stops and refuse to stop. */
+    brakeTorque: Math.round((d.maxBrakeTorqueNm ?? POWERTRAIN.brakeTorque) * springScale * 2.0),
+    suspensionRest: d.suspensionRestM ?? POWERTRAIN.suspensionRest,
+    frontSpring: Math.round((d.suspensionStiffnessNPerM ?? 35000) * springScale * 0.78),
+    rearSpring: Math.round((d.suspensionStiffnessNPerM ?? 35000) * springScale * 0.92),
+    frontDamping: Math.round((d.suspensionDampingNPerMS ?? 4500) * springScale * 0.36),
+    rearDamping: Math.round((d.suspensionDampingNPerMS ?? 4500) * springScale * 0.40),
+
+    // The game's figure, for the reason in the comment above.
     peakTorque: Math.round(POWERTRAIN.peakTorque * (0.80 + st.accel * 0.42)),
-    mass: Math.round(POWERTRAIN.mass * (1.20 - st.accel * 0.26)),
-    // A car that handles carries its weight lower and turns in harder.
-    cgHeight: +(POWERTRAIN.cgHeight * (1.16 - st.handling * 0.24)).toFixed(3),
     redlineRpm: Math.round(POWERTRAIN.redlineRpm * (0.92 + st.speed * 0.12)),
-    brakeTorque: Math.round(POWERTRAIN.brakeTorque * (0.86 + st.handling * 0.26)),
     ...(car.powertrainOver || {}),
   };
 }
+
 
 export const CARS_BY_ID = Object.fromEntries(CARS.map((c) => [c.id, c]));
 
@@ -884,33 +867,33 @@ export const TIME_OF_DAY = {
  * ======================================================================== */
 
 export const SEGMENTS = [
-  { id: 'straight',    name: 'Sky Straight',        w: 8,  turn: [0.0, 0.109],   pitch: [-0.028, 0.028], radius: [1.05, 1.30], nodes: 9,  speed: 1.15, obst: 0.7, rings: 1.2, risk: 0.35, bank: 0.1 },
-  { id: 'highway',     name: 'Elevated Highway',    w: 7,  turn: [0.0, 0.172],   pitch: [-0.022, 0.022], radius: [1.45, 1.80], nodes: 11, speed: 1.22, obst: 0.5, rings: 1.5, risk: 0.22, bank: 0.2 },
-  { id: 'sweeper',     name: 'Banked Sweeper',      w: 11, turn: [0.429, 0.819],pitch: [-0.039, 0.039], radius: [1.0, 1.25],  nodes: 12, speed: 1.02, obst: 0.8, rings: 1.1, risk: 0.5,  bank: 1.0 },
-  { id: 'hairpin',     name: 'Sky Hairpin',         w: 8,  turn: [1.482, 2.145], pitch: [-0.044, 0.033], radius: [0.72, 0.92], nodes: 13, speed: 0.68, obst: 0.9, rings: 0.9, risk: 0.95, bank: 1.3 },
-  { id: 'chicane',     name: 'Chicane',             w: 9,  turn: [0.624, 1.053], pitch: [-0.039, 0.039], radius: [0.78, 0.98], nodes: 10, speed: 0.84, obst: 1.0, rings: 0.9, risk: 0.75, bank: 0.8, snake: 1 },
-  { id: 'esses',       name: 'Sky Esses',           w: 8,  turn: [0.858, 1.482],  pitch: [-0.05, 0.05], radius: [0.80, 1.02], nodes: 14, speed: 0.86, obst: 0.9, rings: 1.0, risk: 0.85, bank: 1.1, snake: 2 },
-  { id: 'canyonRun',   name: 'Canyon Run',          w: 7,  turn: [0.468, 1.014],  pitch: [-0.055, 0.017], radius: [0.55, 0.72], nodes: 11, speed: 0.90, obst: 1.3, rings: 0.8, risk: 1.0,  bank: 0.9, lowAlt: true },
-  { id: 'climb',       name: 'Lift Hill',           w: 7,  turn: [0.0, 0.265],   pitch: [0.21, 0.364],  radius: [0.92, 1.15], nodes: 9,  speed: 0.86, obst: 0.6, rings: 1.3, risk: 0.5,  bank: 0.2, lift: true },
-  { id: 'drop',        name: 'Vertical Drop',       w: 8,  turn: [0.0, 0.234],   pitch: [-0.504, -0.294],radius: [0.92, 1.15], nodes: 8,  speed: 1.40, obst: 0.9, rings: 1.3, risk: 0.8,  bank: 0.2, drop: true },
-  { id: 'camelback',   name: 'Camelback',           w: 7,  turn: [0.078, 0.312], pitch: [-0.165, 0.165], radius: [1.0, 1.25],  nodes: 12, speed: 1.10, obst: 0.7, rings: 1.4, risk: 0.6,  bank: 0.3, humps: 3 },
-  { id: 'spiral',      name: 'Helix',               w: 7,  turn: [2.028, 3.042],  pitch: [-0.088, 0.121],  radius: [0.72, 0.92], nodes: 16, speed: 0.80, obst: 0.9, rings: 1.4, risk: 0.9,  bank: 1.5, roll: 0.25 },
-  { id: 'corkscrew',   name: 'Corkscrew',           w: 6,  turn: [0.936, 1.638],  pitch: [-0.099, 0.143], radius: [0.68, 0.88], nodes: 15, speed: 0.86, obst: 0.8, rings: 1.6, risk: 1.0,  bank: 1.2, roll: 1.0 },
-  { id: 'barrelRoll',  name: 'Barrel Roll',         w: 5,  turn: [0.234, 0.702],  pitch: [-0.055, 0.077], radius: [0.72, 0.92], nodes: 13, speed: 1.0,  obst: 0.5, rings: 1.5, risk: 0.95, bank: 0.6, roll: 1.0, invert: true },
-  { id: 'loop',        name: 'Vertical Loop',       w: 4,  turn: [0.039, 0.234],pitch: [-0.066, 0.077], radius: [0.78, 0.96], nodes: 14, speed: 1.05, obst: 0.35,rings: 1.8, risk: 1.05, bank: 0.4, roll: 2.0, invert: true },
-  { id: 'tunnel',      name: 'Sky Tunnel',          w: 6,  turn: [0.195, 0.546], pitch: [-0.039, 0.039], radius: [0.50, 0.66], nodes: 10, speed: 1.05, obst: 1.1, rings: 1.0, risk: 0.95, bank: 0.7, tunnel: true },
-  { id: 'cloudTunnel', name: 'Cloud Bank Run',      w: 6,  turn: [0.273, 0.702], pitch: [-0.055, 0.066], radius: [0.72, 0.98], nodes: 11, speed: 1.0,  obst: 0.7, rings: 1.2, risk: 0.7,  bank: 0.9, cloudDense: true },
-  { id: 'cityRun',     name: 'City Weave',          w: 7,  turn: [0.546, 1.17],  pitch: [-0.044, 0.044], radius: [0.58, 0.80], nodes: 12, speed: 0.92, obst: 1.4, rings: 0.9, risk: 1.0,  bank: 1.0, lowAlt: true, urban: true },
-  { id: 'towerWeave',  name: 'Tower Weave',         w: 6,  turn: [0.936, 1.638],  pitch: [-0.066, 0.088], radius: [0.60, 0.82], nodes: 13, speed: 0.86, obst: 1.5, rings: 1.0, risk: 1.10, bank: 1.2, urban: true, snake: 2 },
-  { id: 'bridgeSpan',  name: 'Long Span',           w: 6,  turn: [0.039, 0.234],pitch: [-0.033, 0.033], radius: [0.82, 1.02], nodes: 9,  speed: 1.10, obst: 1.2, rings: 1.1, risk: 0.7,  bank: 0.2, structure: 'bridge' },
-  { id: 'gateArray',   name: 'Boost Gate Array',    w: 7,  turn: [0.156, 0.468],  pitch: [-0.055, 0.066], radius: [0.88, 1.12], nodes: 10, speed: 1.0,  obst: 0.6, rings: 2.2, risk: 0.55, bank: 0.6, gates: true },
-  { id: 'islandField', name: 'Floating Islands',    w: 6,  turn: [0.468, 1.092],  pitch: [-0.077, 0.088], radius: [0.75, 1.0],  nodes: 12, speed: 0.95, obst: 1.35,rings: 1.1, risk: 0.9,  bank: 1.0, islands: true },
-  { id: 'stormCell',   name: 'Storm Cell',          w: 4,  turn: [0.546, 1.17],  pitch: [-0.088, 0.099], radius: [0.70, 0.95], nodes: 12, speed: 0.9,  obst: 1.0, rings: 1.0, risk: 1.15, bank: 1.1, storm: true },
-  { id: 'lowPass',     name: 'Low Deck Run',        w: 5,  turn: [0.351, 0.858], pitch: [-0.077, 0.044], radius: [0.62, 0.85], nodes: 11, speed: 1.05, obst: 1.25,rings: 1.0, risk: 1.1,  bank: 1.0, lowAlt: true, forceLow: true },
-  { id: 'highSpeed',   name: 'High Deck Sprint',    w: 6,  turn: [0.0, 0.14],   pitch: [0.011, 0.088],  radius: [1.25, 1.65], nodes: 10, speed: 1.38, obst: 0.4, rings: 1.4, risk: 0.32, bank: 0.15, forceHigh: true },
-  { id: 'splitRoute',  name: 'Deck Split',          w: 6,  turn: [0.234, 0.702],  pitch: [-0.055, 0.066], radius: [1.10, 1.45], nodes: 10, speed: 1.0,  obst: 0.9, rings: 1.2, risk: 0.7,  bank: 0.7, split: true },
-  { id: 'shortcut',    name: 'High-Risk Shortcut',  w: 3,  turn: [0.702, 1.404],  pitch: [-0.11, 0.077], radius: [0.44, 0.60], nodes: 9,  speed: 1.1,  obst: 1.6, rings: 1.3, risk: 1.4,  bank: 1.3, shortcut: true },
-  { id: 'debrisField', name: 'Debris Field',        w: 4,  turn: [0.312, 0.78],  pitch: [-0.066, 0.066], radius: [0.80, 1.05], nodes: 11, speed: 0.95, obst: 1.8, rings: 0.8, risk: 1.25, bank: 0.8 },
+  { id: 'straight',    name: 'Sky Straight',        w: 8,  turn: [0.0, 0.092],   pitch: [-0.02, 0.02], radius: [1.05, 1.30], nodes: 9,  speed: 1.15, obst: 0.7, rings: 1.2, risk: 0.35, bank: 0.1 },
+  { id: 'highway',     name: 'Elevated Highway',    w: 7,  turn: [0.0, 0.144],   pitch: [-0.016, 0.016], radius: [1.45, 1.80], nodes: 11, speed: 1.22, obst: 0.5, rings: 1.5, risk: 0.22, bank: 0.2 },
+  { id: 'sweeper',     name: 'Banked Sweeper',      w: 11, turn: [0.36, 0.688],pitch: [-0.028, 0.028], radius: [1.0, 1.25],  nodes: 12, speed: 1.02, obst: 0.8, rings: 1.1, risk: 0.5,  bank: 1.0 },
+  { id: 'hairpin',     name: 'Sky Hairpin',         w: 8,  turn: [1.245, 1.802], pitch: [-0.032, 0.024], radius: [0.72, 0.92], nodes: 13, speed: 0.68, obst: 0.9, rings: 0.9, risk: 0.95, bank: 1.3 },
+  { id: 'chicane',     name: 'Chicane',             w: 9,  turn: [0.524, 0.885], pitch: [-0.028, 0.028], radius: [0.78, 0.98], nodes: 10, speed: 0.84, obst: 1.0, rings: 0.9, risk: 0.75, bank: 0.8, snake: 1 },
+  { id: 'esses',       name: 'Sky Esses',           w: 8,  turn: [0.721, 1.245],  pitch: [-0.036, 0.036], radius: [0.80, 1.02], nodes: 14, speed: 0.86, obst: 0.9, rings: 1.0, risk: 0.85, bank: 1.1, snake: 2 },
+  { id: 'canyonRun',   name: 'Canyon Run',          w: 7,  turn: [0.393, 0.852],  pitch: [-0.04, 0.012], radius: [0.55, 0.72], nodes: 11, speed: 0.90, obst: 1.3, rings: 0.8, risk: 1.0,  bank: 0.9, lowAlt: true },
+  { id: 'climb',       name: 'Lift Hill',           w: 7,  turn: [0.0, 0.223],   pitch: [0.172, 0.298],  radius: [0.92, 1.15], nodes: 9,  speed: 0.86, obst: 0.6, rings: 1.3, risk: 0.5,  bank: 0.2, lift: true },
+  { id: 'drop',        name: 'Vertical Drop',       w: 8,  turn: [0.0, 0.197],   pitch: [-0.413, -0.241],radius: [0.92, 1.15], nodes: 8,  speed: 1.40, obst: 0.9, rings: 1.3, risk: 0.8,  bank: 0.2, drop: true },
+  { id: 'camelback',   name: 'Camelback',           w: 7,  turn: [0.066, 0.262], pitch: [-0.119, 0.119], radius: [1.0, 1.25],  nodes: 12, speed: 1.10, obst: 0.7, rings: 1.4, risk: 0.6,  bank: 0.3, humps: 3 },
+  { id: 'spiral',      name: 'Helix',               w: 7,  turn: [1.704, 2.555],  pitch: [-0.063, 0.087],  radius: [0.72, 0.92], nodes: 16, speed: 0.80, obst: 0.9, rings: 1.4, risk: 0.9,  bank: 1.5, roll: 0.25 },
+  { id: 'corkscrew',   name: 'Corkscrew',           w: 6,  turn: [0.786, 1.376],  pitch: [-0.071, 0.103], radius: [0.68, 0.88], nodes: 15, speed: 0.86, obst: 0.8, rings: 1.6, risk: 1.0,  bank: 1.2, roll: 1.0 },
+  { id: 'barrelRoll',  name: 'Barrel Roll',         w: 5,  turn: [0.197, 0.59],  pitch: [-0.04, 0.055], radius: [0.72, 0.92], nodes: 13, speed: 1.0,  obst: 0.5, rings: 1.5, risk: 0.95, bank: 0.6, roll: 1.0, invert: true },
+  { id: 'loop',        name: 'Vertical Loop',       w: 4,  turn: [0.033, 0.197],pitch: [-0.048, 0.055], radius: [0.78, 0.96], nodes: 14, speed: 1.05, obst: 0.35,rings: 1.8, risk: 1.05, bank: 0.4, roll: 2.0, invert: true },
+  { id: 'tunnel',      name: 'Sky Tunnel',          w: 6,  turn: [0.164, 0.459], pitch: [-0.028, 0.028], radius: [0.50, 0.66], nodes: 10, speed: 1.05, obst: 1.1, rings: 1.0, risk: 0.95, bank: 0.7, tunnel: true },
+  { id: 'cloudTunnel', name: 'Cloud Bank Run',      w: 6,  turn: [0.229, 0.59], pitch: [-0.04, 0.048], radius: [0.72, 0.98], nodes: 11, speed: 1.0,  obst: 0.7, rings: 1.2, risk: 0.7,  bank: 0.9, cloudDense: true },
+  { id: 'cityRun',     name: 'City Weave',          w: 7,  turn: [0.459, 0.983],  pitch: [-0.032, 0.032], radius: [0.58, 0.80], nodes: 12, speed: 0.92, obst: 1.4, rings: 0.9, risk: 1.0,  bank: 1.0, lowAlt: true, urban: true },
+  { id: 'towerWeave',  name: 'Tower Weave',         w: 6,  turn: [0.786, 1.376],  pitch: [-0.048, 0.063], radius: [0.60, 0.82], nodes: 13, speed: 0.86, obst: 1.5, rings: 1.0, risk: 1.10, bank: 1.2, urban: true, snake: 2 },
+  { id: 'bridgeSpan',  name: 'Long Span',           w: 6,  turn: [0.033, 0.197],pitch: [-0.024, 0.024], radius: [0.82, 1.02], nodes: 9,  speed: 1.10, obst: 1.2, rings: 1.1, risk: 0.7,  bank: 0.2, structure: 'bridge' },
+  { id: 'gateArray',   name: 'Boost Gate Array',    w: 7,  turn: [0.131, 0.393],  pitch: [-0.04, 0.048], radius: [0.88, 1.12], nodes: 10, speed: 1.0,  obst: 0.6, rings: 2.2, risk: 0.55, bank: 0.6, gates: true },
+  { id: 'islandField', name: 'Floating Islands',    w: 6,  turn: [0.393, 0.917],  pitch: [-0.055, 0.063], radius: [0.75, 1.0],  nodes: 12, speed: 0.95, obst: 1.35,rings: 1.1, risk: 0.9,  bank: 1.0, islands: true },
+  { id: 'stormCell',   name: 'Storm Cell',          w: 4,  turn: [0.459, 0.983],  pitch: [-0.063, 0.071], radius: [0.70, 0.95], nodes: 12, speed: 0.9,  obst: 1.0, rings: 1.0, risk: 1.15, bank: 1.1, storm: true },
+  { id: 'lowPass',     name: 'Low Deck Run',        w: 5,  turn: [0.295, 0.721], pitch: [-0.055, 0.032], radius: [0.62, 0.85], nodes: 11, speed: 1.05, obst: 1.25,rings: 1.0, risk: 1.1,  bank: 1.0, lowAlt: true, forceLow: true },
+  { id: 'highSpeed',   name: 'High Deck Sprint',    w: 6,  turn: [0.0, 0.118],   pitch: [0.008, 0.063],  radius: [1.25, 1.65], nodes: 10, speed: 1.38, obst: 0.4, rings: 1.4, risk: 0.32, bank: 0.15, forceHigh: true },
+  { id: 'splitRoute',  name: 'Deck Split',          w: 6,  turn: [0.197, 0.59],  pitch: [-0.04, 0.048], radius: [1.10, 1.45], nodes: 10, speed: 1.0,  obst: 0.9, rings: 1.2, risk: 0.7,  bank: 0.7, split: true },
+  { id: 'shortcut',    name: 'High-Risk Shortcut',  w: 3,  turn: [0.59, 1.179],  pitch: [-0.079, 0.055], radius: [0.44, 0.60], nodes: 9,  speed: 1.1,  obst: 1.6, rings: 1.3, risk: 1.4,  bank: 1.3, shortcut: true },
+  { id: 'debrisField', name: 'Debris Field',        w: 4,  turn: [0.262, 0.655],  pitch: [-0.048, 0.048], radius: [0.80, 1.05], nodes: 11, speed: 0.95, obst: 1.8, rings: 0.8, risk: 1.25, bank: 0.8 },
 ];
 export const SEGMENTS_BY_ID = Object.fromEntries(SEGMENTS.map((s) => [s.id, s]));
 
@@ -2008,7 +1991,7 @@ export const DEFAULT_SAVE = {
   onboarded: false,
   credits: 0,
   /** TWO cars unlocked, THREE earned. */
-  unlocked: ['apex', 'vulcan'],
+  unlocked: ['apex'],
   selectedCar: 'apex',
   selectedMode: 'endless',
   /** Highest story chapter cleared. 0 means only chapter 1 is available. */

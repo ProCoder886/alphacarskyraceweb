@@ -45,15 +45,22 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
   'draco3d.encoder': await draco3d.createEncoderModule(),
 });
 
-const SRC = process.argv[2];
-if (!SRC) { console.error('usage: node tools/rig-wheels.mjs <source-dir> [out-dir]'); process.exit(1); }
-const OUT = process.argv[3] || 'Assets/3d/vehicles';
+/* Either a directory of sources with the map below, or a single file named on
+ * the command line as `--one <file> <id>`. */
+const ONE = process.argv[2] === '--one' ? { src: process.argv[3], id: process.argv[4] } : null;
+const SRC = ONE ? path.dirname(ONE.src) : process.argv[2];
+if (!SRC) {
+  console.error('usage: node tools/rig-wheels.mjs <source-dir> [out-dir]');
+  console.error('       node tools/rig-wheels.mjs --one <file.glb> <car-id> [out-dir]');
+  process.exit(1);
+}
+const OUT = (ONE ? process.argv[5] : process.argv[3]) || 'Assets/3d/vehicles';
 await fs.mkdir(OUT, { recursive: true });
 
 const RIG = {};
 /* Source file → car id in js/config.js. The names are whatever the generator
  * produced; the ids are the game's. */
-const JOBS = [
+const JOBS = ONE ? [{ src: path.basename(ONE.src), id: ONE.id }] : [
   { src: 'blue_sports_car_3d_modeloptimized.glb',  id: 'apex'    },
   { src: 'red_sports_car_3d_modeloptimized.glb',   id: 'vulcan'  },
   { src: 'green_sports_car_3d_modeloptimized.glb', id: 'venom'   },
@@ -130,6 +137,18 @@ for (const job of JOBS) {
 
   for (const lod of [0, 1]) {
     const doc = await io.read(path.join(SRC, job.src));
+    /* Read the vehicle metadata NOW, before the transforms: `flatten()`
+     * collapses the node hierarchy and takes CarRoot's extras with it. A model
+     * authored to the html5-racing-vehicle-v1 schema keeps its tuning here, so
+     * the game has one place to read it from rather than the same numbers
+     * written down twice. */
+    const srcVehicle = (() => {
+      for (const n of doc.getRoot().listNodes()) {
+        const ex = n.getExtras?.();
+        if (ex && ex.vehicle) return ex;
+      }
+      return null;
+    })();
     const before = triCount(doc);
     const target = lod === 0 ? 46000 : 9000;
 
@@ -221,18 +240,24 @@ for (const job of JOBS) {
     const scene = doc.getRoot().listScenes()[0];
     for (const n of root_nodes(doc)) scene.removeChild(n);
     const carRoot = doc.createNode('CarRoot');
+    if (srcVehicle) carRoot.setExtras(srcVehicle);
     scene.addChild(carRoot);
 
-    const bodyMesh = doc.createMesh('Body').addPrimitive(makePrim(groups[4], [0, 0, 0]));
-    carRoot.addChild(doc.createNode('Body').setMesh(bodyMesh));
+    const bodyMesh = doc.createMesh('Car_Body').addPrimitive(makePrim(groups[4], [0, 0, 0]));
+    carRoot.addChild(doc.createNode('Car_Body').setMesh(bodyMesh));
 
     const report = [];
     named.forEach((nw, k) => {
       const off = [nw.w.x, nw.w.r, nw.w.z];
-      const m = doc.createMesh(nw.name + '_Wheel').addPrimitive(makePrim(groups[k], off));
-      const wheelNode = doc.createNode(nw.name + '_Wheel').setMesh(m);
+      /* Names follow the html5-racing-vehicle-v1 schema — CarRoot / Car_Body /
+       * Wheel_FL … — so a model authored to that convention drops straight in.
+       * These wheels carry real geometry rather than being empty markers,
+       * which is the difference between a wheel that turns and one that
+       * cannot. */
+      const m = doc.createMesh('Wheel_' + nw.name).addPrimitive(makePrim(groups[k], off));
+      const wheelNode = doc.createNode('Wheel_' + nw.name).setMesh(m);
       if (nw.steer) {
-        const pivot = doc.createNode(nw.name + '_Steer').setTranslation(off);
+        const pivot = doc.createNode('Steer_' + nw.name).setTranslation(off);
         pivot.addChild(wheelNode);
         carRoot.addChild(pivot);
       } else {
@@ -261,6 +286,11 @@ for (const job of JOBS) {
       const span = Math.max(...[...Array(pos.length / 3)].map((_, i) => pos[i * 3 + 2]))
                  - Math.min(...[...Array(pos.length / 3)].map((_, i) => pos[i * 3 + 2]));
       RIG[job.id] = {
+        /* What the source declared about itself, verbatim. Where it disagrees
+         * with the geometry — the schema's wheel radius is a generic 0.33 m
+         * and this mesh's are 0.53 and 0.69 — the MEASURED numbers below win,
+         * because those are the wheels the player can actually see. */
+        declared: srcVehicle ? srcVehicle.vehicle : null,
         modelLength: +span.toFixed(4),
         wheels: named.map((nw) => ({
           name: nw.name, steer: nw.steer,

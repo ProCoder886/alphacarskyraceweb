@@ -1808,6 +1808,10 @@ const CAM_ZOOM_STEP = 0.15;
  * makes the speed land. Bird's-eye is the opposite extreme and earns its place
  * as a way to read the road ahead through a technical section.
  */
+/** Wheel and steering-pivot node names, either order. */
+const WHEEL_NODE_RE = /(^|_)Wheel(_|$)/i;
+const STEER_NODE_RE = /(^|_)Steer(_|$)/i;
+
 const CAM_MODES = [
   { id: 'chase', name: 'Chase', dist: 5.15, height: 1.85, look: 24, fov: 68 },
   { id: 'bonnet', name: 'Bonnet', dist: -1.1, height: 1.05, look: 60, fov: 74 },
@@ -2342,7 +2346,10 @@ export class CarFactory {
     const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
     const found = [];
     group.traverse((n) => {
-      if (!/_Wheel$/i.test(n.name || '')) return;
+      /* Both spellings: `Wheel_FL` is the html5-racing-vehicle-v1 schema the
+       * models are authored to, `FL_Wheel` is the older order some tools emit.
+       * Matching either means a model dropped in from anywhere still rigs. */
+      if (!WHEEL_NODE_RE.test(n.name || '')) return;
       const pos = new THREE.Vector3().setFromMatrixPosition(n.matrixWorld).applyMatrix4(inv);
       // The wheel's own geometry is centred on its axle, so its bounding box
       // gives the tyre radius and width directly.
@@ -2351,8 +2358,8 @@ export class CarFactory {
       found.push({
         node: n,
         nodeName: n.name,
-        steerName: /_Steer$/i.test(n.parent?.name || '') ? n.parent.name : null,
-        steerNode: /_Steer$/i.test(n.parent?.name || '') ? n.parent : null,
+        steerName: STEER_NODE_RE.test(n.parent?.name || '') ? n.parent.name : null,
+        steerNode: STEER_NODE_RE.test(n.parent?.name || '') ? n.parent : null,
         x: pos.x, y: pos.y, z: pos.z,
         radius: Math.max(size.y, size.z) * 0.5,
         width: size.x,

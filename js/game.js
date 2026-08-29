@@ -549,6 +549,7 @@ export class Game {
     this.ui.clearCombatHud();
     this.audio.setMenuMusic();
     this.audio.stopEngine();
+    this.audio.setAmbience(false);
     if (this.director) { this.director.dispose(); this.director = null; }
   }
 
@@ -640,7 +641,10 @@ export class Game {
 
     this.world.update(dt, this.player.position, this.elapsed);
     this.world.stream(this.scheduler, m.distance);
+    /* The menu backdrop has a venue and therefore a weather, but the player
+     * is not in it — set the bed's shape without switching it on. */
     this.audio.setEnvironment(WEATHER[this.world.weatherId], 0.3, this.world.biome.ceiling ? 1 : 0);
+    this.audio.setAmbience(false);
   }
 
   /* =====================================================================
@@ -845,6 +849,7 @@ export class Game {
     });
 
     this.audio.igniteEngine();
+    this.audio.setAmbience(true);
     this.audio.setMusic(
       cfg.campaign?.boss ? 'boss' : (m.id === 'survival' ? 'survival' : m.id === 'timeattack' ? 'timeattack' : m.id === 'free' ? 'free' : 'race'),
       0.4,
@@ -1932,6 +1937,7 @@ export class Game {
     this.state = 'results';
     this.ui.setHudVisible(false);
     this.audio.stopEngine();
+    this.audio.setAmbience(false);
     this.audio.play(success ? 'victory' : 'defeat');
     this.audio.setMusic(success ? 'victory' : 'gameover', 0.5);
 
@@ -2092,6 +2098,7 @@ export class Game {
       this.prePauseState = this.state;
       this.state = 'paused';
       this.audio.stopEngine();
+      this.audio.setAmbience(false);
       this.audio.setMusicIntensity(0.15);
       const cfg = this.runConfig;
       this.ui.showPause(
@@ -2115,6 +2122,7 @@ export class Game {
     } else if (!want && this.state === 'paused') {
       this.state = this.prePauseState || 'racing';
       this.audio.startEngine();
+      this.audio.setAmbience(true);
       this.ui.showScreen('none');
       this.ui.setHudVisible(true);
       this.perf.lastTime = 0;              // avoid a giant first delta

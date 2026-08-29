@@ -15,7 +15,7 @@
  * Bump CACHE_VERSION whenever the shipped files change.
  */
 
-const CACHE_VERSION = 'alpha-sky-car-race-3d-v2';
+const CACHE_VERSION = 'alpha-sky-car-race-3d-v3';
 const SHELL = [
   './',
   './index.html',
@@ -39,12 +39,10 @@ const SHELL = [
   './js/performance.js',
   './vendor/three/build/three.module.min.js',
   './vendor/three/build/three.core.min.js',
-  /* The two cars that are unlocked from the first launch. Everything else in
-   * Assets/ is pulled in on demand by the cache-first rule. */
+  /* The car. Small enough to pre-cache with the shell, and the game cannot
+   * start without it. */
   './Assets/3d/vehicles/apex.glb',
   './Assets/3d/vehicles/apex.lod1.glb',
-  './Assets/3d/vehicles/vulcan.glb',
-  './Assets/3d/vehicles/vulcan.lod1.glb',
 ];
 
 self.addEventListener('install', (event) => {

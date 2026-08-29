@@ -775,21 +775,14 @@ export class RaceDirector {
       const pick = pool[Math.min(pool.length - 1, Math.floor(Math.abs(this.rng.gauss(0, 1.6))))];
       chosen.push(pick);
     }
-    const specs = CARS.filter((a) => a.id !== playerSpec.id);
+    /* Every rival drives the same car as the player — there is one in the
+     * roster. What separates them on the grid is the archetype: skill, line,
+     * aggression and how greedily they spend nitrous, which was always where
+     * the difference actually came from. */
+    const rivalSpec = CARS_BY_ID[playerSpec.id] || CARS[0];
     for (let i = 0; i < count; i++) {
       const arch = chosen[i];
-      /* Match the car to the personality where the garage has one that fits.
-       * It is five cars across eight archetypes, so several deliberately
-       * share — the ones without an entry fall through to the round-robin
-       * below, which is what keeps a full grid from being one car. */
-      const wanted = {
-        speed: 'vulcan', agile: 'venom', defensive: 'vulcan', aggressive: 'phantom',
-        technical: 'venom', elite: 'phantom', legendary: 'omega', balanced: 'apex',
-      }[arch.id];
-      const spec = CARS_BY_ID[wanted] && wanted !== playerSpec.id
-        ? CARS_BY_ID[wanted]
-        : specs[i % specs.length];
-      const r = new AIRacer(this.render, this.world, spec, arch, D, i, this.world.seed);
+      const r = new AIRacer(this.render, this.world, rivalSpec, arch, D, i, this.world.seed);
       /* A staggered grid, two abreast down the deck. Rows are eight metres
        * apart and the lanes are three, which is a real starting grid rather
        * than a line of cars occupying the same metre of road. */

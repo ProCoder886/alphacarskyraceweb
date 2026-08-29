@@ -29,9 +29,14 @@ import { disposeObject } from './performance.js';
  *
  * Curvature is turn over distance and grade is rise over distance, so the one
  * lever that makes the whole road gentler without changing a single segment's
- * character is to give each of them more road to do it in.
+ * character is to give each of them more road to do it in. At 2.15 a corner
+ * that the table describes in 900 m is laid out over nearly two kilometres,
+ * which is what turns a set of folds into a road somebody surveyed.
  */
-const PATH_STRETCH = 1.45;
+const PATH_STRETCH = 2.15;
+
+/** Nodes of flat, straight, level deck at the start of every road. */
+const START_LINE_NODES = 6;
 
 /** Odds a segment carries a jump ramp, and the least road between two. */
 const RAMP_CHANCE = 0.30;
@@ -345,7 +350,47 @@ export class RacePath {
     const startH = terrain.surface(0, 0);
     this.cursor.pos.set(0, startH + this.cursor.agl, 0);
     this._pushNode(this.cursor, SEGMENTS_BY_ID.straight, 0);
+    /* THE START LINE.
+     *
+     * Every run opens on a genuinely flat, straight, level stretch — no
+     * gradient, no turn, no bank — long enough to hold the whole grid and to
+     * launch down. Leaving the first segment to the generator meant a race
+     * could begin halfway up a lift hill or leaned over in a banked corner,
+     * with the cars on the grid pointing at different pieces of sky.
+     *
+     * It is built here rather than weighted in `_pickSegment` because "the
+     * first N metres are flat" is a guarantee, and a weighting is not. */
+    this._buildStartLine();
     this.extendSegments(4);
+  }
+
+  /**
+   * Lay a level straight at the start of the road.
+   *
+   * Pitch, roll and bank are all forced to zero and held there, and the
+   * heading is left exactly as the cursor found it, so the grid sits square on
+   * a flat deck whatever venue or mode is running.
+   */
+  _buildStartLine() {
+    const seg = SEGMENTS_BY_ID.straight;
+    const startIndex = this.nodes.length;
+    const cur = this.cursor;
+    cur.pitch = 0;
+    cur.roll = 0;
+    for (let i = 0; i < START_LINE_NODES; i++) {
+      cur.radius = damp(cur.radius, WORLD.corridorRadius * (this.coaster.width || 1), 2.4, 0.2);
+      cur.pos.x += Math.sin(cur.heading) * this.spacing;
+      cur.pos.z += Math.cos(cur.heading) * this.spacing;
+      // Level: the deck holds the height it opened at rather than following
+      // the ground, so the first stretch is flat even over rolling terrain.
+      this._pushNode(cur, seg, 0);
+    }
+    this.segments.push({
+      seg, startIndex, endIndex: this.nodes.length - 1,
+      startDist: this.nodes[startIndex].dist,
+      endDist: this.nodes[this.nodes.length - 1].dist,
+      shortcut: false, split: false, risk: 0, rngSeed: this.rng.int(0, 1e9),
+    });
   }
 
   /** Mid-point of the venue's slung height, used for the opening node. */
@@ -597,7 +642,7 @@ export class RacePath {
        * curvature a car actually feels stays inside what its tyres can hold at
        * racing speed. A road that turns faster than that is not a corner, it
        * is a corner you cannot take. */
-      const turnRate = (turnMag / nodes) * dir * 1.45;
+      const turnRate = (turnMag / nodes) * dir * 1.12;
       cur.heading += turnRate;
 
       /* Grade. Camelback humps are a third of what they were, the approach
@@ -606,9 +651,9 @@ export class RacePath {
        * not a road, it is a wall; even a coaster lift hill tops out around
        * thirty, and everything that is not a lift or a drop stays gentler
        * still so the deck reads as an elevated highway. */
-      const humpPitch = humps ? Math.sin(f * Math.PI * humps * 2) * 0.12 : 0;
-      cur.pitch = damp(cur.pitch, pitchTarget * ease + humpPitch, 1.9, 4 / nodes);
-      const pitchCap = (seg.lift || seg.drop) ? 0.52 : 0.26;
+      const humpPitch = humps ? Math.sin(f * Math.PI * humps * 2) * 0.085 : 0;
+      cur.pitch = damp(cur.pitch, pitchTarget * ease + humpPitch, 1.35, 4 / nodes);
+      const pitchCap = (seg.lift || seg.drop) ? 0.40 : 0.175;
       cur.pitch = clamp(cur.pitch, -pitchCap, pitchCap);
 
       /* Bank follows the TURN RATE, not the segment: enter and exit flat,

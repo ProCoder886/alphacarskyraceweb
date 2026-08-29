@@ -5,13 +5,13 @@ drive a prototype hypercar down a banked road suspended a kilometre above the
 landscape — through hairpins, corkscrews, helices and full vertical loops —
 against a grid of rivals, on a road that is grown fresh from a new seed every
 launch. Every route, venue, cloud, texture, sound effect and piece of music is
-generated procedurally at runtime. Four of the five cars are modelled meshes
-loaded from `Assets/3d/vehicles/`; all five carry a procedural body lofted from
-parametric shape data as their fallback.
+generated procedurally at runtime. The car is a modelled mesh loaded from
+`Assets/3d/vehicles/`, authored to the `html5-racing-vehicle-v1` schema, with a
+procedural body lofted from parametric shape data as its fallback.
 
 ```
 Endless Sky Run · Hard · Green Valley · Clear   ← the defaults
-11 game modes incl. 15-chapter Story Mode · 6 venues + random · 5 cars · 5 powers
+11 game modes incl. 15-chapter Story Mode · 6 venues + random · 5 powers
 500 km/h envelope, 425 km/h thermal redline · packs of up to 120 hostiles
 Chase, bonnet and cockpit cameras · route guidance chevrons
 Extreme on landscape mobile, High on desktop, held between 60 and 120 FPS
@@ -102,7 +102,7 @@ sw.js                      offline cache for the shell + engine + the two open c
 css/                       main · menu · hud · mobile · animations
 js/                        thirteen modules (see below)
 vendor/three/              three.js r180, vendored (MIT)
-Assets/3d/vehicles/        the four modelled cars (.glb, LOD0 + LOD1)
+Assets/3d/vehicles/        the car (.glb, LOD0 + LOD1)
 Assets/3d/manifest.json    asset index, also written by the Tripo3D pipeline
 tools/tripo/               Tripo3D asset generation pipeline
 ```
@@ -208,39 +208,44 @@ so the hole in an arch is a hole and you can drive through it. Impacts against
 the road furniture resolve in road space, which is what stops a hit at 500 km/h
 throwing the car off a banked wall in the wrong direction.
 
-**Cars.** Five: two unlocked from the first launch (VX-9 Apex, RS-7 Vulcan) and
-three earned — GT-4 Venom at 12 000 credits, XR-1 Phantom at 28 000, and OM-X
-Omega for a win on Legendary. Four are modelled meshes at ~46k triangles with a
-~9k LOD for rivals, Draco-compressed with WebP textures; Omega is lofted at
-runtime from parametric shape data. None of the four arrived pointing where the
-game wanted, so each carries a solved quaternion in `config.js` that turns the
-authored nose onto local −Z, scales it to its design length and sets the wheels
-on the deck. Exhaust anchors are in that corrected frame, so flames and tyre
-smoke come off the real geometry.
+**The car.** One, and it ships as `red_sports_car_game_ready.glb` — authored to
+the `html5-racing-vehicle-v1` schema, with `CarRoot / Car_Body / Wheel_*` nodes
+and vehicle metadata embedded in its extras. Everything that is not geometry is
+read from that metadata: 1500 kg, the centre of mass, the suspension rest length
+and spring and damper rates, the friction slip, the steering range, the brake
+torque, the six gear ratios, the final drive and the rear-wheel-drive layout.
 
-**The wheels are cut out of the body.** The source models are single fused
-shells — one mesh, one primitive, one connected component, wheels welded into
-the bodywork — so there was nothing to separate and "split by loose parts"
-finds one part. `tools/rig-wheels.mjs` cuts them out geometrically instead:
-locate each wheel from its contact patch on the ground (the only geometry that
-touches it), measure the tyre radius from the gap between tyre and arch and the
-tyre width from the footprint, then take every triangle lying wholly inside
-that cylinder.
+Two deliberate departures. The declared peak torque is 320 Nm, which is what a
+real car of this size makes and which tops out near 190 km/h against this game's
+drag — the game's own figure stands so the 500 km/h ceiling is reachable, and the
+honest number is recorded beside it. And the declared wheel radius is a generic
+0.33 m where the wheels actually modelled on this body measure 0.53 m at the
+front and 0.69 m at the rear, so the rig is **measured off the geometry** at load
+time rather than taken from the declaration. Where the metadata and the mesh
+disagree, the mesh wins — it is the thing the player can see.
+
+**The wheels are cut out of the body.** The shipped model's `Wheel_*` nodes are
+empty markers: its own extras say `visualMeshEmbeddedInCarBody`, and the body is
+a single fused shell of 988,745 triangles with the wheels welded in. There is
+nothing to separate and "split by loose parts" finds one part.
+`tools/rig-wheels.mjs` cuts them out geometrically instead: locate each wheel
+from its contact patch on the ground (the only geometry that touches it), measure
+the tyre radius from the gap between tyre and arch and the tyre width from the
+footprint, then take every triangle lying wholly inside that cylinder.
 
 Wholly inside matters. Classifying by the triangle's centroid looks equivalent
 and is not — on a mesh decimated to 46k the triangles around an arch are large,
-so one centred just inside the cut can reach a third of the wheel radius
-outside it. That produced a clean disc with a spiky star of bodywork around it,
-and the spikes flailed the moment a wheel turned. Requiring containment brings
-each wheel out round to within 3%, and the straddling triangles stay on the
-body where the arch hides the seam.
+so one centred just inside the cut can reach a third of the wheel radius outside
+it. That produced a clean disc with a spiky star of bodywork around it, and the
+spikes flailed the moment a wheel turned. Requiring containment brings each wheel
+out round to within 3%, and the straddling triangles stay on the body where the
+arch hides the seam.
 
-The result is re-exported as a rig — `CarRoot / Body / FL_Steer > FL_Wheel /
-FR_Steer > FR_Wheel / RL_Wheel / RR_Wheel` — so the steering pivot yaws, the
-wheel inside it spins about its axle, and the whole assembly rides its spring,
-all three independently. The physics measures its wheel positions, radii and
-widths off that same rig at load time, so the model and the simulation cannot
-disagree about where a wheel is.
+The result is re-exported keeping the schema's names — `CarRoot / Car_Body /
+Steer_FL > Wheel_FL / …` — so the steering pivot yaws, the wheel inside it spins
+about its axle, and the whole assembly rides its spring, all three
+independently. It also drops from 5.2 MB and 988k triangles to 500 KB and 28k,
+with a 6k LOD for the grid.
 
 **Driving model.** Four wheels on real suspension, load-sensitive tyres, and an
 engine driving them through a seven-speed gearbox — solved in the DECK'S frame
@@ -416,11 +421,22 @@ chapter 1 rather than being the same fight with a bigger number on the objective
 
 ## 3D assets
 
-The four modelled cars live in `Assets/3d/vehicles/` and are listed both on their
-car entries in `config.js` and in `Assets/3d/manifest.json`. They are also the
-cars hostiles drive, so the pack keeps its full silhouette variety whatever the
-player has unlocked. They are optional in the strict sense: if a `.glb` fails to
-load, that car falls back to its procedural body and the game boots normally.
+The car lives in `Assets/3d/vehicles/` and is listed both on its entry in
+`config.js` and in `Assets/3d/manifest.json`. Rivals and hostiles drive it too —
+what separates them on the grid is the archetype: skill, racing line, aggression
+and how greedily they spend nitrous, which is where the difference always
+actually came from. It is optional in the strict sense: if the `.glb` fails to
+load, the car falls back to its procedural body and the game boots normally.
+
+Rigging a new model is one command:
+
+```bash
+node tools/rig-wheels.mjs --one path/to/car.glb apex
+```
+
+It fits the wheels, cuts them out, decimates to a 46k hero mesh and a 9k LOD,
+Draco-compresses, and writes a `rig.json` beside the output with the geometry it
+measured and whatever vehicle metadata the source declared.
 
 `tools/tripo/` contains a pipeline that generates further models with the Tripo3D
 API, validates and optimises them, builds LODs and appends them to
