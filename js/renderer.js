@@ -1844,6 +1844,10 @@ export class CameraRig {
     this.lookAt = new THREE.Vector3();
     this.up = new THREE.Vector3(0, 1, 0);
     this.shake = 0;
+    /* A sustained tremble, held at a level rather than accumulated. See
+     * holdShake — this is the channel high speed uses, and it is deliberately
+     * separate from `shake` so a buffet cannot stack into an impact. */
+    this.shakeHold = 0;
     this.shakeFreq = 26;
     this.shakeTime = 0;
     this.rollBlend = 0;
@@ -1887,8 +1891,27 @@ export class CameraRig {
   /** True while the view is from inside the car, which must not be drawn. */
   get hidesCar() { return !!this.mode.hideSelf; }
 
+  /** A jolt: lands at once and decays. Impacts, landings, gunfire. */
   addShake(amount, freq = 26) {
     this.shake = Math.min(1.6, this.shake + amount * (this.reducedMotion ? 0.35 : 1));
+    this.shakeFreq = freq;
+  }
+
+  /**
+   * Hold a steady tremble AT `level`, for as long as the caller keeps asking.
+   *
+   * A sustained buffet fed through addShake climbs: each frame adds and only
+   * 2.6/s comes off, so anything held for more than a second or so pins the
+   * rig at its clamp and stays there. That is how the top of the speed range
+   * ended up shaking the picture apart — the amplitude had nothing to do with
+   * how fast you were going, only with how long you had been going fast.
+   *
+   * This is a floor instead. It has to be re-asserted every frame, so it
+   * tracks the buffet exactly and vanishes the moment the caller stops; jolts
+   * from addShake still ride on top of it and decay back down to it.
+   */
+  holdShake(level, freq = 26) {
+    this.shakeHold = Math.max(this.shakeHold, level * (this.reducedMotion ? 0.35 : 1));
     this.shakeFreq = freq;
   }
 
@@ -1995,7 +2018,7 @@ export class CameraRig {
     const blend = m.rigid ? 1.0 : (this.reducedMotion ? 0.45 : 0.94);
     this.up.lerpVectors(this._worldUp, upTarget, blend).normalize();
     // A snap is a snap: no shake carried over from whatever happened last run.
-    if (snap) this.shake = 0;
+    if (snap) { this.shake = 0; this.shakeHold = 0; }
 
     this.camera.position.copy(this.position);
     this.camera.up.copy(this.up);
@@ -2003,7 +2026,7 @@ export class CameraRig {
 
     // --- shake ------------------------------------------------------------
     const buffet = (params.turbulence ?? 0) * 0.16 + Math.pow(speed01, 3) * 0.06;
-    const totalShake = this.shake + buffet;
+    const totalShake = this.shake + this.shakeHold + buffet;
     if (totalShake > 0.0008) {
       this.shakeTime += dt * this.shakeFreq;
       const t = this.shakeTime, s = this._noiseSeed;
@@ -2016,6 +2039,8 @@ export class CameraRig {
       this.camera.rotateZ(nz * totalShake * 0.014);
       this.shake = Math.max(0, this.shake - dt * 2.6);
     }
+    // Consumed. A held tremble lives exactly one frame unless re-asserted.
+    this.shakeHold = 0;
 
     // --- dynamic FOV ------------------------------------------------------
     // The garage preview drops the camera to a 34° long lens. Easing back out

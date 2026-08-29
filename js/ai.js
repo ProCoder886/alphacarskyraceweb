@@ -406,9 +406,15 @@ export class AIRacer {
      * catch you once both stages are lit, which turns every pursuit into a
      * formality. */
     cap = clamp(cap, PHYSICS.minSpeed, SPEED.maxMs);
-    // Approach the target speed at a rate set by the car's acceleration —
-    // heavy cars visibly take longer to wind back up out of a corner.
-    const rate = this.speed < cap ? (this.accel / 22) : 2.2;
+    /* Approach the target speed at a rate set by the car's acceleration —
+     * heavy cars visibly take longer to wind back up out of a corner.
+     *
+     * `accelScale` rides along because the player's longitudinal axis was
+     * halved and the grid has to stay on the same clock: rivals winding up
+     * twice as fast out of every corner is not a harder race, it is a
+     * different game. Lifting off is not scaled — a car slowing down is not
+     * a car accelerating. */
+    const rate = this.speed < cap ? (this.accel / 22) * PHYSICS.accelScale : 2.2;
     this.speed = clamp(damp(this.speed, cap, rate, sdt), PHYSICS.minSpeed * 0.6, SPEED.maxMs);
 
     /* --- integrate along the route ------------------------------------- */
@@ -599,6 +605,34 @@ function buildTrafficGeometry(kind) {
         w.rotateZ(Math.PI / 2); w.translate(x, 0.42, z); parts.push(w);
       }
     }
+  } else if (kind === 'coach') {
+    // Long-distance passenger coach. Tall, wide and slow — the one piece of
+    // traffic you cannot see past, which is what makes it interesting.
+    const body = new THREE.BoxGeometry(2.7, 3.1, 11.4);
+    body.translate(0, 2.0, 0); parts.push(body);
+    const glass = new THREE.BoxGeometry(2.72, 1.0, 9.0);
+    glass.translate(0, 2.9, -0.4); parts.push(glass);
+    const nose = new THREE.BoxGeometry(2.5, 1.4, 1.2);
+    nose.translate(0, 1.5, -6.0); parts.push(nose);
+    for (const z of [-4.2, 3.4, 4.9]) {
+      for (const x of [-1.32, 1.32]) {
+        const w = new THREE.CylinderGeometry(0.5, 0.5, 0.36, 8);
+        w.rotateZ(Math.PI / 2); w.translate(x, 0.5, z); parts.push(w);
+      }
+    }
+  } else if (kind === 'compact') {
+    // A small civilian hatchback. The most numerous thing on any road, and
+    // the only traffic that moves fast enough to be worth slipstreaming.
+    const body = new THREE.BoxGeometry(1.75, 0.86, 3.9);
+    body.translate(0, 0.72, 0); parts.push(body);
+    const cabin = new THREE.BoxGeometry(1.6, 0.72, 2.0);
+    cabin.translate(0, 1.44, 0.15); parts.push(cabin);
+    for (const z of [-1.32, 1.36]) {
+      for (const x of [-0.82, 0.82]) {
+        const w = new THREE.CylinderGeometry(0.32, 0.32, 0.26, 8);
+        w.rotateZ(Math.PI / 2); w.translate(x, 0.32, z); parts.push(w);
+      }
+    }
   } else { // drone — maintenance quad, hovering just off the deck
     const body = new THREE.OctahedronGeometry(0.55, 0);
     body.scale(1, 0.6, 1.6); body.translate(0, 1.5, 0); parts.push(body);
@@ -612,6 +646,21 @@ function buildTrafficGeometry(kind) {
   return merged;
 }
 
+/* Collision radius per kind, which is HALF THE VEHICLE'S LENGTH — an
+ * articulated hauler is eighteen metres of trailer and a compact is under
+ * four. These were all sized off the width before, which made an articulated
+ * rig a 3.6 m ball that a car could drive most of the way through. */
+const TRAFFIC_RADIUS = { hauler: 6.4, coach: 5.4, van: 2.9, compact: 1.9, drone: 1.2 };
+/* How much of the impact the car eats, per kind. Hitting fourteen tonnes of
+ * articulated freight is not the same event as clipping a maintenance drone,
+ * and a collision model that cannot tell them apart makes the drone the most
+ * lethal object on the road. 1.0 is "as heavy as the car". */
+const TRAFFIC_HEFT = { hauler: 1.45, coach: 1.30, van: 1.0, compact: 0.82, drone: 0.34 };
+/** Cruise speed band per kind, m/s. A compact keeps up; a hauler does not. */
+const TRAFFIC_SPEED = {
+  hauler: [20, 34], coach: [24, 38], van: [26, 46], compact: [34, 58], drone: [8, 22],
+};
+
 class TrafficCar {
   constructor(mesh, kind, radius) {
     this.mesh = mesh;
@@ -622,6 +671,7 @@ class TrafficCar {
     this.active = false;
     this.life = 0;
     this.damage = 22;
+    this.heft = TRAFFIC_HEFT[kind] ?? 1;
     this.soft = false;
     this.type = 'traffic';
     /* Track-space state. Traffic drives the deck like everything else, so it
@@ -630,6 +680,12 @@ class TrafficCar {
     this.distanceAlong = 0;
     this.lateral = 0;
     this.speed = 0;
+    /* Wreck state. A wrecked vehicle has left track space and is falling
+     * through the world under its own velocity — it is scenery at that point,
+     * not a hazard, so it is off the collider list the frame it is hit. */
+    this.wrecked = false;
+    this.spin = new THREE.Vector3();
+    this.fall = new THREE.Vector3();
   }
 }
 
@@ -645,52 +701,124 @@ export class TrafficManager {
     this.spawnTimer = 2;
     this.densityScale = 1;
 
+    this.debris = [];
+
     this.geos = {
       hauler: buildTrafficGeometry('hauler'),
+      coach: buildTrafficGeometry('coach'),
       van: buildTrafficGeometry('van'),
+      compact: buildTrafficGeometry('compact'),
       drone: buildTrafficGeometry('drone'),
     };
     this.mats = {
       hauler: render.materials.structure(0xdbe0e4, 0.35, 0.52),
+      coach: render.materials.structure(0xc4ccd2, 0.3, 0.46),
       van: render.materials.structure(0x8a9364, 0.4, 0.62),
+      compact: render.materials.structure(0xb0473c, 0.42, 0.44),
       drone: render.materials.structure(0x2c3138, 0.75, 0.4),
     };
     this.lightMat = render.materials.emissiveBasic(0xff3b30);
 
-    const cap = Math.round(16 * quality.preset.trafficDensity * difficulty.trafficDensity);
+    /* ---- how much traffic there is ---------------------------------------
+     * Difficulty counts twice, deliberately. It sets how MANY vehicles can be
+     * on the road at once (this pool) and, in update(), how often another one
+     * joins — so a step up in difficulty is a visibly busier road rather than
+     * the same handful of haulers arriving slightly more often. Casual runs a
+     * near-empty deck; Extreme runs one you have to thread.
+     *
+     * Squaring the difficulty term is what makes the top of the range feel
+     * like a different road: 1.35 becomes 1.82, while 0.5 becomes 0.25. */
+    const diffWeight = difficulty.trafficDensity * difficulty.trafficDensity;
+    const cap = clamp(Math.round(30 * quality.preset.trafficDensity * diffWeight), 4, 44);
+    /* The mix, not a rotation. Compacts and vans are what a road is mostly
+     * made of; haulers and coaches are the ones you have to plan around. */
+    const MIX = ['compact', 'van', 'compact', 'hauler', 'compact', 'van',
+      'coach', 'compact', 'drone', 'van', 'hauler', 'compact'];
     for (let i = 0; i < cap; i++) {
-      const kind = ['hauler', 'van', 'drone'][i % 3];
+      const kind = MIX[i % MIX.length];
       const g = new THREE.Group();
       const body = new THREE.Mesh(this.geos[kind], this.mats[kind]);
       g.add(body);
       // Rear marker light, so a hauler at the end of a straight is a hauler
       // you saw rather than one you found.
       const light = new THREE.Mesh(new THREE.SphereGeometry(0.22, 5, 4), this.lightMat);
-      light.position.set(0, kind === 'drone' ? 1.9 : 1.6, kind === 'hauler' ? 9.6 : 3.0);
+      light.position.set(0, kind === 'drone' ? 1.9 : 1.6,
+        kind === 'hauler' ? 9.6 : kind === 'coach' ? 5.8 : kind === 'compact' ? 2.0 : 3.0);
       g.add(light);
       g.visible = false;
       render.scene.add(g);
-      this.pool.push(new TrafficCar(g, kind, kind === 'drone' ? 1.2 : kind === 'hauler' ? 3.6 : 2.2));
+      const car = new TrafficCar(g, kind, TRAFFIC_RADIUS[kind] || 2.2);
+      /* The collider record IS the vehicle, and the player collides against
+       * collider records without ever knowing where they came from. A back
+       * reference is what lets an impact take the thing it hit off the road
+       * rather than bouncing off it like a bollard. */
+      car.manager = this;
+      this.pool.push(car);
     }
     this._s = {};
   }
 
-  spawn(playerDistance) {
-    const t = this.pool.find((x) => !x.active);
-    if (!t) return;
+  spawn(playerDistance, atDistance = null) {
+    const t = this.pool.find((x) => !x.active && !x.wrecked);
+    if (!t) return null;
     const path = this.world.path;
-    const ahead = this.rng.float(420, 1500);
-    t.distanceAlong = playerDistance + ahead;
+    t.distanceAlong = atDistance ?? (playerDistance + this.rng.float(420, 1500));
     const s = path.sample(t.distanceAlong, this._s);
     const deckW = s.radius * WORLD.deckFraction;
     // Outside lanes. The racing line down the middle stays clear.
     t.lateral = this.rng.sign() * this.rng.float(deckW * 0.45, deckW * 0.88);
-    t.speed = t.kind === 'drone' ? this.rng.float(8, 22) : this.rng.float(22, 46);
+    const band = TRAFFIC_SPEED[t.kind] || [22, 46];
+    t.speed = this.rng.float(band[0], band[1]);
     t.mesh.visible = true;
     t.active = true;
+    t.wrecked = false;
     t.life = 70;
     this._place(t, s);
     this.active.push(t);
+    return t;
+  }
+
+  /**
+   * Spawn a convoy: several vehicles nose to tail in the same lane.
+   *
+   * Traffic that arrives one at a time is a slalom. Traffic that arrives in
+   * threes is a decision — commit to the overtake before the gap closes, or
+   * sit behind it and lose the position. This is the whole reason the higher
+   * difficulties feel like a different road rather than the same one with the
+   * spawn timer turned down.
+   */
+  spawnConvoy(playerDistance, n) {
+    const base = playerDistance + this.rng.float(520, 1600);
+    const lead = this.spawn(playerDistance, base);
+    if (!lead) return;
+    for (let i = 1; i < n; i++) {
+      const follower = this.spawn(playerDistance, base - i * this.rng.float(26, 54));
+      if (!follower) break;
+      // Same lane, same pace: a convoy, not three cars that happen to be near.
+      follower.lateral = lead.lateral + this.rng.float(-1.2, 1.2);
+      follower.speed = lead.speed * this.rng.float(0.97, 1.03);
+      this._place(follower, this.world.path.sample(follower.distanceAlong, this._s));
+    }
+  }
+
+  /**
+   * Something hit this vehicle hard enough to take it out of the game.
+   *
+   * It leaves the collider list immediately — a wreck in mid-air is not a
+   * second obstacle to hit — and finishes its life as debris, thrown along
+   * the impact direction and tumbling as it falls away from the deck.
+   */
+  wreck(t, dir) {
+    if (t.wrecked) return;
+    const i = this.active.indexOf(t);
+    if (i >= 0) this.active.splice(i, 1);
+    t.wrecked = true;
+    t.life = 4.5;
+    t.fall.copy(t.vel).addScaledVector(dir, 26 + this.rng.float(0, 18));
+    t.fall.y += this.rng.float(4, 13);
+    t.spin.set(this.rng.float(-5, 5), this.rng.float(-4, 4), this.rng.float(-7, 7));
+    this.debris.push(t);
+    this.render.vfx.explode(t.pos, t.kind === 'drone' ? 5 : 11, 0xffa040);
   }
 
   _place(t, s) {
@@ -705,9 +833,18 @@ export class TrafficManager {
     const density = this.quality.preset.trafficDensity * this.difficulty.trafficDensity * this.densityScale;
     this.spawnTimer -= dt;
     if (this.spawnTimer <= 0) {
-      this.spawnTimer = lerp(3.2, 0.75, clamp01(density)) * this.rng.float(0.6, 1.4);
-      this.spawn(playerDistance);
+      /* Both ends of this pulled down: a busy road is one where the next
+       * vehicle is already there, not one where it turns up eventually. */
+      this.spawnTimer = lerp(2.6, 0.42, clamp01(density)) * this.rng.float(0.65, 1.35);
+      /* Convoys start appearing around Normal and are the rule by Extreme. */
+      const convoyChance = clamp01((density - 0.55) * 0.9);
+      if (this.rng.next() < convoyChance) {
+        this.spawnConvoy(playerDistance, this.rng.int(2, density > 1.1 ? 4 : 3));
+      } else {
+        this.spawn(playerDistance);
+      }
     }
+    this._updateDebris(dt);
     const path = this.world.path;
     for (let i = this.active.length - 1; i >= 0; i--) {
       const t = this.active[i];
@@ -725,6 +862,24 @@ export class TrafficManager {
       }
     }
   }
+  /** Wrecks falling away from the deck. Rendered, never collided with. */
+  _updateDebris(dt) {
+    for (let i = this.debris.length - 1; i >= 0; i--) {
+      const t = this.debris[i];
+      t.fall.y -= 9.81 * dt;
+      t.pos.addScaledVector(t.fall, dt);
+      t.mesh.rotation.x += t.spin.x * dt;
+      t.mesh.rotation.y += t.spin.y * dt;
+      t.mesh.rotation.z += t.spin.z * dt;
+      t.life -= dt;
+      if (t.life <= 0) {
+        t.wrecked = false; t.active = false; t.mesh.visible = false;
+        t.mesh.rotation.set(0, 0, 0);
+        this.debris.splice(i, 1);
+      }
+    }
+  }
+
   /** Exposed to the collision system as dynamic colliders. */
   colliders() { return this.active; }
 
@@ -732,8 +887,8 @@ export class TrafficManager {
 
   dispose() {
     for (const t of this.pool) this.render.scene.remove(t.mesh);
-    for (const g of Object.values(this.geos)) g.dispose();
-    this.pool.length = 0; this.active.length = 0;
+    for (const g of Object.values(this.geos)) g?.dispose();
+    this.pool.length = 0; this.active.length = 0; this.debris.length = 0;
   }
 }
 

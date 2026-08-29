@@ -225,6 +225,42 @@ class EngineSynth {
     this.lfoA.connect(this.lfoAG); this.lfoAG.connect(this.nitrous.gain.gain);
     this.lfoB.connect(this.lfoBG); this.lfoBG.connect(this.nitrousLow.gain.gain);
 
+    /* ---- overrun ---------------------------------------------------------
+     * Lift off a loaded engine at revs and the unburnt charge lights in the
+     * pipe: a burble, then a crack. It is the single most recognisable noise
+     * a fast car makes and it only ever happens on a LIFT, which is what
+     * makes it worth having — the sound tells you the driver came off the
+     * throttle, so every corner entry announces itself. */
+    this.overrun = noiseSource('bandpass', 520, 2.2);
+    this.overrunLfo = ctx.createOscillator();
+    this.overrunLfo.type = 'square';
+    this.overrunLfo.frequency.value = 17;
+    this.overrunDepth = ctx.createGain();
+    this.overrunDepth.gain.value = 0;
+    this.overrunLfo.connect(this.overrunDepth);
+    this.overrunDepth.connect(this.overrun.gain.gain);
+
+    /* ---- wheelspin -------------------------------------------------------
+     * Scrub from the DRIVEN wheels turning faster than the road, which is a
+     * different noise from a slide: higher, harder and modulated by the tyre
+     * hopping. It is the only feedback that says the throttle is being wasted,
+     * and without it a standing start is silent about whether it went well. */
+    this.spin = noiseSource('bandpass', 1250, 2.6);
+    this.spinLfo = ctx.createOscillator();
+    this.spinLfo.type = 'sine';
+    this.spinLfo.frequency.value = 23;
+    this.spinDepth = ctx.createGain();
+    this.spinDepth.gain.value = 0;
+    this.spinLfo.connect(this.spinDepth);
+    this.spinDepth.connect(this.spin.gain.gain);
+
+    /* ---- road surface ----------------------------------------------------
+     * A second, brighter tyre band on top of the roar. Road noise is not one
+     * colour: the low band is the carcass and the high band is the tread, and
+     * the high one climbs far more steeply with speed. Having both is most of
+     * what makes speed audible with the engine at constant revs. */
+    this.roar = noiseSource('bandpass', 1500, 0.9);
+
     /* ---- damage: detonation knock ---------------------------------------- */
     this.knockOsc = ctx.createOscillator();
     this.knockOsc.type = 'square';
@@ -243,9 +279,11 @@ class EngineSynth {
     try {
       for (const p of this.partials) p.osc.start(t);
       for (const n of [this.chop, this.induction, this.tyres, this.wind,
-        this.rumble, this.nitrous, this.nitrousLow, this.brakePads]) n.src.start(t);
+        this.rumble, this.nitrous, this.nitrousLow, this.brakePads,
+        this.overrun, this.spin, this.roar]) n.src.start(t);
       this.brakeSqueal.start(t);
       this.chopLfo.start(t);
+      this.overrunLfo.start(t); this.spinLfo.start(t);
       this.whistle.start(t);
       this.lfoA.start(t); this.lfoB.start(t);
       this.sub.start(t);
@@ -265,6 +303,9 @@ class EngineSynth {
     const t = this.ctx.currentTime;
     this.rpm = 0;
     this.turbo = 0;
+    // A cold start has nothing to burble about and nothing spinning.
+    this.overrunHold = 0;
+    this._lastThr = 0;
     this.crankUntil = t + 1.9;
     const ctx = this.ctx;
 
@@ -362,7 +403,7 @@ class EngineSynth {
 
   /**
    * @param s {speed01, throttle, boost, turbo, accel, damage01,
-   *           rpm, gear, drift, airborne, brake, lockUp}
+   *           rpm, gear, drift, airborne, brake, lockUp, wheelSpin}
    */
   update(s) {
     const ctx = this.ctx;
@@ -382,6 +423,21 @@ class EngineSynth {
     const gaining = Math.max(0, accel);
     const drift = clamp01(s.drift ?? 0);
     const air = clamp01(s.airborne ?? 0);
+    const grounded = 1 - air;
+    const spin = clamp01(s.wheelSpin ?? 0);
+    /* ENGINE LOAD, which is not the same thing as throttle position. An
+     * engine pulling hard and one holding a steady speed can sit at the same
+     * revs with the same pedal, and they do not sound remotely alike: one is
+     * working against the car's inertia and the other is only fighting drag.
+     * `accel` is the difference, and feeding it through here is most of what
+     * makes acceleration audible as acceleration rather than as revs. */
+    const load = clamp01(thr * 0.55 + gaining * 0.75);
+    /* A LIFT: on the throttle a moment ago, off it now, with revs still up.
+     * Held for a beat after it happens so the burble decays instead of
+     * switching off with the pedal. */
+    const lifted = clamp01((this._lastThr ?? 0) * 1.4 - thr - 0.15);
+    this.overrunHold = Math.max((this.overrunHold ?? 0) * 0.90, lifted);
+    this._lastThr = thr;
 
     /* Revs. The gear model hands in a 0..1 position within the current ratio,
      * which is what makes the note reset at every shift instead of climbing
@@ -403,8 +459,9 @@ class EngineSynth {
       /* Upper partials only appear under load. Off the throttle the stack
        * collapses to its bottom three, which is exactly what a car coasting
        * sounds like from inside it. */
-      const load = p.n <= 3 ? 1 : lerp(0.18, 1.0, thr) * lerp(0.5, 1.0, rpm);
-      set(p.gain.gain, p.base * lerp(0.55, 1.35, rpm) * load);
+      const voice = p.n <= 3 ? 1 : lerp(0.18, 1.0, thr) * lerp(0.5, 1.0, rpm);
+      // Under load the stack hardens: a pulling engine is a brighter engine.
+      set(p.gain.gain, p.base * lerp(0.55, 1.35, rpm) * voice * lerp(0.82, 1.30, load));
     }
     // The lowpass is the throttle: shut off-power, wide open on it.
     set(this.toneFilter.frequency, lerp(420, 5200, thr * 0.72 + rpm * 0.28), 0.06);
@@ -413,8 +470,23 @@ class EngineSynth {
     // Exhaust chop at the firing frequency. The depth is the aggression.
     set(this.chopLfo.frequency, f0, 0.05);
     set(this.chop.filter.frequency, lerp(420, 1500, rpm), 0.08);
-    set(this.chop.gain.gain, lerp(0.05, 0.30, rpm) * lerp(0.55, 1.2, thr));
-    set(this.chopDepth.gain, lerp(0.03, 0.16, rpm) * lerp(0.4, 1.1, thr));
+    set(this.chop.gain.gain, lerp(0.05, 0.30, rpm) * lerp(0.55, 1.2, thr) * lerp(0.9, 1.25, load));
+    set(this.chopDepth.gain, lerp(0.03, 0.16, rpm) * lerp(0.4, 1.1, thr) * lerp(0.85, 1.35, load));
+
+    /* Overrun burble, on the lift only, and only with revs to burn. The LFO
+     * chops it into individual cracks rather than a wash of hiss. */
+    const burble = this.overrunHold * Math.pow(rpm, 1.3) * (1 - thr);
+    set(this.overrunLfo.frequency, lerp(9, 26, rpm), 0.06);
+    set(this.overrun.gain.gain, burble * 0.10, 0.05);
+    set(this.overrun.filter.frequency, lerp(360, 900, rpm), 0.06);
+    set(this.overrunDepth.gain, burble * 0.085, 0.05);
+
+    /* Wheelspin. Louder than a slide and pitched higher, because a spinning
+     * driven wheel is scrubbing at several times road speed. */
+    set(this.spinLfo.frequency, lerp(16, 34, spin), 0.08);
+    set(this.spin.gain.gain, Math.pow(spin, 1.3) * 0.11 * grounded, 0.05);
+    set(this.spin.filter.frequency, lerp(900, 2100, spin), 0.07);
+    set(this.spinDepth.gain, Math.pow(spin, 1.4) * 0.05, 0.06);
 
     /* Turbo. Spools slowly toward load and bleeds off slowly too, so lifting
      * mid-corner leaves the whistle hanging for a beat — which is what makes a
@@ -431,9 +503,12 @@ class EngineSynth {
     /* Tyres and wind. Both cut hard while the car is off the deck — silence
      * where road noise should be is the single strongest cue that the wheels
      * are not touching anything, and it costs nothing. */
-    const grounded = 1 - air;
     set(this.tyres.filter.frequency, lerp(220, 900, spd), 0.10);
     set(this.tyres.gain.gain, (lerp(0.02, 0.19, Math.pow(spd, 1.2)) + drift * 0.14) * grounded);
+    /* Tread roar. Climbs far more steeply than the carcass band, so the two
+     * together make speed audible even with the engine held at one note. */
+    set(this.roar.filter.frequency, lerp(950, 2600, Math.pow(spd, 0.8)), 0.10);
+    set(this.roar.gain.gain, Math.pow(spd, 2.2) * 0.085 * grounded);
     set(this.wind.filter.frequency, lerp(900, 3200, spd));
     set(this.wind.gain.gain, Math.pow(spd, 1.9) * 0.14);
 

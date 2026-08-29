@@ -2141,47 +2141,108 @@ export class World {
    * CONTENT BUILDERS
    * ------------------------------------------------------------------ */
 
-  /** Big aerial checkpoint gate. */
+  /**
+   * A square gate frame: two posts, a head beam and a threshold plate.
+   *
+   * Every gate on this road is square and stands ON the deck. A hoop floating
+   * over a road is a flying game's furniture — you aim an aircraft at the
+   * middle of a circle, in two axes, because it can be anywhere. A car has
+   * only one axis it can be wrong on, and a rectangle standing on the surface
+   * says exactly that: drive between the posts. The threshold is a flat plate
+   * rather than a fourth bar, because a bar across a road is something you
+   * hit rather than something you pass.
+   *
+   * Built with the OPENING CENTRED ON THE LOCAL ORIGIN, so a caller that puts
+   * the object `halfH` above the deck gets a frame standing on its feet.
+   */
+  _squareGateGeometry(halfW, halfH, bar) {
+    const parts = [];
+    const span = halfW * 2 + bar * 3;
+    for (const x of [-1, 1]) {
+      const post = new THREE.BoxGeometry(bar, halfH * 2 + bar, bar);
+      post.translate(x * (halfW + bar * 0.5), 0, 0);
+      parts.push(post);
+    }
+    const head = new THREE.BoxGeometry(span, bar, bar);
+    head.translate(0, halfH + bar * 0.5, 0);
+    parts.push(head);
+    // Threshold: flat on the deck, driven over rather than into.
+    const sill = new THREE.BoxGeometry(span, bar * 0.20, bar * 1.7);
+    sill.translate(0, -halfH + bar * 0.10, 0);
+    parts.push(sill);
+    const geo = mergeGeometriesSafe(parts, false);
+    for (const x of parts) x.dispose();
+    return geo;
+  }
+
+  /** The lit trim that makes a gate read as live rather than as scaffolding. */
+  _squareGateTrim(halfW, halfH, bar) {
+    const parts = [];
+    const span = halfW * 2 + bar * 0.4;
+    for (const y of [-1, 1]) {
+      const rail = new THREE.BoxGeometry(span, bar * 0.30, bar * 0.30);
+      rail.translate(0, y * (halfH - bar * 0.22), 0);
+      parts.push(rail);
+    }
+    for (const x of [-1, 1]) {
+      const rail = new THREE.BoxGeometry(bar * 0.30, halfH * 2 - bar * 0.4, bar * 0.30);
+      rail.translate(x * (halfW - bar * 0.22), 0, 0);
+      parts.push(rail);
+    }
+    const geo = mergeGeometriesSafe(parts, false);
+    for (const x of parts) x.dispose();
+    return geo;
+  }
+
+  /** The big timing gantry the road runs under. */
   _buildCheckpoint(node, idx, rng, kind) {
-    /* A hoop the ROAD passes through rather than a gate you aim at: the deck
-     * runs through its lower third, so clearing a checkpoint is a matter of
-     * being on the road when you reach it and of being in the middle of it if
-     * you want the precision bonus. */
-    const R = clamp(node.radius * 1.24, 22, 62);
+    /* A gantry the ROAD runs under, standing on the deck on its own two feet.
+     * Clearing a checkpoint is a matter of being on the road when you reach
+     * it, and of being between the posts rather than scraping one if you want
+     * the precision bonus. Square, because the car's only degree of freedom
+     * here is across the road — a circle asks it to aim in an axis it does
+     * not have. */
+    const deckHalf = node.radius * WORLD.deckFraction;
+    const halfW = clamp(deckHalf * 1.06, 9, 30);
+    const halfH = clamp(halfW * 0.66, 7, 17);
+    const bar = clamp(halfW * 0.11, 0.7, 2.4);
     const g = new THREE.Group();
     const color = this.biome.accent;
     const energy = this.materials.energy(color, { intensity: 0.75, hexScale: 4.0 });
 
-    // Solid structural ring first — the gate should read as built hardware,
+    // Solid structural frame first — the gate should read as built hardware,
     // with the energy field as trim rather than the whole object.
-    const torus = new THREE.TorusGeometry(R, R * 0.075, 8, 40);
-    const ring = new THREE.Mesh(torus, this.materials.structure(0x39424e, 0.9, 0.34));
-    g.add(ring);
+    const frame = new THREE.Mesh(this._squareGateGeometry(halfW, halfH, bar),
+      this.materials.structure(0x39424e, 0.9, 0.34));
+    g.add(frame);
 
-    // Membrane across the aperture: a grazing-angle shimmer, not a bright disc
-    // you cannot see the route through.
-    const inner = new THREE.Mesh(new THREE.CircleGeometry(R * 0.95, 40),
+    // Membrane across the aperture: a grazing-angle shimmer, not a bright
+    // panel you cannot see the route through.
+    const inner = new THREE.Mesh(new THREE.PlaneGeometry(halfW * 1.94, halfH * 1.94),
       this.materials.energy(color, { intensity: 0.26, hexScale: 6.0, fresnel: 3.2, pulse: 0.5 }));
     inner.renderOrder = 3;
     g.add(inner);
 
-    const glowRing = new THREE.Mesh(new THREE.TorusGeometry(R * 1.03, R * 0.022, 6, 40), energy);
+    const glowRing = new THREE.Mesh(this._squareGateTrim(halfW, halfH, bar), energy);
     glowRing.renderOrder = 4;
     g.add(glowRing);
 
-    // Structural struts so the gate reads as a built object, not a decal.
-    // Struts and beacons are each merged into one mesh — four gates in view
-    // should not cost forty draw calls.
+    /* Feet and head beacons, merged — four gates in view should not cost
+     * forty draw calls. The feet are what sell it as standing on the road. */
     const strutGeos = [], beaconGeos = [];
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * TAU + Math.PI / 4;
-      const sg = new THREE.BoxGeometry(R * 0.09, R * 0.30, R * 0.09);
-      sg.rotateZ(a);
-      sg.translate(Math.cos(a) * R * 1.06, Math.sin(a) * R * 1.06, 0);
-      strutGeos.push(sg);
-      const bg = new THREE.SphereGeometry(R * 0.035, 6, 5);
-      bg.translate(Math.cos(a) * R * 1.19, Math.sin(a) * R * 1.19, 0);
-      beaconGeos.push(bg);
+    for (const x of [-1, 1]) {
+      const foot = new THREE.BoxGeometry(bar * 2.6, bar * 0.9, bar * 3.4);
+      foot.translate(x * (halfW + bar * 0.5), -halfH - bar * 0.05, 0);
+      strutGeos.push(foot);
+      const brace = new THREE.BoxGeometry(bar * 0.8, bar * 0.8, halfH * 0.9);
+      brace.rotateX(0.42);
+      brace.translate(x * (halfW + bar * 0.5), -halfH * 0.35, halfH * 0.34);
+      strutGeos.push(brace);
+      for (const y of [-1, 1]) {
+        const bg = new THREE.SphereGeometry(bar * 0.42, 6, 5);
+        bg.translate(x * (halfW + bar * 0.5), y * (halfH + bar * 0.5), 0);
+        beaconGeos.push(bg);
+      }
     }
     g.add(new THREE.Mesh(mergeGeometriesSafe(strutGeos, false),
       this.materials.structure(0x3a424c, 0.8, 0.45)));
@@ -2193,62 +2254,94 @@ export class World {
     if (kind === 'multi') {
       const extra = [];
       for (let i = 1; i <= 2; i++) {
-        const t2 = new THREE.TorusGeometry(R * (1 - i * 0.16), R * 0.028, 6, 28);
-        t2.translate(0, 0, i * R * 0.34);
+        const t2 = this._squareGateTrim(halfW * (1 - i * 0.13), halfH * (1 - i * 0.13), bar);
+        t2.translate(0, 0, i * halfW * 0.42);
         extra.push(t2);
       }
       g.add(new THREE.Mesh(mergeGeometriesSafe(extra, false), energy));
       for (const x of extra) x.dispose();
     }
 
-    g.position.copy(node.pos);
+    // The object sits at the CENTRE OF THE APERTURE, which puts its feet on
+    // the deck — the geometry above is built around that origin.
+    const centre = node.pos.clone()
+      .addScaledVector(node.up, halfH + this.path.rampLift(node.dist));
+    g.position.copy(centre);
     // Local +Z aligned with the route tangent so gates face down-track.
     _m1.lookAt(node.tangent, _v1.set(0, 0, 0), node.up);
     g.quaternion.setFromRotationMatrix(_m1);
 
     const cp = {
       id: idx, isCheckpoint: true,
-      object: g, node, radius: R, kind,
-      pos: node.pos.clone(),
+      object: g, node, radius: halfW, kind,
+      halfW, halfH,
+      right: node.right.clone(), upAxis: node.up.clone(),
+      pos: centre.clone(),
       normal: node.tangent.clone(),
       passed: false, missed: false,
       moving: kind === 'moving',
       phase: rng.float(0, TAU),
-      amp: kind === 'moving' ? node.radius * 0.35 : 0,
-      basePos: node.pos.clone(),
+      /* A moving gate slides ACROSS the road only. Bobbing it vertically
+       * would lift a gantry off its own feet. */
+      amp: kind === 'moving' ? Math.max(0, deckHalf - halfW * 0.5) * 0.5 : 0,
+      basePos: centre.clone(),
       energy, glowRing, inner,
       index: idx,
     };
     return cp;
   }
 
-  /** Small race ring — boost, precision or bonus. */
-  _buildRing(pos, normal, up, kind, rng) {
+  /**
+   * A scoring gate — boost, precision or bonus.
+   *
+   * Square, and standing ON the deck rather than hanging over it. A reward
+   * you drive through is worth more than one you fly at: the car is already
+   * pinned to the road, so the only thing a gate can ask of it is to be in
+   * the right part of the road when it arrives, and a narrow one on the
+   * surface asks that far more clearly than a hoop in the air ever did.
+   *
+   * @param s        path sample at the gate's distance
+   * @param lat      lateral offset across the deck, metres
+   * @param deckHalf half the driveable width there
+   * @param lift     ramp height at that distance, so a gate standing on a
+   *                 ramp stands on the ramp rather than inside it
+   */
+  _buildRing(s, lat, deckHalf, lift, kind, rng) {
     const spec = {
-      standard: { r: 7.5, color: 0x7fd6ff, score: 'ring' },
-      boost: { r: 8.5, color: 0x39ffb0, score: 'ringBoost' },
-      precision: { r: 4.6, color: 0xffcf4d, score: 'ringPrecision' },
-      risk: { r: 5.6, color: 0xff5a5a, score: 'ringPrecision' },
-      bonus: { r: 7.0, color: 0xc79bff, score: 'ringBoost' },
-    }[kind] || { r: 7.5, color: 0x7fd6ff, score: 'ring' };
+      standard: { w: 6.2, color: 0x7fd6ff, score: 'ring' },
+      boost: { w: 7.2, color: 0x39ffb0, score: 'ringBoost' },
+      precision: { w: 3.8, color: 0xffcf4d, score: 'ringPrecision' },
+      risk: { w: 4.6, color: 0xff5a5a, score: 'ringPrecision' },
+      bonus: { w: 5.8, color: 0xc79bff, score: 'ringBoost' },
+    }[kind] || { w: 6.2, color: 0x7fd6ff, score: 'ring' };
+
+    // Never wider than the road it stands on, and never pushed through a rail.
+    const halfW = Math.max(2.6, Math.min(spec.w, deckHalf * 0.74));
+    const halfH = halfW * 0.82;
+    const bar = Math.max(0.22, halfW * 0.13);
+    const offset = clamp(lat, -(deckHalf - halfW - 0.6), deckHalf - halfW - 0.6);
 
     const mat = this.materials.energy(spec.color, { intensity: 1.5, hexScale: 2.2, scroll: 1.8 });
-    // One mesh per ring: the torus plus a thin inner hoop merged together.
-    const parts = [
-      new THREE.TorusGeometry(spec.r, spec.r * 0.10, 6, 20),
-      new THREE.TorusGeometry(spec.r * 0.86, spec.r * 0.035, 5, 18),
-    ];
+    const parts = [this._squareGateGeometry(halfW, halfH, bar),
+      this._squareGateTrim(halfW, halfH, bar)];
     const geo = mergeGeometriesSafe(parts, false);
     for (const p of parts) p.dispose();
     const g = new THREE.Mesh(geo, mat);
+
+    // Aperture centre: `halfH` up from the deck surface, so the feet land on it.
+    const pos = s.pos.clone()
+      .addScaledVector(s.right, offset)
+      .addScaledVector(s.up, halfH + lift);
     g.position.copy(pos);
-    _m1.lookAt(normal, _v1.set(0, 0, 0), up);
+    _m1.lookAt(s.tangent, _v1.set(0, 0, 0), s.up);
     g.quaternion.setFromRotationMatrix(_m1);
 
     return {
-      id: this.ringCounter++, isRing: true, object: g, kind, radius: spec.r, score: spec.score,
-      pos: pos.clone(), basePos: pos.clone(), normal: normal.clone(),
-      collected: false, color: spec.color, spin: rng.float(-1.2, 1.2),
+      id: this.ringCounter++, isRing: true, object: g, kind,
+      radius: halfW, halfW, halfH, score: spec.score,
+      right: s.right.clone(), upAxis: s.up.clone(),
+      pos: pos.clone(), basePos: pos.clone(), normal: s.tangent.clone(),
+      collected: false, color: spec.color, spin: 0,
       phase: rng.float(0, TAU),
     };
   }
@@ -3879,28 +3972,26 @@ export class World {
       if (rng.next() > density * 0.30) continue;
       const chain = rng.int(2, 3);
       const lateralPhase = rng.float(0, TAU);
-      /* Gates weave ACROSS the deck rather than orbiting a corridor: the road
-       * is the only place the car can be, so a chain that leaves it is a chain
-       * nobody can take. They hang WELL clear of the surface now — sitting a
-       * hoop on the tarmac makes it look like street furniture, and part of
-       * the appeal of a road in the sky is the things floating over it. */
-      const amp = node.radius * WORLD.deckFraction * rng.float(0.18, 0.52);
+      /* Gates weave ACROSS the deck, and STAND ON IT. The road is the only
+       * place the car can be, so a chain that leaves it is a chain nobody can
+       * take — and a hoop hanging in the air over a road is something you
+       * drive under rather than through. Each gate now sits on the surface a
+       * little to one side, so a chain is a line to pick rather than scenery
+       * passing overhead. */
+      const amp = node.radius * WORLD.deckFraction * rng.float(0.16, 0.44);
       for (let k = 0; k < chain; k++) {
         const d = node.dist + k * (this.path.spacing / chain);
         const s = this.path.sample(d, this._sample);
         const ph = lateralPhase + k * 1.15;
-        const pos = s.pos.clone()
-          .addScaledVector(s.right, Math.sin(ph) * amp)
-          .addScaledVector(s.up, 13.5 + Math.sin(ph * 0.7) * 2.5);
         const kind = rng.weighted([
           { id: 'standard', w: 6 }, { id: 'boost', w: 2.2 },
           { id: 'precision', w: 1.4 }, { id: 'bonus', w: 0.8 },
           { id: 'risk', w: seg.risk > 0.8 ? 1.2 : 0.3 },
         ]).id;
-        const ring = this._buildRing(pos, s.tangent, s.up, kind, rng);
+        const ring = this._buildRing(s, Math.sin(ph) * amp,
+          s.radius * WORLD.deckFraction, this.path.rampLift(d), kind, rng);
         chunk.group.add(ring.object);
         chunk.rings.push(ring);
-        chunk.animated.push(ring);
       }
     }
     yield;
@@ -4147,12 +4238,10 @@ export class World {
         if (a.traffic) { this._advanceTraffic(a.traffic, dt); continue; }
         if (a.spinners) { for (const s of a.spinners) s.rotation.z += dt * (s.userData.spin || 1); continue; }
         if (a.hub) { a.hub.rotation.z += dt * (a.hub.userData.spin || 1); continue; }
-        if (a.isRing) { a.object.rotateZ(dt * a.spin); continue; }
         if (a.isCheckpoint && a.moving) {
+          // Across the road only: a gantry that bobbed would leave its feet.
           a.phase += dt * 0.6;
-          a.pos.copy(a.basePos)
-            .addScaledVector(a.node.right, Math.sin(a.phase) * a.amp)
-            .addScaledVector(a.node.up, Math.cos(a.phase * 0.7) * a.amp * 0.45);
+          a.pos.copy(a.basePos).addScaledVector(a.node.right, Math.sin(a.phase) * a.amp);
           a.object.position.copy(a.pos);
           continue;
         }

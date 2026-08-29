@@ -47,6 +47,9 @@ const HAZARD_LABEL = {
   barrier: 'BARRIER', cones: 'CONES', wreck: 'WRECK', field: 'ENERGY GATE',
   debris: 'DEBRIS', spinner: 'SPINNER', pillar: 'PILLAR', gantry: 'GANTRY',
   drum: 'DRUMS', traffic: 'TRAFFIC',
+  // Civilian traffic, named by what you actually hit.
+  hauler: 'FREIGHT HAULER', coach: 'COACH', van: 'SERVICE VAN',
+  compact: 'CIVILIAN CAR', drone: 'MAINTENANCE DRONE',
 };
 
 /** Which binding arms each heavy weapon, for the HUD rack. */
@@ -1030,7 +1033,7 @@ export class Game {
         }
       } else {
         // Straight to the results screen — the wreck has already played.
-        this.endRun(player.fell ? 'OFF THE ROAD' : 'CAR DESTROYED', false);
+        this.endRun(player.fell ? 'BROKE UP IN MID-AIR' : 'CAR DESTROYED', false);
         return;
       }
     }
@@ -1119,6 +1122,11 @@ export class Game {
       // The brakes make their own noise, and lock-up is the part that matters.
       brake: player.smoothControls?.brake ?? 0,
       lockUp: player.vehicle?.lockUp ?? 0,
+      /* Driven wheels turning faster than the road. The vehicle model already
+       * knows this — it is what limits the tractive force — and it is the one
+       * piece of feedback that tells a driver the throttle is being wasted
+       * rather than used. */
+      wheelSpin: player.vehicle?.wheelSpin ?? 0,
     });
     this.audio.setEnvironment(WEATHER[world.weatherId], player.speed01, world.biome.ceiling ? 1 : 0);
     const intensity = clamp01(0.30 + player.speed01 * 0.42 + (1 - player.health / player.maxHealth) * 0.30
@@ -1434,17 +1442,22 @@ export class Game {
       }
     } else { this._hardTurnT = 0; this._hardTurnCounted = false; }
 
-    /* Chassis shake. Past `shakeKmh` the car starts to complain and by
-     * `extremeKmh` it is shaking as hard as the rig will allow — that band is
-     * what sells the top of the envelope as somewhere the car does not really
-     * want to be, rather than as a bigger number on the tape. Squared, so the
-     * onset is gentle and the last stretch is violent. Re-applied every frame
-     * at low amplitude: the rig decays shake, so a steady trickle holds a
-     * steady rattle rather than a series of jolts. */
-    const buffet = player.speedExtreme;
+    /* Chassis shake. Past `shakeKmh` the car starts to complain, and the
+     * amplitude is at its maximum by `shakeCapKmh` — 420 — and STAYS there
+     * however much faster you go. What keeps climbing above 420 is the
+     * frequency: the tremble tightens into a buzz, which is what running out
+     * of downforce actually feels like, and it does it without taking the
+     * road off the screen. Squared, so the onset is gentle.
+     *
+     * Held, not added. addShake accumulates and decays, so feeding a
+     * continuous buffet through it pinned the rig at its clamp within a
+     * second and left the picture shaking as hard as it possibly could from
+     * 400 km/h upwards. holdShake asserts a level instead, so what you see is
+     * this number and no more. */
+    const buffet = player.shakeIntensity;
     if (buffet > 0) {
-      this.render.rig.addShake(SPEED.shakeAmount * buffet * buffet * dt * 9,
-        26 + buffet * 16);
+      this.render.rig.holdShake(SPEED.shakeAmount * buffet * buffet,
+        26 + player.speedExtreme * 22);
     }
   }
   /** Target boxes, lock state and enemy speed labels. */
@@ -1789,8 +1802,17 @@ export class Game {
           if (e.fatal) {
             // Structure strike: loud, and named, so it is obvious what killed you.
             this.audio.play('explosion', { volume: 1 });
-            this.ui.banner('IMPACT', (HAZARD_LABEL[e.structure] || 'STRUCTURE') + ' STRIKE');
+            this.ui.banner('CHASSIS DESTROYED',
+              (HAZARD_LABEL[e.structure] || 'STRUCTURE') + ' STRIKE');
             this.ui.vibrate(220);
+          } else if (e.traffic) {
+            /* Traffic is the one collision the driver could have avoided by
+             * lifting, so it is named — knowing you hit a coach and not a
+             * bollard is what makes the next one avoidable. */
+            this.audio.play('collision', { volume: 0.8 + clamp01(e.damage / 40) * 0.2 });
+            this.ui.notify(HAZARD_LABEL[e.traffic] || 'TRAFFIC', 'bad',
+              `-${Math.round(e.damage)}`);
+            this.ui.vibrate(70 + Math.round(clamp01(e.damage / 40) * 130));
           } else {
             this.audio.play('collision');
             this.ui.vibrate(90);
@@ -1871,7 +1893,8 @@ export class Game {
           break;
         case 'offRoad':
           this.audio.play('alert', { volume: 1 });
-          this.ui.banner('OFF THE ROAD', 'NOTHING UNDERNEATH');
+          this.ui.banner('OVER THE RAIL', 'NOTHING UNDERNEATH');
+          this.metrics.cleanStreak = 0;
           this.ui.vibrate(260);
           break;
         default: break;

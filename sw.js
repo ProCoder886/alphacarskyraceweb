@@ -15,7 +15,7 @@
  * Bump CACHE_VERSION whenever the shipped files change.
  */
 
-const CACHE_VERSION = 'alpha-sky-car-race-3d-v4';
+const CACHE_VERSION = 'alpha-sky-car-race-3d-v5';
 const SHELL = [
   './',
   './index.html',

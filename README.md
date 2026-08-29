@@ -69,6 +69,14 @@ costs you the exit. On a banked wall the deck is doing the turning for you; on
 a loop it is doing all of it, and lifting off at the top is how you leave the
 road.
 
+The deck is a public road, so most of what you can hit is moving. A collision
+is judged on **closing** speed, never on your own — tucking in behind a hauler
+at 380 and touching its tailgate is a scrape, while catching a stationary
+maintenance drone at the same 380 writes the car off where it stands. Damage
+goes as the square of that difference, so lifting before an overtake is worth
+real money. Go over a rail and the chassis breaks up in mid-air on the way
+down; there is no recovery from that and there was never going to be.
+
 ---
 
 ## Modes
@@ -161,7 +169,10 @@ while it builds, so the deck is guaranteed drivable: it can never be generated
 inside a mountain, it never falls below the minimum ride height, and obstacle
 placement always reserves a clear racing line. Checkpoints, boost gates,
 barriers, cones, wrecks, spinners and gantries are all placed **on** the deck,
-in road space, so they are on the road whatever the road is doing.
+in road space, so they are on the road whatever the road is doing. Every gate
+is a **square frame standing on the road surface**, not a hoop hanging over it:
+a car has only one axis it can be wrong on, so a rectangle you drive between
+asks the right question where a circle asked one the car cannot answer.
 
 **Terrain.** A pure analytic heightfield: `height(x, z, lod)` is a function of
 position and seed with no stored state, so the road generator, the mesh builder

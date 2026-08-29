@@ -229,7 +229,20 @@ export const SPEED = {
    * past its thermal redline, and it should not look like cruising with a
    * bigger number on the tape. */
   extremeKmh: 475,
-  shakeAmount: 1.05,
+  /* ---- where the SHAKE stops growing ------------------------------------
+   * Shake is the one presentational channel that has a ceiling, and it is
+   * lower than the rest of the band. Past a certain amplitude a trembling
+   * camera stops reading as "this car is at the edge of its aero" and starts
+   * reading as a fault in the game: you cannot see the road, you cannot place
+   * the car, and the picture just looks broken. So the amplitude saturates
+   * HERE, at 420 — while blur, chroma, speed lines and the lens keep ramping
+   * all the way to `extremeKmh`. Above 420 the tremble gets FASTER but no
+   * bigger, which is what a car actually does as it runs out of downforce. */
+  shakeCapKmh: 420,
+  /* Sustained amplitude at `shakeCapKmh`, in world units of camera offset.
+   * Held rather than accumulated (see CameraRig.holdShake), so this is the
+   * real number on screen and not a rate that climbs to a clamp. */
+  shakeAmount: 0.5,
   redline: 425,                // km/h — sustained above this and the engine cooks
   overheatTime: 15,            // s above the redline before the engine lets go
   coolRate: 0.85,              // heat bled per second below the redline, relative
@@ -277,10 +290,22 @@ export const PHYSICS = {
    * pins the dry ceiling rather than the thrust number.
    * -------------------------------------------------------------------- */
   baseThrust: 15,              // m/s² at full throttle
-  dragCoefficient: 0.00148,    // v² drag — sets the 380 km/h dry ceiling
-  /* Rolling resistance. Unlike a car a car is always touching something,
-   * and this is what makes coasting bleed speed and the brakes bite. */
-  rollingDrag: 1.35,           // m/s² of constant retardation on the deck
+  /* ---- the longitudinal time-scale -------------------------------------
+   * Halving the tractive force alone would drop the top speed with it:
+   * terminal speed is sqrt(thrust / drag), so less thrust is a lower ceiling,
+   * not a longer road to the same one. Halving BOTH sides leaves that square
+   * root untouched while every acceleration on the way up is exactly half
+   * what it was — the car ends up in the same place and takes twice as long
+   * to get there, which is the whole point.
+   *
+   * So these three move together. Change one and the ceiling moves. */
+  accelScale: 0.5,             // engine torque multiplier — the 0.5x
+  dragCoefficient: 0.00074,    // v² drag — halved to hold the ceiling
+  /* Rolling resistance. Unlike a plane a car is always touching something,
+   * and this is what makes coasting bleed speed and the brakes bite. Halved
+   * with the rest: it is a constant term, so leaving it would have eaten a
+   * bigger share of a smaller thrust and pulled the ceiling down. */
+  rollingDrag: 0.675,          // m/s² of constant retardation on the deck
   brakeForce: 34,              // m/s² under full braking
   /* Gravity along the track. A drop is free speed, a climb costs it — and on a
    * rollercoaster that is not a detail, it is the whole ride. */
@@ -288,7 +313,7 @@ export const PHYSICS = {
   /* Sustained-throttle build. Holding it flat lets the turbos and the
    * intercooler settle into their range, and the last third of the speed range
    * only opens up once they have. */
-  thrustBuildTime: 14,         // s of held throttle to full authority
+  thrustBuildTime: 20,         // s of held throttle to full authority
   thrustBuildDecay: 4.0,       // s to bleed it back once the throttle comes off
   /** Reference acceleration for the SOUND of gaining speed, not the physics. */
   accelRef: 12,                // m/s² that reads as "pulling hard"
@@ -376,7 +401,12 @@ export const PHYSICS = {
   /* ---- engine response --------------------------------------------------- */
   spoolUp: 0.85,               // s — turbo lag on the way up
   spoolDown: 0.65,
-  burnerLight: 0.22,           // s — nitrous solenoid delay
+  /* Nitrous is a solenoid and then a chemistry lesson. 0.22 s was the
+   * solenoid alone, which made the button a switch: full extra torque inside
+   * a quarter-second of pressing it. This is the whole event — the bottle
+   * opens, the charge cools, the engine works it through — and it is what
+   * makes holding the button a commitment rather than a toggle. */
+  burnerLight: 0.95,           // s — nitrous solenoid and charge build
   boostAccel: 30,              // m/s² of nitrous shove at full spool
   /* Nitrous thrust falls off as the car closes on its own ceiling, toward
    * `reheatLapseFloor` of its full value. That single term is what turns
@@ -385,7 +415,7 @@ export const PHYSICS = {
   reheatLapseFloor: 0.18,
   /** The Turbo stage's own thrust, as a multiple of `boostAccel`. */
   turboThrust: 1.2,
-  turboSpool: 1.8,             // s for the TURBO SPEED stage to light fully
+  turboSpool: 3.6,             // s for the TURBO SPEED stage to light fully
   /* ---- nitrous economy ---------------------------------------------------
    * Unchanged from the ladder this game has always used: a full 100-unit
    * bottle is a little under eight seconds of continuous nitrous, and TURBO
@@ -397,6 +427,45 @@ export const PHYSICS = {
   turbulenceScale: 1.0,
   collisionBounce: 0.42,
   maxHealth: 100,
+
+  /* ---- hitting other traffic --------------------------------------------
+   * The deck is a public road, so most of what you hit is moving. What
+   * matters in a collision is therefore never how fast YOU are going — it is
+   * how fast you are going RELATIVE to the thing you hit. Sitting at 380 in a
+   * hauler's slipstream and easing into its tailgate is a scrape; arriving at
+   * its tailgate 150 km/h faster than it is travelling is the end of the car,
+   * at any road speed at all. Reading the absolute speedometer, as the
+   * structure path does, cannot tell those two apart, and it made every
+   * overtake a lottery.
+   *
+   * Damage goes as the SQUARE of closing speed because energy does. Halving
+   * the closing speed is a quarter of the damage, which is what makes lifting
+   * off before an overtake worth doing.
+   *
+   * The thresholds below are then scaled by what was hit (`TRAFFIC_HEFT` in
+   * ai.js): fourteen tonnes of articulated freight at 1.45, a maintenance
+   * drone at 0.34. That is what stops the lightest object on the road being
+   * the most lethal one — a drone can cost you the race but never the car.
+   * -------------------------------------------------------------------- */
+  /** Closing speed, m/s, that reads as a full-value hit for the collider. */
+  trafficDamageRef: 42,
+  /** Closing speed, m/s, beyond which the chassis does not survive it —
+   *  before heft, so square-on into a hauler this is 151 km/h of closing
+   *  speed and into a compact it is 268. */
+  trafficFatalMs: 61,          // 220 km/h of CLOSING speed, not road speed
+  /** A glancing blow across the road is worth this share of a square-on one. */
+  trafficGlanceScale: 0.34,
+  /* What the car loses in the impact, as a fraction of closing speed. A hauler
+   * is 14 tonnes and does not move; the car does. */
+  trafficSpeedLoss: 0.55,
+
+  /* ---- going over the side ----------------------------------------------
+   * Off the deck there is nothing but air for four hundred metres. The car
+   * does not survive the trip down, and it does not need to reach the ground
+   * to prove it: the chassis lets go in mid-air, which ends the run at the
+   * moment the mistake becomes irreversible rather than half a minute later
+   * while the camera watches a box tumble. */
+  fallBreakupTime: 1.35,       // s of free fall before the chassis lets go
 };
 
 /* ===========================================================================
@@ -1089,9 +1158,10 @@ export const MODES = {
     ],
     gameOver: [
       'Chassis destroyed',
-      'Falling off the road and hitting the ground',
+      'Going over a rail — the chassis breaks up on the way down',
       'Engine overheat — 15 seconds above 425 km/h',
       'Head-on impact with a barrier or a structure',
+      'Running into traffic — what matters is the closing speed, not yours',
     ],
   },
   story: {
@@ -1154,7 +1224,7 @@ export const MODES = {
     ],
     gameOver: [
       'Chassis destroyed',
-      'Falling off the road and hitting the ground',
+      'Going over a rail — the chassis breaks up on the way down',
       'Engine overheat — 15 seconds above 425 km/h',
     ],
   },

@@ -340,6 +340,18 @@ export class CarVisual {
     this.length = inst.length;
     this.span = inst.span;
     this.radius = inst.radius;
+    /* The sphere the collision system treats the car as.
+     *
+     * This used to be `span * 0.42` — 42% of the car's WIDTH, which for the
+     * 911 is 78 cm. A four-and-a-half metre car with a 78 cm collision radius
+     * drives straight through anything it does not hit dead centre, and that
+     * is exactly what it was doing to traffic. Half the diagonal of the
+     * footprint is the honest figure for a body this shape: generous enough
+     * that a nose-first impact registers where it looks like it should, and
+     * trimmed slightly so squeezing down the side of a barrier is still a
+     * near miss rather than a hit. */
+    this.bodyRadius = Math.max(0.9,
+      Math.hypot(inst.length || 4.4, inst.span || 1.9) * 0.5 * 0.82);
     this.engineRadius = inst.engineRadius;
     /* How far below the body's origin the tyres are. The DRIVING MODEL lifts
      * the car by exactly this much off the deck, so the visual must not lift
@@ -741,6 +753,7 @@ export class Player {
     this.slideVel = 0;
     this.yawOffset = 0;          // rad the body is drawn turned out of its line
     this.fell = false;           // over the rail and on the way down
+    this.fallTime = 0;
 
     this.speed = 0;
     this.thrustBuild = 0;
@@ -859,6 +872,7 @@ export class Player {
     this.vertVel = 0;
     this.airborne = false;
     this.fell = false;
+    this.fallTime = 0;
     const s = this.world.path.sample(distance, this._sample);
     this.pathHint = s.index;
     this._composeTransform(s, 0);
@@ -1027,8 +1041,19 @@ export class Player {
     const margin = PHYSICS.boostSpeed - PHYSICS.maxSpeed;
     const combo = this.burner * this.turboBlend;
     let cap = this.topSpeed;
-    if (this.boosting) cap = (PHYSICS.maxSpeed + margin * 0.94) * scale;
-    if (turbo) cap = Math.max(cap, (PHYSICS.maxSpeed + margin * PHYSICS.turboSoloMargin) * scale);
+    /* The ceiling RISES WITH THE STAGE, not with the key. Reading `boosting`
+     * as a boolean handed the car its whole nitrous ceiling on the frame the
+     * button went down, and the only thing left between it and 445 km/h was
+     * drag — which is most of why the top of the envelope arrived so early.
+     * Lerping on `burner` and `turboBlend` means a stage still spooling is a
+     * ceiling still climbing, and both stages now take seconds to light. */
+    if (this.burner > 0) {
+      cap = lerp(cap, (PHYSICS.maxSpeed + margin * 0.94) * scale, this.burner);
+    }
+    if (this.turboBlend > 0) {
+      cap = Math.max(cap, lerp(this.topSpeed,
+        (PHYSICS.maxSpeed + margin * PHYSICS.turboSoloMargin) * scale, this.turboBlend));
+    }
     if (turbo && this.boosting) cap = lerp(cap, SPEED.maxMs, combo);
 
     /* --- sustained-throttle build ----------------------------------------
@@ -1089,7 +1114,8 @@ export class Player {
      * still be wasted as wheelspin. */
     const torqueScale = (1 + this.burner * 0.46 + this.turboBlend * 0.42
       + combo * PHYSICS.comboThrust * 0.10)
-      * lerp(1, 0.72, 1 - this.health / this.maxHealth) * stunScale * build;
+      * lerp(1, 0.72, 1 - this.health / this.maxHealth) * stunScale * build
+      * PHYSICS.accelScale;
 
     const veh = this.vehicle.update(dt, {
       speed: this.speed,
@@ -1354,11 +1380,22 @@ export class Player {
       this.lateralVel += gust * turb * 5.2 * dt;
     }
 
-    /* --- compose the world transform ------------------------------------- */
-    this._composeTransform(s, dt);
-    this.velocity.copy(s.tangent).multiplyScalar(this.speed)
-      .addScaledVector(s.right, this.lateralVel)
-      .addScaledVector(s.up, this.vertVel);
+    /* --- compose the world transform -------------------------------------
+     * RE-SAMPLE FIRST. The physics above ran against the deck frame at the
+     * START of the step, which is correct — that is where the car was when
+     * those forces acted. The transform is the other end of the step, and
+     * composing it from the old sample left `position` a full step behind
+     * `distanceAlong`: two metres at 500 km/h and sixty frames a second, and
+     * far worse on a slow frame. Everything downstream reads `position` —
+     * collisions, gates, checkpoints, the camera — so that lag was a car
+     * being drawn, and tested, where it no longer is. */
+    const sEnd = world.path.sample(this.distanceAlong, this._sample);
+    // The search hint follows the car, not the frame it started in.
+    this.pathHint = sEnd.index;
+    this._composeTransform(sEnd, dt);
+    this.velocity.copy(sEnd.tangent).multiplyScalar(this.speed)
+      .addScaledVector(sEnd.right, this.lateralVel)
+      .addScaledVector(sEnd.up, this.vertVel);
 
     /* --- readouts --------------------------------------------------------- */
     this.pathOffset = Math.abs(this.lateral);
@@ -1422,6 +1459,7 @@ export class Player {
   _leaveRoad(s) {
     if (this.fell) return;
     this.fell = true;
+    this.fallTime = 0;
     this.airborne = true;
     this.velocity.copy(s.tangent).multiplyScalar(this.speed)
       .addScaledVector(s.right, this.lateralVel + Math.sign(this.lateral) * 6)
@@ -1430,15 +1468,31 @@ export class Player {
     this.events.push({ type: 'offRoad' });
   }
 
-  /** Free fall after leaving the deck, until the ground arrives. */
+  /**
+   * Free fall after leaving the deck.
+   *
+   * It does not last until the ground: from four hundred metres up that is
+   * the better part of ten seconds of watching a box tumble, long after the
+   * run is decided. The chassis breaks up in MID-AIR instead, a beat after it
+   * clears the rail — the moment the mistake becomes irreversible is the
+   * moment it should read as over. The ground is still there as a backstop
+   * for a fall that starts from low enough to beat the timer.
+   */
   _updateFall(dt, world) {
     this.prevPosition.copy(this.position);
     this.velocity.y -= PHYSICS.gravity * dt;
     this.position.addScaledVector(this.velocity, dt);
     this.speed = Math.max(0, this.speed - 6 * dt);
-    // Tumble on the way down.
+    this.fallTime = (this.fallTime || 0) + dt;
+    // Tumble on the way down, and shed pieces of the car while doing it.
     _q.setFromAxisAngle(_tumble.set(0.3, 0.6, 0.2).normalize(), 2.4 * dt);
     this.quaternion.premultiply(_q).normalize();
+    this._fallSpark = (this._fallSpark || 0) - dt;
+    if (this._fallSpark <= 0) {
+      this._fallSpark = 0.12;
+      // No direction: a tumbling wreck sheds in every direction at once.
+      this.render.vfx.sparkBurst(this.position, null, 9, 0xffb066);
+    }
     this.forward.set(0, 0, -1).applyQuaternion(this.quaternion);
     this.upVec.set(0, 1, 0).applyQuaternion(this.quaternion);
     this.rightVec.set(1, 0, 0).applyQuaternion(this.quaternion);
@@ -1456,7 +1510,10 @@ export class Player {
       lateralG: 0, airborne: true, landing: 0, gLoad: 0,
       damage01: 1 - this.health / this.maxHealth,
     });
-    if (this.agl <= 2) {
+    /* Whichever comes first: the chassis letting go, or the ground. */
+    if (this.fallTime >= PHYSICS.fallBreakupTime) {
+      this.destroy('fell');
+    } else if (this.agl <= 2) {
       this.position.y = ground;
       this.destroy('fell');
     }
@@ -1539,7 +1596,7 @@ export class Player {
 
   _checkColliders(dt, world, phase, shield, difficulty) {
     const near = world.queryColliders(this.position, 60);
-    const myR = Math.max(1.0, this.visual.span * 0.42);
+    const myR = Math.max(1.0, this.visual.bodyRadius);
     const segStart = this._segStart || (this._segStart = new THREE.Vector3());
     const segDir = this._segDir || (this._segDir = new THREE.Vector3());
     segStart.copy(this.prevPosition);
@@ -1597,16 +1654,44 @@ export class Player {
     this.collisionCooldown = 0.35;
     const dmgScale = (difficulty?.damageScale ?? 1) * this.damageScale;
     const damage = cbox.damage * dmgScale * (0.55 + this.speed / PHYSICS.maxSpeed * 1.1);
+    const isTraffic = cbox.type === 'traffic';
 
     // Push out along the face actually struck, not away from the centre.
-    const depth = colliderEscape(cbox, this.position, this.visual.span * 0.42, _v);
+    const depth = colliderEscape(cbox, this.position, this.visual.bodyRadius, _v);
     if (!isFinite(_v.x)) _v.set(0, 1, 0);
     const s = this._sample.right ? this._sample : this.world.path.sample(this.distanceAlong, {});
     const lat = _v.dot(s.right), vert = _v.dot(s.up);
+
+    /* ---- how hard was it, really? ---------------------------------------
+     * CLOSING speed, not road speed. Everything else on this deck is moving,
+     * and a crash only ever cares about the difference: tucking in behind a
+     * hauler at 380 and touching its tailgate is a scrape, while catching a
+     * stationary drone at the same 380 is the end of the car. Static scenery
+     * has no speed of its own, so for a barrier this is just road speed and
+     * nothing about the old behaviour changes.
+     *
+     * `square` is how square-on the hit was. An escape normal pointing across
+     * the road means the car went down the SIDE of something and only a
+     * fraction of that closing speed ever became a crash; one pointing back
+     * down the road means it drove into the back of it, and all of it did. */
+    const theirSpeed = isTraffic ? (cbox.speed || 0) : 0;
+    const closing = Math.abs(this.speed - theirSpeed);
+    const square = lerp(PHYSICS.trafficGlanceScale, 1, clamp01(1 - Math.abs(lat)));
+
     this.lateral += lat * (depth + 0.4);
     this.height = Math.max(this.rideHeight, this.height + vert * (depth + 0.4));
     this.lateralVel += lat * this.speed * PHYSICS.collisionBounce * 0.35;
-    this.speed *= cbox.soft ? 0.90 : 0.58;
+    if (isTraffic) {
+      /* Momentum, roughly. The car sheds a share of the closing speed rather
+       * than a flat fraction of its own, so rolling gently into the back of a
+       * van costs almost nothing and arriving at three times its speed nearly
+       * stops you. It never drops below the speed of the thing it hit — you
+       * have, after all, just pushed it. */
+      this.speed = Math.max(theirSpeed * 0.6,
+        this.speed - closing * PHYSICS.trafficSpeedLoss * square * (cbox.heft ?? 1));
+    } else {
+      this.speed *= cbox.soft ? 0.90 : 0.58;
+    }
 
     if (shield) {
       this.render.vfx.explode(point, 3, 0x5fe4ff);
@@ -1622,6 +1707,60 @@ export class Player {
      * the whole structure layer read as scenery you can shrug through, which
      * is exactly the problem it exists to fix. Slower than that it is
      * survivable and very expensive. */
+    /* ---- hitting other traffic ------------------------------------------
+     * Damage goes as the SQUARE of closing speed, because energy does.
+     * Halving the closing speed is a quarter of the crash, which is the whole
+     * reason lifting off before an overtake is worth doing rather than a
+     * thing racing games tell you to do.
+     *
+     * Past `trafficFatalMs` of closing speed there is nothing left to
+     * negotiate. The chassis is written off where it stands and the run ends
+     * on that frame — a fatal accident, not a health bar that happens to
+     * reach zero. */
+    if (isTraffic) {
+      /* Mass matters. A collision between two bodies shares the energy in
+       * proportion to what each weighs, so clipping a maintenance drone at
+       * the speed that would write the car off against an articulated hauler
+       * has to be survivable — otherwise the lightest thing on the road ends
+       * up the most lethal, which is neither true nor readable. */
+      const heft = cbox.heft ?? 1;
+      const effective = closing * square * heft;
+      // Whatever we hit goes off the road: forward along the deck, and out
+      // to the side the car came past on.
+      _v2.copy(s.tangent).addScaledVector(s.right, lat * 0.7).normalize();
+      // Anything lighter than the car goes; a loaded hauler takes more.
+      if (closing > 9 * heft) cbox.manager?.wreck(cbox, _v2);
+
+      if (effective >= PHYSICS.trafficFatalMs) {
+        this.render.vfx.explode(point, 15, 0xffb063);
+        this.render.postfx.flash(0.95, 0xffd0a0);
+        this.render.rig.addShake(1.8, 17);
+        this.events.push({
+          type: 'collision', damage: this.maxHealth, soft: false,
+          fatal: true, structure: cbox.kind || 'traffic', position: point.clone(),
+        });
+        this.applyDamage(this.maxHealth, 'traffic');
+        return;
+      }
+
+      const energy = (effective * effective)
+        / (PHYSICS.trafficDamageRef * PHYSICS.trafficDamageRef);
+      const dmg = cbox.damage * dmgScale * clamp(energy, 0.05, 3.2);
+      const bite = clamp01(energy);
+      this.applyDamage(dmg, 'traffic');
+      this.stunned = Math.max(this.stunned,
+        (difficulty?.recoveryWindow ?? 1.5) * 0.24 * bite);
+      this.render.vfx.explode(point, 5, 0xffa040);
+      this.render.vfx.sparkBurst(point, _v, 30, 0xffcc66);
+      this.render.postfx.flash(0.14 + bite * 0.3, 0xffd0a0);
+      this.render.rig.addShake(0.3 + bite * 0.9, 21);
+      this.events.push({
+        type: 'collision', damage: dmg, soft: false,
+        traffic: cbox.kind, position: point.clone(),
+      });
+      return;
+    }
+
     if (cbox.kind === 'structure' && this.kmh > 100) {
       this.render.vfx.explode(point, 12, 0xffb063);
       this.render.postfx.flash(0.9, 0xffd0a0);
@@ -1652,13 +1791,22 @@ export class Player {
       const denom = d0 - d1;
       const t = Math.abs(denom) < 1e-6 ? 0 : clamp01(d0 / denom);
       _v3.lerpVectors(this.prevPosition, this.position, t);
-      // Radial distance at the crossing point.
+      /* Where in the APERTURE the car crossed. The gates are rectangles
+       * standing on the road, so this is a box test in the gate's own frame
+       * rather than a radius: being low and central is a clean pass, and a
+       * radial test would have called that a near miss simply because the
+       * middle of a tall gate is above the roof of a car. */
       _v.copy(_v3).sub(r.pos);
-      const radial = _v.length();
-      if (radial > r.radius * 1.05) continue;
+      const dx = Math.abs(_v.dot(r.right)), dy = Math.abs(_v.dot(r.upAxis));
+      if (dx > r.halfW * 1.03 || dy > r.halfH * 1.03) continue;
       r.collected = true;
       r.object.visible = false;
-      this.events.push({ type: 'ring', ring: r, precision: 1 - radial / r.radius });
+      this.events.push({
+        type: 'ring', ring: r,
+        // Precision is how centred ACROSS the gate you were — the axis a car
+        // can actually choose. Height is not a decision it gets to make.
+        precision: clamp01(1 - dx / r.halfW),
+      });
       if (r.kind === 'boost') this.boostMeter = Math.min(this.boostCapacity, this.boostMeter + 28);
       if (r.kind === 'bonus') this.boostMeter = Math.min(this.boostCapacity, this.boostMeter + 14);
       this.render.vfx.sparkBurst(r.pos, this.forward, 14, r.color);
@@ -1686,7 +1834,13 @@ export class Player {
       const t = Math.abs(denom) < 1e-6 ? 0 : clamp01(d0 / denom);
       _v3.lerpVectors(this.prevPosition, this.position, t);
       _v.copy(_v3).sub(cp.pos);
-      const radial = _v.length();
+      /* The gantry is a rectangle standing on the deck. What decides a pass
+       * is being BETWEEN THE POSTS — the lateral axis — so that is what the
+       * test and the precision bonus both read. Height is checked, loosely,
+       * only to catch a car that cleared the whole gate off a ramp. */
+      const across = Math.abs(_v.dot(cp.right));
+      if (Math.abs(_v.dot(cp.upAxis)) > cp.halfH * 1.15) continue;
+      const radial = across;
       if (radial <= cp.radius) {
         cp.passed = true;
         this.lastCheckpointId = cp.id;
@@ -1781,6 +1935,18 @@ export class Player {
   get speedExtreme() {
     return clamp01((this.kmh - SPEED.shakeKmh)
       / Math.max(0.001, SPEED.extremeKmh - SPEED.shakeKmh));
+  }
+  /**
+   * The shake channel, which saturates EARLIER than `speedExtreme` — at
+   * `shakeCapKmh` rather than `extremeKmh`. Past 420 km/h the picture is
+   * meant to keep degrading, but the camera is not meant to keep moving: an
+   * amplitude that grows without limit is how you lose sight of the road at
+   * exactly the speed where you can least afford to. Separate getter rather
+   * than a clamp at the call site, because the two ramps genuinely differ.
+   */
+  get shakeIntensity() {
+    return clamp01((this.kmh - SPEED.shakeKmh)
+      / Math.max(0.001, SPEED.shakeCapKmh - SPEED.shakeKmh));
   }
   get boost01() { return this.boostMeter / this.boostCapacity; }
 
