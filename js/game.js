@@ -24,34 +24,20 @@ import { CombatSystem } from './combat.js';
 import { AudioSystem } from './audio.js';
 import { UI, formatTime, formatDistance } from './ui.js';
 
-/**
- * How many km/h between the audible gear changes as the car climbs its range.
- *
- * Fifty-five puts nine shifts between a standing start and the 500 ceiling:
- * enough that a full-throttle run is a sequence of arrivals rather than one
- * long swell, and few enough that each one stays an event. Any smaller and it
- * is a metronome.
- */
-const SPEED_STEP = 55;
 
 /**
- * The gearbox, as one function, so the rev counter and the engine note can
- * never disagree about what the car is doing.
+ * Gear and revs, straight off the car's own gearbox.
  *
- * `gear` is which of the nine ratios the car is in. `rpm` is where it is
- * WITHIN that ratio — which is what makes the note reset at every shift
- * instead of climbing once across the whole run — with a little throttle
- * mixed in on top so a blip at a steady speed is still audible. Top gear
- * clamps rather than wrapping: past 440 km/h there is nothing left to shift
- * into, and the needle has to keep climbing to the limiter.
+ * This used to be a speed-band stand-in — one notional gear every 55 km/h —
+ * because there was no gearbox to ask. There is one now (see js/vehicle.js),
+ * and it derives its revs from the driven wheels rather than from road speed,
+ * so a wheel spinning up raises the needle exactly as it should and the note
+ * resets on a real shift rather than on crossing a speed.
  */
-function gearState(kmh, throttle) {
-  const band = Math.floor(kmh / SPEED_STEP);
-  const gear = 1 + Math.min(8, band);
-  const within = band >= 8
-    ? clamp01((kmh - 8 * SPEED_STEP) / SPEED_STEP)
-    : (kmh % SPEED_STEP) / SPEED_STEP;
-  return { gear, rpm: clamp01(within * 0.72 + clamp01(throttle) * 0.28) };
+function gearState(player) {
+  const v = player.vehicle;
+  if (!v) return { gear: 1, rpm: 0 };
+  return { gear: v.gear, rpm: v.rpm01 };
 }
 
 /** How the collision warning names what is about to be hit. */
@@ -1104,22 +1090,16 @@ export class Game {
       this.audio.play('tyreSqueal', { volume: clamp01((player.drift - 0.3) * 1.6) * 0.8 });
     }
 
-    /* --- climbing through the gears ----------------------------------------
-     * Every SPEED_STEP km/h on the way UP is a shift. It fires on the crossing
-     * only, and only while the car is genuinely gaining — drifting back and
-     * forth across a boundary at a steady speed must not bang a gear in every
-     * two seconds, which is why the band is latched rather than compared. */
-    const band = Math.floor(player.kmh / SPEED_STEP);
-    if (this._gearBand === undefined) this._gearBand = band;
-    if (band > this._gearBand && player.accel01 > 0.06) {
-      this.audio.play('gearShift', {
-        volume: 0.55 + clamp01(band * SPEED_STEP / SPEED.max) * 0.45,
-        step: clamp01(band * SPEED_STEP / SPEED.max),
-      });
+    /* --- shifts -----------------------------------------------------------
+     * The gearbox says when, so this no longer has to guess from speed. An
+     * upshift is the only one that gets a bang; the box downshifts on the
+     * overrun constantly and banging one every time would be a metronome. */
+    if (player.vehicle?.justShifted) {
+      const step = clamp01((player.vehicle.gear - 1) / 6);
+      this.audio.play('gearShift', { volume: 0.58 + step * 0.42, step });
     }
-    this._gearBand = band;
 
-    const gears = gearState(player.kmh, player.throttle);
+    const gears = gearState(player);
     this.audio.updateEngine({
       speed01: player.speed01,
       throttle: player.throttle,
@@ -2266,7 +2246,7 @@ export class Game {
     const cfg = this.runConfig;
     const w = this.world;
     // Same gearbox the engine note is running on, so the dial cannot lie.
-    const gears = gearState(p.kmh, p.throttle);
+    const gears = gearState(p);
 
     // Next checkpoint marker.
     const cp = w.nextCheckpoint(p.lastCheckpointId + 1);

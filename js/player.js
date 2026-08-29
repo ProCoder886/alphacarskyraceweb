@@ -14,6 +14,7 @@
 
 import * as THREE from 'three';
 import { ExhaustFlame } from './renderer.js';
+import { VehicleModel, buildRig } from './vehicle.js';
 import { sweepCollider, colliderDistance, colliderEscape } from './world.js';
 import {
   PHYSICS, POWERS, WORLD, WEATHER, DEFAULT_BINDINGS, SCORE, SPEED,
@@ -317,6 +318,13 @@ export class InputManager {
  * CAR VISUAL — body + exhaust plumes + tyre smoke (shared by player and AI)
  * ======================================================================== */
 
+/* The models are authored nose +Z and the fit turns them around, which mirrors
+ * both the axle axis and the steering sense. Rather than baking a correction
+ * into four GLBs — and having to remember it for the next one — the two signs
+ * live here, where the wheels are actually driven. */
+const WHEEL_SPIN_SIGN = 1;
+const WHEEL_STEER_SIGN = -1;
+
 export class CarVisual {
   constructor(render, spec, detail = 2, opts = {}) {
     this.render = render;
@@ -338,6 +346,9 @@ export class CarVisual {
      * it again — the group stays on its own origin and only carries
      * suspension travel. */
     this.groundOffset = inst.groundOffset || 0;
+    /* The four wheels, measured off the model in the car's own frame. Null on
+     * the procedural body, which has no separable wheels to drive. */
+    this.wheels = inst.wheels || null;
 
     this.root = new THREE.Group();
     this.root.add(this.group);
@@ -517,6 +528,25 @@ export class CarVisual {
       PHYSICS.yawVisual * cb.drift,
       -PHYSICS.rollVisual * cb.roll,
     );
+
+    /* --- the wheels ------------------------------------------------------
+     * Three separate things, and they have to stay separate or they fight:
+     * the steering pivot yaws, the wheel inside it spins about its axle, and
+     * the whole assembly rides up and down on its spring. All three come
+     * straight from the physics — none of it is animation.
+     *
+     * The model was authored nose +Z and the fit turns it around, so the axle
+     * axis and the steering sense are both mirrored; `WHEEL_SPIN_SIGN` and
+     * `WHEEL_STEER_SIGN` carry that correction in one place. */
+    if (this.wheels && state.wheels) {
+      for (let i = 0; i < this.wheels.length; i++) {
+        const vw = this.wheels[i], pw = state.wheels[i];
+        if (!vw || !pw) continue;
+        if (vw.steerNode) vw.steerNode.rotation.y = WHEEL_STEER_SIGN * pw.steer;
+        vw.node.rotation.x = WHEEL_SPIN_SIGN * pw.angle;
+        vw.node.position.y = vw.localRest.y + (pw.travel || 0) / vw.scale;
+      }
+    }
     // A little suspension travel, so a landing lands.
     this.group.position.y = clamp(-(state.landing || 0) * 0.22, -0.30, 0)
       * (state.airborne ? 0 : 1);
@@ -712,6 +742,7 @@ export class Player {
 
     this.powers = new PowerSystem(this);
     this.visual = new CarVisual(render, spec, 2);
+    this._syncRig();
     /* Ride height: half the body plus a little suspension travel, so the tyres
      * sit ON the deck rather than through it. */
     this.rideHeight = Math.max(0.35, this.visual.groundOffset || this.visual.length * 0.14);
@@ -767,10 +798,33 @@ export class Player {
     /** Snap Rotation: a harder, faster-settling drift trim. */
     this.trimScale = ab === 'trim' ? 1.3 : 1;
     this.ramAir = ab === 'ramair';
+
+    /* The mechanical layer. Its rig is measured off the model that will be
+     * drawn where one exists, so the physics and the visual can never disagree
+     * about where a wheel is; the procedural car falls back to its own shape
+     * block. See js/vehicle.js. */
+    this.vehicle = new VehicleModel(spec, buildRig(spec, this.visual?.wheels || null));
+    this.wheelVisuals = [];
+
     if (this.powers) {
       this.powers.cooldownScale = ab === 'tuning' ? 0.85 : 1;
       this.powers.durationScale.phase = ab === 'ghost' ? 1.5 : 1;
     }
+  }
+
+  /**
+   * Rebuild the mechanical rig from the model that is actually being drawn.
+   *
+   * `applySpec` runs before there is a visual, so the vehicle starts on the
+   * spec's parametric shape and is re-measured here the moment a mesh exists.
+   * Doing it this way is what stops the physics and the visual disagreeing
+   * about where a wheel is — the wheel positions, radii and widths all come
+   * from the same geometry the player can see.
+   */
+  _syncRig() {
+    const measured = this.visual?.wheels || null;
+    if (!measured) return;
+    this.vehicle = new VehicleModel(this.spec, buildRig(this.spec, measured));
   }
 
   /** Place the car at a distance along the deck. */
@@ -797,6 +851,7 @@ export class Player {
       this.spec = spec;
       this.applySpec(spec);
       this.visual = new CarVisual(this.render, spec, 2);
+      this._syncRig();
       this.rideHeight = Math.max(0.35, this.visual.groundOffset || this.visual.length * 0.14);
     }
     // Standing start. A race that begins at cruise is a race with no launch.
@@ -961,33 +1016,71 @@ export class Player {
       : -dt / PHYSICS.thrustBuildDecay));
     const build = lerp(PHYSICS.thrustBuildLow, PHYSICS.thrustBuildHigh, this.thrustBuild);
 
-    let thrust = this.accelPower * this.throttle * build * stunScale;
+    /* --- the mechanical layer -------------------------------------------
+     * Suspension, tyre loads, engine and gearbox all resolve here, in the
+     * deck's frame. What comes back is a tractive acceleration and a lateral
+     * grip budget split front and rear; the integration below is unchanged,
+     * which is what keeps inversions working. */
+    const v2pre = this.speed * this.speed;
+    const aExt = -v2pre * kLat - PHYSICS.gravity * s.right.y;
+    const holdDown = (PHYSICS.deckGravity * (magLock ? 3.2 : 0.62))
+      + PHYSICS.gravity * s.up.y;
 
-    /* --- nitrous, with a thrust lapse -------------------------------------
-     * Nitrous thrust falls away as the car closes on its own ceiling, toward
-     * `reheatLapseFloor` of its full value. That single term is what turns
-     * "press boost, arrive at top speed" into an acceleration you can feel:
-     * the first half of the range comes in a couple of seconds and the last
-     * tenth takes as long again. The floor keeps the ceiling REACHABLE rather
-     * than asymptotic — a top speed you cannot touch is a lie. */
-    const floor = Math.min(1, PHYSICS.reheatLapseFloor * this.turboBonus
-      * lerp(1, PHYSICS.comboLapse, combo));
-    const lapse = lerp(1, floor,
-      Math.pow(clamp01(this.speed / Math.max(1, cap)), PHYSICS.reheatLapsePower));
-    const stage = this.burner * build + this.turboBlend * PHYSICS.turboThrust
-      + combo * PHYSICS.comboThrust;
-    thrust += PHYSICS.boostAccel * this.boostPower * stage * lapse;
+    const weatherGrip = (WEATHER[world.weatherId]?.grip ?? 1)
+      * (world.biome?.coaster?.grip ?? 1);
+    /* One μ, carrying everything that changes how much the tyres can do:
+     * surface, weather, the car's own rubber, the difficulty setting and the
+     * two powers that touch grip. `PHYSICS.gripBase / deckGravity` is the
+     * conversion that keeps this model landing on the same numbers the
+     * hand-tuned one did. */
+    const surfaceGrip = (PHYSICS.gripBase / PHYSICS.deckGravity)
+      * this.gripPower * weatherGrip
+      * (difficulty?.gripBonus ?? 1)
+      * (this.boosting ? this.aeroGrip : 1)
+      * (trim ? 1.8 * this.trimScale : 1)
+      * (magLock ? 2.6 : 1);
+    /* No downforce term here: the vehicle model applies it as aerodynamic LOAD
+     * on the wheels, which is where it belongs. Multiplying μ as well would
+     * count it twice. */
+
+    const steerLock = PHYSICS.steerLock
+      * lerp(1, PHYSICS.steerLockHigh, clamp01(this.speed / PHYSICS.maxSpeed));
+    /* Nitrous is torque, not a separate shove: it multiplies what the engine
+     * makes, so it arrives through the same gearbox and the same tyres and can
+     * still be wasted as wheelspin. */
+    const torqueScale = (1 + this.burner * 0.46 + this.turboBlend * 0.42
+      + combo * PHYSICS.comboThrust * 0.10)
+      * lerp(1, 0.72, 1 - this.health / this.maxHealth) * stunScale * build;
+
+    const veh = this.vehicle.update(dt, {
+      speed: this.speed,
+      longAccel: this._lastLongAccel || 0,
+      lateralAccel: aExt,
+      throttle: this.throttle,
+      brake: clamp01(sc.brake),
+      handbrake: c.handbrake ? 1 : 0,
+      steer: sc.steer,
+      steerMax: steerLock,
+      surfaceGrip,
+      deckGravity: Math.max(5, holdDown),
+      airborne: this.airborne,
+      torqueScale,
+    });
+    this.vehicle.visualState(this.wheelVisuals);
+
+    let thrust = veh.tractiveAccel;
 
     /* Gravity along the deck. A drop is free speed and a lift hill costs it,
      * and on a rollercoaster that is not a detail — it is the ride. Mag-Lock
      * all but cancels it, which is what makes it a save button. */
     thrust += -s.tangent.y * PHYSICS.pathGravity * (magLock ? 0.20 : 1);
 
-    // Brakes, rolling resistance and v² drag.
+    /* Aerodynamic and rolling drag only: the brakes are a wheel torque now
+     * and their retardation already arrived in `tractiveAccel`, so adding
+     * `brakeForce` here as well would stop the car twice. */
     const brakeInput = clamp01(sc.brake + (c.handbrake || 0) * 0.55);
     const drag = PHYSICS.dragCoefficient * this.speed * this.speed
-      + PHYSICS.rollingDrag * (this.airborne ? 0.12 : 1)
-      + brakeInput * PHYSICS.brakeForce * (this.airborne ? 0.05 : 1);
+      + PHYSICS.rollingDrag * (this.airborne ? 0.12 : 1);
     // A slide scrubs speed. That is what makes a drift a decision.
     const scrub = this.drift * PHYSICS.driftBleed * this.speed;
     const wasSpeed = this.speed;
@@ -999,40 +1092,39 @@ export class Player {
     this.speed = clamp(this.speed, floorSpeed, SPEED.maxMs);
 
     const dv = (this.speed - wasSpeed) / Math.max(1e-4, dt);
+    this._lastLongAccel = dv;
     this.accel01 = damp(this.accel01, clamp(dv / PHYSICS.accelRef, -1, 1), 3.5, dt);
 
-    /* --- grip, and losing it ---------------------------------------------
-     * The whole cornering model, in eight lines.
-     *
+    /* --- cornering --------------------------------------------------------
      * `aExt` is what the car feels sideways without doing anything: the
      * centrifugal push of following a curved deck, plus whatever component of
-     * gravity is running across a banked one. `aWant` is what the driver is
-     * asking for, plus the self-centring that stops the car wandering. The
-     * tyres have to make up the difference, and they can only supply `grip` —
-     * ask for more and the shortfall is a slide.
+     * gravity runs across a banked one. `aWant` is what the driver is asking
+     * for, plus the self-centring that stops the car wandering. The tyres make
+     * up the difference and can only supply what the loads allow — ask for
+     * more and the shortfall is a slide.
+     *
+     * The budget now comes from the wheels rather than from a constant, which
+     * is what makes weight transfer matter: brake into a corner and the front
+     * axle gains grip while the rear gives it up, and the car rotates. A
+     * front-limited car understeers and loses steering authority; a
+     * rear-limited one steps out. Neither is scripted — both fall out of which
+     * end ran out of friction circle first.
      * ------------------------------------------------------------------ */
-    const v2 = this.speed * this.speed;
-    const aExt = -v2 * kLat - PHYSICS.gravity * s.right.y;
     const steerAuth = this.agility * stunScale
       * lerp(1, PHYSICS.steerSpeedFalloff, clamp01(this.speed / PHYSICS.maxSpeed))
       * (trim ? 1.9 * this.trimScale : 1) * (turbo ? 0.80 : 1)
-      * (this.airborne ? PHYSICS.airControl : 1);
+      * (this.airborne ? PHYSICS.airControl : 1)
+      * (1 - this.vehicle.understeer * 0.34);
     const aWant = sc.steer * PHYSICS.steerAccel * steerAuth
       + sc.lean * PHYSICS.steerAccel * 0.35 * steerAuth
       - this.lateralVel * PHYSICS.lateralDamp;
 
-    const weatherGrip = (WEATHER[world.weatherId]?.grip ?? 1)
-      * (world.biome?.coaster?.grip ?? 1);
-    let grip = PHYSICS.gripBase * this.gripPower * weatherGrip
-      * (difficulty?.gripBonus ?? 1)
-      * (this.boosting ? this.aeroGrip : 1)
-      * (trim ? 1.8 * this.trimScale : 1)
-      * (magLock ? 2.6 : 1)
-      * (this.airborne ? 0.05 : 1);
-    // The handbrake is a grip switch, and that is the entire point of it.
-    if (c.handbrake) grip *= 0.34;
-    // Downforce: the faster it goes the harder the aero presses it down.
-    grip *= 1 + clamp01(this.speed / PHYSICS.maxSpeed) * 0.55;
+    /* Airborne, the wheels carry no load and the model correctly returns no
+     * grip — but a car with literally zero authority in the air is unflyable
+     * over a crest, so air control keeps a sliver of it. */
+    const grip = this.airborne
+      ? PHYSICS.gripBase * 0.05
+      : Math.max(0.4, veh.gripTotal);
 
     let aTyre = aWant - aExt;
     let slide = 0;
@@ -1040,6 +1132,12 @@ export class Player {
       slide = (Math.abs(aTyre) - grip) / Math.max(1, grip);
       aTyre = Math.sign(aTyre) * grip;
     }
+    /* No extra slide term here on purpose. A rear axle spending all of its
+     * friction circle on traction genuinely has none left for cornering — but
+     * that shows up as a smaller `grip` above, which only bites when the
+     * driver actually asks the car to turn. Forcing a slide from the balance
+     * alone put the car in a permanent drift at full throttle in a straight
+     * line, which is not what a friction circle says. */
     const aNet = aExt + aTyre;
     this.lateralVel = clamp(this.lateralVel + aNet * dt, -PHYSICS.steerMax, PHYSICS.steerMax);
     this.lateral += this.lateralVel * dt;
@@ -1063,10 +1161,9 @@ export class Player {
      * Vertical curvature is what throws the car off a crest: a road curving
      * downward under you subtracts from whatever is holding you on, and past a
      * point there is nothing left. Mag-Lock puts it all back, which is why it
-     * is the power you reach for when a line has gone wrong. */
-    const holdDown = (PHYSICS.deckGravity * (magLock ? 3.2 : 0.62))
-      + PHYSICS.gravity * s.up.y;
-    const aVert = -holdDown - v2 * kVert;
+     * is the power you reach for when a line has gone wrong. `holdDown` is the
+     * same figure the suspension is loaded with, computed once above. */
+    const aVert = -holdDown - v2pre * kVert;
     this.vertG = clamp(-aVert / PHYSICS.gravity, -4, 8);
     this.vertVel += aVert * dt;
     this.height += this.vertVel * dt;
@@ -1173,6 +1270,7 @@ export class Player {
     /* --- visual ----------------------------------------------------------- */
     this.speed01 = clamp01(this.speed / this.topSpeed);
     this.visual.update(dt, {
+      wheels: this.wheelVisuals,
       position: this.position, quaternion: this.quaternion,
       throttle: this.throttle, boost: this.boostBlend, speed01: this.speed01,
       speed01n: this.speed01n, speedExtreme: this.speedExtreme,
@@ -1229,6 +1327,7 @@ export class Player {
     this.agl = this.position.y - ground;
     this.terrainWarning = 1;
     this.visual.update(dt, {
+      wheels: this.wheelVisuals,
       position: this.position, quaternion: this.quaternion,
       throttle: 0, boost: 0, speed01: 0, speed01n: 0, speedExtreme: 0,
       steer: 0, lean: 0, drift: 0, alive: true, accel: 0, brake: 0,

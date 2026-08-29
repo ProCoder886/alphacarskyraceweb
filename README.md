@@ -100,14 +100,14 @@ it. **Hard is the default.**
 index.html                 app shell — canvas, screens, HUD markup
 sw.js                      offline cache for the shell + engine + the two open cars
 css/                       main · menu · hud · mobile · animations
-js/                        twelve modules (see below)
+js/                        thirteen modules (see below)
 vendor/three/              three.js r180, vendored (MIT)
 Assets/3d/vehicles/        the four modelled cars (.glb, LOD0 + LOD1)
 Assets/3d/manifest.json    asset index, also written by the Tripo3D pipeline
 tools/tripo/               Tripo3D asset generation pipeline
 ```
 
-### The twelve modules
+### The thirteen modules
 
 | Module | Responsibility |
 |---|---|
@@ -116,7 +116,8 @@ tools/tripo/               Tripo3D asset generation pipeline
 | `locations.js` | The venue roster — the rules each world type is grown from |
 | `game.js` | Game state, modes, objectives, Story phases, scoring, save, frame loop |
 | `renderer.js` | WebGL context, sky, lighting, post-FX, camera rig, car factory, VFX |
-| `player.js` | Input, driving model, nitrous, damage, collisions, the five powers |
+| `player.js` | Input, track-space integration, nitrous, damage, collisions, the five powers |
+| `vehicle.js` | Suspension, tyre loads, friction circle, engine, gearbox — the mechanical layer |
 | `world.js` | Terrain field, road generation, chunk streaming, collider shapes, weather |
 | `ai.js` | Rival drivers, traffic, race director |
 | `combat.js` | Weapons, hostile cars, formations, the combat director |
@@ -217,19 +218,84 @@ authored nose onto local −Z, scales it to its design length and sets the wheel
 on the deck. Exhaust anchors are in that corrected frame, so flames and tyre
 smoke come off the real geometry.
 
-**Driving model.** Cornering is a grip budget, not a turn rate. The lateral
-acceleration the road is already applying —
-`aExt = −v²·κ + g·(deck camber)` — is subtracted from what your steering asks
-for, and what is left has to fit inside the tyre limit. Everything that makes a
-car feel like a car follows from that one line: you turn far harder slow than
-fast, banking does the work for you and eventually does all of it, camber can
-push you off the outside of a corner you never steered into, and past the limit
-the rear breaks away into a drift that yaws the body, bleeds speed and scores.
-Vertical motion is the same budget in the other axis: the deck holds you down
-with `−(g·up + v²·κ)`, so crest a camelback fast enough and it stops holding —
-you are airborne, steering does almost nothing, and the landing is graded on how
-hard it was. Mag-Lock triples the hold-down, which is how you take a loop
-slowly.
+**The wheels are cut out of the body.** The source models are single fused
+shells — one mesh, one primitive, one connected component, wheels welded into
+the bodywork — so there was nothing to separate and "split by loose parts"
+finds one part. `tools/rig-wheels.mjs` cuts them out geometrically instead:
+locate each wheel from its contact patch on the ground (the only geometry that
+touches it), measure the tyre radius from the gap between tyre and arch and the
+tyre width from the footprint, then take every triangle lying wholly inside
+that cylinder.
+
+Wholly inside matters. Classifying by the triangle's centroid looks equivalent
+and is not — on a mesh decimated to 46k the triangles around an arch are large,
+so one centred just inside the cut can reach a third of the wheel radius
+outside it. That produced a clean disc with a spiky star of bodywork around it,
+and the spikes flailed the moment a wheel turned. Requiring containment brings
+each wheel out round to within 3%, and the straddling triangles stay on the
+body where the arch hides the seam.
+
+The result is re-exported as a rig — `CarRoot / Body / FL_Steer > FL_Wheel /
+FR_Steer > FR_Wheel / RL_Wheel / RR_Wheel` — so the steering pivot yaws, the
+wheel inside it spins about its axle, and the whole assembly rides its spring,
+all three independently. The physics measures its wheel positions, radii and
+widths off that same rig at load time, so the model and the simulation cannot
+disagree about where a wheel is.
+
+**Driving model.** Four wheels on real suspension, load-sensitive tyres, and an
+engine driving them through a seven-speed gearbox — solved in the DECK'S frame
+rather than the world's.
+
+That last part is the whole trick. The textbook way to build this is a
+rigid-body chassis with four downward ray-casts, the way Rapier's vehicle
+controller does it, and it assumes gravity points one way for the whole race.
+This road banks to vertical walls, corkscrews, barrel-rolls and closes full
+vertical loops. A loop survives real gravity — they are about 174 m across, so
+they need 149 km/h and the car does four times that — but a barrel roll does
+not: the deck rotates about the direction of travel while going essentially
+straight, so nothing is holding the car on and world gravity drops it every
+time. Making "down" the deck's own −up means every equation is the ordinary one
+and inversions need no special case anywhere. The ray-cast is closed form
+rather than a scene query, because in track space the deck IS the h = 0
+surface — exact, and cheap enough that a full grid can share the road.
+
+What comes out of it is the real thing rather than an imitation of it:
+
+- **Suspension.** A spring and damper per corner, integrated implicitly so a
+  dropped frame cannot throw it onto the bump stops. Compression IS the ride
+  height at that corner, so dive, squat and body roll fall out of the load
+  split instead of being animated on top of it.
+- **Weight transfer.** Longitudinal and lateral load transfer scaled by the
+  centre-of-gravity height, lagged so the body takes a set rather than
+  twitching. Brake and the front axle gains what the rear gives up.
+- **Tyres.** A friction circle per axle: whatever is already spent going or
+  stopping is unavailable for cornering. Grip rises with load *less* than
+  linearly — the classic load-sensitivity exponent — which is where understeer
+  and oversteer come from. Neither is scripted: a front that has less than its
+  share of the lateral budget pushes wide, a rear that does steps out.
+- **Downforce.** Modelled as aerodynamic LOAD, not a grip multiplier, so it
+  does nothing at a standing start (the car will still light its tyres up) and
+  carries about one and a half times the car's weight at the ceiling. Without
+  it the car is grip-limited to roughly 400 km/h no matter how much torque the
+  engine makes.
+- **Engine and gearbox.** A torque curve against RPM, seven ratios and a final
+  drive, automatic shifting with hysteresis and a real torque interrupt on the
+  change. Revs come from the DRIVEN WHEELS, so a spinning wheel raises the
+  needle exactly as it should — and the note resets at every shift rather than
+  climbing once across the whole run.
+- **Wheelspin and lock-up.** Tractive force is capped by what the driven tyres
+  can put down, and past the tyre curve's peak they carry *less*, so a clumsy
+  launch is genuinely slower than a clean one. Lock a wheel under braking and
+  it stops turning. Both are visible on the model.
+
+Cornering is still a grip budget: the lateral acceleration the road is already
+applying — `aExt = −v²·κ + g·(deck camber)` — is subtracted from what your
+steering asks for, and what is left has to fit inside what the wheels can
+supply. Vertical motion is the same budget in the other axis: the deck holds
+you down with `−(g·up + v²·κ)`, so crest a camelback fast enough and it stops
+holding — you are airborne, steering does almost nothing, and the landing is
+graded on how hard it was. Mag-Lock triples the hold-down, which is how you
+take a loop slowly.
 
 **The envelope.** Dry, nitrous and Turbo Speed (`NUM 2`), which doubles the
 nitrous — twice the shove and twice the margin it adds on top of the dry

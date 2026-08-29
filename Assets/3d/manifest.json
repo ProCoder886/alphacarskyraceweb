@@ -3,7 +3,7 @@
   "generator": "tools/tripo/generate-assets.mjs",
   "modelVersion": "v3.1-20260211",
   "generatedAt": null,
-  "note": "The four cars below ship with the game and are loaded from the car roster in js/config.js (`model.file` / `model.lod1`); they are listed here so the asset tooling can see them. The fifth car in the roster, OM-X OMEGA, has no model of its own and is rendered from the procedural body loft. Anything the Tripo3D pipeline generates is appended to this array with `status: \"ready\"`. Nothing in this file is required for the game to run — every car and prop has a procedural fallback. See tools/tripo/README.md.",
+  "note": "The four cars below ship with the game and are loaded from the car roster in js/config.js (`model.file` / `model.lod1`); they are listed here so the asset tooling can see them. Each is a RIG rather than a single mesh — CarRoot / Body / FL_Steer > FL_Wheel / FR_Steer > FR_Wheel / RL_Wheel / RR_Wheel — cut out of the fused source shell by tools/rig-wheels.mjs so the wheels steer, spin and ride their springs, and so the physics can measure its wheel geometry off the model that is actually drawn. The fifth car in the roster, OM-X OMEGA, has no model of its own and is rendered from the procedural body loft. Anything the Tripo3D pipeline generates is appended to this array with `status: \"ready\"`. Nothing in this file is required for the game to run — every car and prop has a procedural fallback. See tools/tripo/README.md.",
   "assets": [
     {
       "id": "apex",
@@ -14,11 +14,11 @@
       "file": "Assets/3d/vehicles/apex.glb",
       "lod1": "Assets/3d/vehicles/apex.lod1.glb",
       "triangles": 45993,
-      "bytes": 404572,
+      "bytes": 421964,
       "compression": "draco",
-      "note": "VX-9 APEX. Unlocked from the first launch. Authored nose +Z / roof +Y; the correcting rotation lives on the car spec.",
+      "note": "VX-9 APEX. Unlocked from the first launch. Rigged: body plus four wheels. Authored nose +Z / roof +Y; the correcting rotation lives on the car spec.",
       "lod1Triangles": 8995,
-      "lod1Bytes": 76712
+      "lod1Bytes": 83364
     },
     {
       "id": "vulcan",
@@ -29,11 +29,11 @@
       "file": "Assets/3d/vehicles/vulcan.glb",
       "lod1": "Assets/3d/vehicles/vulcan.lod1.glb",
       "triangles": 45990,
-      "bytes": 482184,
+      "bytes": 500920,
       "compression": "draco",
-      "note": "RS-7 VULCAN. Unlocked from the first launch. Authored nose +Z / roof +Y.",
+      "note": "RS-7 VULCAN. Unlocked from the first launch. Rigged: body plus four wheels. Authored nose +Z / roof +Y.",
       "lod1Triangles": 8998,
-      "lod1Bytes": 83280
+      "lod1Bytes": 91096
     },
     {
       "id": "venom",
@@ -44,11 +44,11 @@
       "file": "Assets/3d/vehicles/venom.glb",
       "lod1": "Assets/3d/vehicles/venom.lod1.glb",
       "triangles": 45999,
-      "bytes": 483140,
+      "bytes": 500496,
       "compression": "draco",
-      "note": "GT-4 VENOM. Locked behind 12 000 credits. Authored nose +Z / roof +Y.",
+      "note": "GT-4 VENOM. Locked behind 12 000 credits. Rigged: body plus four wheels. Authored nose +Z / roof +Y.",
       "lod1Triangles": 8999,
-      "lod1Bytes": 79556
+      "lod1Bytes": 86328
     },
     {
       "id": "phantom",
@@ -59,11 +59,11 @@
       "file": "Assets/3d/vehicles/phantom.glb",
       "lod1": "Assets/3d/vehicles/phantom.lod1.glb",
       "triangles": 45987,
-      "bytes": 402896,
+      "bytes": 419416,
       "compression": "draco",
-      "note": "XR-1 PHANTOM. Locked behind 28 000 credits. Authored nose +Z / roof +Y.",
+      "note": "XR-1 PHANTOM. Locked behind 28 000 credits. Rigged: body plus four wheels. Authored nose +Z / roof +Y.",
       "lod1Triangles": 8997,
-      "lod1Bytes": 80832
+      "lod1Bytes": 87264
     }
   ]
 }

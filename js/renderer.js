@@ -2303,6 +2303,7 @@ export class CarFactory {
       surfaces: { ailerons: [], elevons: [], rudders: [] },
       nozzlePositions: exhausts,
       wingTips: this._measureRear(group, L, -groundOffset),
+      wheels: this._measureWheels(group, holder),
       length: L,
       span: width,
       height,
@@ -2311,6 +2312,53 @@ export class CarFactory {
       engineRadius: cfg.exhaustRadius || 0.10,
       external: true,
     };
+  }
+
+  /**
+   * Find the four wheels in a loaded car and measure them in the car's own
+   * frame, in metres, after the authoring-frame correction and the fit scale.
+   *
+   * Named nodes get us to them, but the names are in the AUTHORING frame and
+   * the fit turns the car around, so a node called FL is on the car's right by
+   * the time it is drawn. The labels are therefore re-derived from where each
+   * wheel actually ends up — nose is −Z, right is +X — which also means this
+   * keeps working whatever a future model calls its parts.
+   */
+  _measureWheels(group, holder) {
+    group.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
+    const found = [];
+    group.traverse((n) => {
+      if (!/_Wheel$/i.test(n.name || '')) return;
+      const pos = new THREE.Vector3().setFromMatrixPosition(n.matrixWorld).applyMatrix4(inv);
+      // The wheel's own geometry is centred on its axle, so its bounding box
+      // gives the tyre radius and width directly.
+      const box = new THREE.Box3().setFromObject(n, true);
+      const size = box.getSize(new THREE.Vector3());
+      found.push({
+        node: n,
+        nodeName: n.name,
+        steerName: /_Steer$/i.test(n.parent?.name || '') ? n.parent.name : null,
+        steerNode: /_Steer$/i.test(n.parent?.name || '') ? n.parent : null,
+        x: pos.x, y: pos.y, z: pos.z,
+        radius: Math.max(size.y, size.z) * 0.5,
+        width: size.x,
+        /* Suspension travel is applied in the node's OWN parent frame, which is
+         * still in model units — so the metres the physics produces have to be
+         * divided by the fit scale on the way in. */
+        localRest: n.position.clone(),
+        scale: holder.scale.x || 1,
+      });
+    });
+    if (found.length !== 4) return null;
+    for (const w of found) {
+      w.name = (w.z <= 0 ? 'F' : 'R') + (w.x < 0 ? 'L' : 'R');
+      w.steered = w.z <= 0;
+    }
+    // Front pair first, left before right, so the order matches the rig.
+    const order = { FL: 0, FR: 1, RL: 2, RR: 3 };
+    found.sort((a, b) => order[a.name] - order[b.name]);
+    return found;
   }
 
   /**
@@ -2512,6 +2560,17 @@ export class CarFactory {
       surfaces: { ailerons: [], elevons: [], rudders: [] },
       nozzlePositions: tpl.nozzlePositions.map((v) => v.clone()),
       wingTips: tpl.wingTips.map((v) => v.clone()),
+      /* The template's wheel entries point at the TEMPLATE's nodes, which this
+       * instance does not own — so the measurements carry over and the node
+       * references are re-bound by name onto the clone. Measuring is a
+       * traverse and four bounding boxes; doing it per instance would be paid
+       * once for every car on a hundred-strong grid. */
+      wheels: tpl.wheels ? tpl.wheels.map((w) => ({
+        ...w,
+        node: group.getObjectByName(w.nodeName),
+        steerNode: w.steerName ? group.getObjectByName(w.steerName) : null,
+        localRest: w.localRest.clone(),
+      })).filter((w) => w.node) : null,
       length: tpl.length, span: tpl.span, radius: tpl.radius,
       height: tpl.height, groundOffset: tpl.groundOffset,
       engineRadius: tpl.engineRadius,

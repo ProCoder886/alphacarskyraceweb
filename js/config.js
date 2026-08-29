@@ -303,6 +303,12 @@ export const PHYSICS = {
    * rolls, the car rolls with it.
    * -------------------------------------------------------------------- */
   steerAccel: 62,              // m/s² of lateral acceleration at full lock
+  /* Road-wheel steering lock, radians. Speed-sensitive: full lock is about
+   * thirty degrees at walking pace and under ten at the top of the envelope,
+   * because a car that can apply thirty degrees at 500 km/h is a car that
+   * spins the moment you breathe on it. */
+  steerLock: 0.52,
+  steerLockHigh: 0.30,         // fraction of the lock left at maxSpeed
   steerMax: 40,                // m/s — the fastest the car crosses the deck
   steerTau: 0.11,              // s for the steering to reach its commanded rate
   /** Steering authority falls off with speed the way a real car's does. */
@@ -557,6 +563,8 @@ export const CARS = [
     stats: { speed: 0.98, accel: 0.92, handling: 0.68, boost: 0.90, durability: 0.84 },
     ability: 'Ram Intake — nitrous recharges 35% faster above 300 km/h.',
     abilityKey: 'ramair',
+    // All four driven: it re-aims rather than turns, exactly as billed.
+    powertrainOver: { drive: 'awd', frontBias: 0.48 },
     unlock: { type: 'default' },
     colors: { primary: 0xd12222, secondary: 0x18090a, accent: 0xff5a3c, emissive: 0xff7a2a, trail: 0xff8a6a },
     model: {
@@ -580,6 +588,8 @@ export const CARS = [
     stats: { speed: 0.90, accel: 0.94, handling: 0.98, boost: 0.86, durability: 0.60 },
     ability: 'Snap Rotation — the drift trim rotates 30% harder and settles faster.',
     abilityKey: 'trim',
+    // Mid-engine: the mass sits over the driven axle, and it rotates.
+    powertrainOver: { frontBias: 0.40, cgHeight: 0.42 },
     unlock: { type: 'credits', cost: 12000 },
     colors: { primary: 0x6ef23a, secondary: 0x101a0c, accent: 0xc4ff5a, emissive: 0x9dff4a, trail: 0xd8ff8a },
     model: {
@@ -626,6 +636,7 @@ export const CARS = [
     stats: { speed: 1.00, accel: 0.98, handling: 0.90, boost: 1.00, durability: 0.76 },
     ability: 'Overcharge — 35% more nitrous thrust at the top of the envelope.',
     abilityKey: 'overcharge',
+    powertrainOver: { drive: 'awd', frontBias: 0.46 },
     unlock: { type: 'achievement', id: 'legend', label: 'Win a race on Legendary difficulty' },
     colors: { primary: 0x14161b, secondary: 0x2b2f38, accent: 0xff2f4a, emissive: 0xff3a3a, trail: 0xff7a5a },
     shape: {
@@ -636,6 +647,82 @@ export const CARS = [
     },
   },
 ];
+
+/* ===========================================================================
+ * POWERTRAIN
+ * ------------------------------------------------------------------------
+ * What `js/vehicle.js` needs to turn a throttle into a tractive force: an
+ * engine, a gearbox, brakes and four springs. SI throughout — newtons, metres,
+ * kilograms, seconds.
+ *
+ * The torque figure is a fantasy one and openly so. Sizing it is arithmetic
+ * rather than taste: at the dry ceiling the tractive force has to equal the
+ * drag, and `PHYSICS.dragCoefficient` puts that at about 29 kN. Divide by the
+ * wheel radius, the top gear and the final drive and roughly six thousand
+ * newton-metres comes out. A real hypercar makes an eighth of that; a real
+ * hypercar also does not do five hundred.
+ *
+ * The springs look stiff for the same reason. The deck is magnetised — the car
+ * is held down at `PHYSICS.deckGravity` rather than at 9.81 — so every corner
+ * carries close to three times its real-world weight and the rates have to
+ * match, or the car would sit on its bump stops from the moment it landed.
+ * ======================================================================== */
+export const POWERTRAIN = {
+  mass: 1500,                  // kg
+  cgHeight: 0.46,              // m above the deck — sets how much weight moves
+  frontBias: 0.45,             // fraction of static weight on the front axle
+
+  peakTorque: 5900,            // Nm at the crank, before nitrous
+  idleRpm: 800,
+  redlineRpm: 8200,
+  /* Seven ratios. First is tall because the car has to pull to 500, and the
+   * spread is geometric so every shift drops the same distance down the curve
+   * — which is what makes the note reset feel even all the way up. */
+  gears: [3.60, 2.55, 1.95, 1.52, 1.22, 0.98, 0.775],
+  finalDrive: 3.30,
+  efficiency: 0.92,
+  shiftUp: 0.94,               // fraction of redline that triggers an upshift
+  shiftDown: 0.46,
+  shiftTime: 0.13,             // s of torque interrupt
+
+  brakeTorque: 26000,          // Nm across all four, at full pedal
+  brakeBias: 0.66,             // fraction to the front
+
+  suspensionRest: 0.28,        // m of spring at full droop
+  suspensionTravel: 0.22,      // m from droop to the bump stop
+  frontSpring: 80000,          // N/m
+  rearSpring: 95000,
+  frontDamping: 4900,          // Ns/m
+  rearDamping: 5400,
+
+  /* Downforce, newtons per (m/s)². Sized so the aero is carrying about one and
+   * a half times the car's own weight at the 500 ceiling and essentially
+   * nothing at a standing start — which is the difference between a car that
+   * can put 7000 Nm down at the top of seventh and one that cannot. */
+  aeroLoad: 3.2,
+  aeroBalance: 0.44,           // fraction of the downforce over the front axle
+
+  drive: 'rwd',
+};
+
+/**
+ * Give every car its powertrain, derived from the stats the garage already
+ * shows so the two can never disagree: the car billed as the quickest IS the
+ * one with the most torque. `powertrainOver` on a spec wins over all of it.
+ */
+for (const car of CARS) {
+  const st = car.stats;
+  car.powertrain = {
+    ...POWERTRAIN,
+    peakTorque: Math.round(POWERTRAIN.peakTorque * (0.80 + st.accel * 0.42)),
+    mass: Math.round(POWERTRAIN.mass * (1.20 - st.accel * 0.26)),
+    // A car that handles carries its weight lower and turns in harder.
+    cgHeight: +(POWERTRAIN.cgHeight * (1.16 - st.handling * 0.24)).toFixed(3),
+    redlineRpm: Math.round(POWERTRAIN.redlineRpm * (0.92 + st.speed * 0.12)),
+    brakeTorque: Math.round(POWERTRAIN.brakeTorque * (0.86 + st.handling * 0.26)),
+    ...(car.powertrainOver || {}),
+  };
+}
 
 export const CARS_BY_ID = Object.fromEntries(CARS.map((c) => [c.id, c]));
 
