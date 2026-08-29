@@ -1108,7 +1108,9 @@ export class UI {
   _panelCredits() {
     return `${this._head('CREDITS', `${GAME_NAME} v${VERSION}`)}
       <div class="credits-body">
-        <p>An original browser racing game. Every metre of road, terrain heightfield, cloud, gate, texture, sound and piece of music in this build is generated procedurally at runtime — the only downloaded assets are the four car models.</p>
+        <p>An original browser racing game. Every metre of road, terrain heightfield, cloud, gate, texture, sound and piece of music in this build is generated procedurally at runtime — the only downloaded assets are the car models.</p>
+        <h4>3D Models</h4>
+        <p><b>2022 Porsche 911 GT3 (992)</b> by <b>Ddiaz Design</b> — licensed <a href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC&nbsp;BY&nbsp;4.0</a>, from <a href="https://sketchfab.com/3d-models/2022-porsche-911-gt3-992-ba01afbaf32846e598db315be3507db3" target="_blank" rel="noopener">Sketchfab</a>. Rigged for this game — the wheels were split out of a combined group so they steer and spin — but otherwise unmodified.</p>
         <h4>Engine</h4>
         <p>Rendering runs on three.js (MIT, © three.js authors), vendored locally in <span class="mono">/vendor/three</span>. Everything else — driving model, road generator, procedural world, AI, audio synthesis, UI — is bespoke to this project.</p>
         <h4>Systems</h4>

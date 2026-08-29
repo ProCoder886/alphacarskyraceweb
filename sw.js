@@ -15,7 +15,7 @@
  * Bump CACHE_VERSION whenever the shipped files change.
  */
 
-const CACHE_VERSION = 'alpha-sky-car-race-3d-v3';
+const CACHE_VERSION = 'alpha-sky-car-race-3d-v4';
 const SHELL = [
   './',
   './index.html',
@@ -39,10 +39,10 @@ const SHELL = [
   './js/performance.js',
   './vendor/three/build/three.module.min.js',
   './vendor/three/build/three.core.min.js',
-  /* The car. Small enough to pre-cache with the shell, and the game cannot
-   * start without it. */
-  './Assets/3d/vehicles/apex.glb',
-  './Assets/3d/vehicles/apex.lod1.glb',
+  /* The default car. Small enough to pre-cache with the shell, and the game
+   * cannot start without one; the second car is left to the cache-first rule. */
+  './Assets/3d/vehicles/porsche.glb',
+  './Assets/3d/vehicles/porsche.lod1.glb',
 ];
 
 self.addEventListener('install', (event) => {

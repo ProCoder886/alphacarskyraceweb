@@ -581,6 +581,58 @@ export const FRAME_BAND = {
  */
 export const CARS = [
   {
+    /* 2022 Porsche 911 GT3 (992). Model by Ddiaz Design, CC-BY-4.0 — the
+     * attribution is on the credits screen, which the licence requires.
+     *
+     * Unlike the other car this one arrived properly built: 1630 meshes across
+     * 20 materials with the wheels as their own objects, collected under a
+     * single group. Nothing had to be cut out of it — the wheels only needed
+     * splitting into four by quadrant and re-parenting, which is why the rims,
+     * calipers and tyres all survive intact. `tools/rig-porsche.mjs` does that.
+     *
+     * The declared figures below are the real car's. As with the other one,
+     * peak torque is the single override: a 4.0 flat-six makes 470 Nm and tops
+     * out near 320 km/h, and this game's ceiling is 500. */
+    id: 'gt3', name: '911 GT3 (992)', class: 'Track Weapon',
+    desc: 'Naturally aspirated 4.0 flat-six behind the rear axle, nine thousand on the dial and a wing you could serve dinner on. The weight is in the wrong place and it does not care — it rotates on the way in and fires off the corner, and it will tell you exactly what the rear tyres are thinking the whole way round.',
+    stats: { speed: 0.94, accel: 0.93, handling: 0.96, boost: 0.86, durability: 0.80 },
+    ability: 'Active Aero — 25% more grip while the nitrous is lit.',
+    abilityKey: 'aero',
+    unlock: { type: 'default' },
+    colors: { primary: 0x2ea8dd, secondary: 0x14161a, accent: 0xff5a3c, emissive: 0xff8a4a, trail: 0x9fdcff },
+    model: {
+      file: 'Assets/3d/vehicles/porsche.glb',
+      lod1: 'Assets/3d/vehicles/porsche.lod1.glb',
+      // Authored nose +Z / roof +Y. A half turn about Y puts the nose on -Z.
+      quat: [0, 1, 0, 0],
+      length: 4.57,
+      exhausts: [[0.26, -0.34, 2.10], [-0.26, -0.34, 2.10]],
+      exhaustRadius: 0.075,
+    },
+    /* The real 992 GT3, as published. */
+    declared: {
+      massKg: 1435,
+      centreOfMassM: [0, 0.46, -0.50],        // rear-engined: behind the rear axle
+      chassisHalfExtentsM: [0.90, 0.64, 2.29],
+      suspensionRestM: 0.24,
+      suspensionStiffnessNPerM: 42000,
+      suspensionDampingNPerMS: 5200,
+      frictionSlip: 1.25,
+      maxSteeringRad: 0.52,
+      maxBrakeTorqueNm: 4800,
+      enginePeakTorqueNm: 470,
+      finalDrive: 3.96,
+      gearRatios: [3.91, 2.29, 1.58, 1.19, 0.97, 0.83, 0.67],
+      drive: 'rwd',
+    },
+    shape: {
+      length: 4.57, width: 1.85, height: 1.28, wheelbase: 2.46, trackWidth: 1.58,
+      wheelR: 0.35, wheelW: 0.30, noseDrop: 0.26, tailRise: 0.06, cabin: 0.42,
+      cabinBack: -0.04, roofDrop: 0.28, wing: 0.80, wingH: 0.44, diffuser: 0.7,
+      splitter: 0.8, sideScoop: 0.6, livery: 'blade',
+    },
+  },
+  {
     id: 'apex', name: 'RS-1 APEX', class: 'Sports Prototype',
     desc: 'The car. Front-mid layout, rear-wheel drive, and a chassis that tells you what the tyres are doing before they do it — long wheelbase, wide rear track and the most progressive breakaway you will find at this speed.',
     stats: { speed: 0.92, accel: 0.90, handling: 0.90, boost: 0.88, durability: 0.82 },
@@ -712,11 +764,13 @@ for (const car of CARS) {
     ...POWERTRAIN,
     mass: d.massKg ?? POWERTRAIN.mass,
     cgHeight: d.centreOfMassM ? d.centreOfMassM[1] : POWERTRAIN.cgHeight,
-    /* Front bias from the declared centre of mass along the car: the schema
-     * puts it 0.05 m behind the midpoint, which on a 2.39 m wheelbase is a
-     * touch under half on the nose. */
+    /* Front bias from the declared centre of mass along the car. The models are
+     * authored nose +Z, so a NEGATIVE z puts the mass behind the midpoint and
+     * must take weight OFF the front axle — which is what makes the 911 a 911.
+     * The sign here was the wrong way round and handed a rear-engined car a
+     * front-heavy bias, so it understeered when it should rotate. */
     frontBias: d.centreOfMassM
-      ? clamp(0.5 - (d.centreOfMassM[2] / Math.max(1, (d.chassisHalfExtentsM?.[2] ?? 2) * 2)), 0.35, 0.60)
+      ? clamp(0.5 + (d.centreOfMassM[2] / Math.max(1, (d.chassisHalfExtentsM?.[2] ?? 2) * 2)), 0.33, 0.62)
       : POWERTRAIN.frontBias,
     gears: d.gearRatios ?? POWERTRAIN.gears,
     finalDrive: d.finalDrive ?? POWERTRAIN.finalDrive,
@@ -1991,8 +2045,8 @@ export const DEFAULT_SAVE = {
   onboarded: false,
   credits: 0,
   /** TWO cars unlocked, THREE earned. */
-  unlocked: ['apex'],
-  selectedCar: 'apex',
+  unlocked: ['gt3', 'apex'],
+  selectedCar: 'gt3',
   selectedMode: 'endless',
   /** Highest story chapter cleared. 0 means only chapter 1 is available. */
   storyProgress: 0,
@@ -2066,7 +2120,7 @@ export const DEFAULTS = {
   /** CLEAR. Every venue can drive it, and it is the state that shows the road,
    * the drop and the land underneath without qualification. */
   weather: 'clear',
-  car: 'apex',
+  car: 'gt3',
   /* ---- graphics ---------------------------------------------------------
    * The default quality is PLATFORM-DEPENDENT, so it is resolved rather than
    * fixed. A phone held in landscape is a deliberate, committed play session on

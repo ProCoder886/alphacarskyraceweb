@@ -3,8 +3,24 @@
   "generator": "tools/tripo/generate-assets.mjs",
   "modelVersion": "v3.1-20260211",
   "generatedAt": null,
-  "note": "The car below ships with the game and is loaded from the roster in js/config.js (`model.file` / `model.lod1`). It is a RIG rather than a single mesh — CarRoot / Car_Body / Steer_FL > Wheel_FL / Steer_FR > Wheel_FR / Wheel_RL / Wheel_RR, per the html5-racing-vehicle-v1 schema — cut out of the fused source shell by tools/rig-wheels.mjs so the wheels steer, spin and ride their springs, and so the physics can measure its wheel geometry off the model that is actually drawn. Anything the Tripo3D pipeline generates is appended to this array with `status: \"ready\"`. Nothing in this file is required for the game to run — the car has a procedural fallback. See tools/tripo/README.md.",
+  "note": "The cars below ship with the game and is loaded from the roster in js/config.js (`model.file` / `model.lod1`). Each is a RIG rather than a single mesh — CarRoot / Car_Body / Steer_FL > Wheel_FL / Steer_FR > Wheel_FR / Wheel_RL / Wheel_RR, per the html5-racing-vehicle-v1 schema — cut out of the fused source shell by tools/rig-wheels.mjs so the wheels steer, spin and ride their springs, and so the physics can measure its wheel geometry off the model that is actually drawn. Anything the Tripo3D pipeline generates is appended to this array with `status: \"ready\"`. Nothing in this file is required for the game to run — the car has a procedural fallback. See tools/tripo/README.md.",
   "assets": [
+    {
+      "id": "gt3",
+      "kind": "vehicle",
+      "source": "authored",
+      "status": "ready",
+      "priority": "critical",
+      "file": "Assets/3d/vehicles/porsche.glb",
+      "lod1": "Assets/3d/vehicles/porsche.lod1.glb",
+      "compression": "draco",
+      "note": "2022 Porsche 911 GT3 (992) by Ddiaz Design, CC-BY-4.0, from Sketchfab. The default car. Arrived properly built — 1630 meshes over 20 materials with the wheels as their own objects — so nothing had to be cut: tools/rig-porsche.mjs split the combined wheel group into four by quadrant and re-parented them under Steer_/Wheel_ nodes. Authored nose +Z / roof +Y.",
+      "license": "CC-BY-4.0",
+      "author": "Ddiaz Design",
+      "sourceUrl": "https://sketchfab.com/3d-models/2022-porsche-911-gt3-992-ba01afbaf32846e598db315be3507db3",
+      "bytes": 601244,
+      "lod1Bytes": 258684
+    },
     {
       "id": "apex",
       "kind": "vehicle",
