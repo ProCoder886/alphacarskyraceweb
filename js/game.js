@@ -1541,7 +1541,13 @@ export class Game {
      * deepens — and none of those cost you sight of where you are going. */
     const buffet = player.shakeIntensity;
     if (buffet > 0) {
-      const nitrousCalm = lerp(1, 0.05, clamp01(player.boostBlend));
+      /* Read the spool states, not `boostBlend`. boostBlend is a weighted mix
+       * (burner 0.7 + turbo 0.3), so nitrous held wide open only ever gets it
+       * to 0.7 — which left a quarter of the buffet still on screen instead of
+       * the twentieth asked for. Either stage at full spool is "boosting", so
+       * take the larger of the two and the calm lands where it says it does. */
+      const spool = Math.max(player.burner || 0, player.turboBlend || 0);
+      const nitrousCalm = lerp(1, 0.05, clamp01(spool / 0.9));
       this.render.rig.holdShake(SPEED.shakeAmount * buffet * buffet * nitrousCalm,
         26 + player.speedExtreme * 22);
     }
