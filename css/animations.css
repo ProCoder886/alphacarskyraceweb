@@ -142,3 +142,61 @@
 .stagger > *:nth-child(7) { animation-delay: 230ms; }
 .stagger > *:nth-child(8) { animation-delay: 265ms; }
 .stagger > *:nth-child(n+9) { animation-delay: 300ms; }
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * MENU ENTRANCE
+ * ---------------------------------------------------------------------------
+ * Panels arrive as a short cascade rather than all at once. Six rows landing
+ * on the same frame reads as a page load; six rows landing 40ms apart reads as
+ * something assembling itself, and it costs no JavaScript.
+ *
+ * NOTHING HERE ANIMATES OPACITY. That is the rule, and it was learned the
+ * expensive way: a fade with `fill: both` and a stagger delay turned the whole
+ * garage into an empty box, because the animation's clock never started — the
+ * panel is rebuilt by script and composited late, so every row sat at its
+ * `from` keyframe, which was opacity 0. Switching to `fill: none` only made
+ * the failure quieter: an animation stuck at time zero still paints its first
+ * keyframe while it believes it is running.
+ *
+ * So the cascade rides on TRANSFORM alone. The content is at full opacity from
+ * the moment it exists, on every browser, at every frame rate, whether the
+ * animation runs or not; the worst a failure can now do is leave a row twelve
+ * pixels low. Motion is decoration. Decoration is never allowed to be load
+ * bearing, and visibility is exactly the thing it must never carry.
+ * ════════════════════════════════════════════════════════════════════════ */
+@keyframes panelRise { from { transform: translateY(12px); } to { transform: none; } }
+
+.menu-panel > * { animation: panelRise 340ms var(--ease) backwards; }
+.menu-panel > *:nth-child(1) { animation-delay: 20ms; }
+.menu-panel > *:nth-child(2) { animation-delay: 60ms; }
+.menu-panel > *:nth-child(3) { animation-delay: 100ms; }
+.menu-panel > *:nth-child(4) { animation-delay: 140ms; }
+.menu-panel > *:nth-child(5) { animation-delay: 180ms; }
+.menu-panel > *:nth-child(6) { animation-delay: 220ms; }
+.menu-panel > *:nth-child(n+7) { animation-delay: 260ms; }
+
+/* Tabs arrive left to right, on the same terms. */
+.menu-nav .nav-item { animation: panelRise 300ms var(--ease) backwards; }
+.menu-nav .nav-item:nth-child(1) { animation-delay: 120ms; }
+.menu-nav .nav-item:nth-child(2) { animation-delay: 150ms; }
+.menu-nav .nav-item:nth-child(3) { animation-delay: 180ms; }
+.menu-nav .nav-item:nth-child(4) { animation-delay: 210ms; }
+.menu-nav .nav-item:nth-child(5) { animation-delay: 240ms; }
+.menu-nav .nav-item:nth-child(n+6) { animation-delay: 270ms; }
+
+/* Interactive depth. Every card-like surface in a menu lifts a little under
+   the pointer — the shadow is what says "this responds", and it is the one
+   affordance that survives having no cursor on a phone. */
+.mode-card, .stat-tile, .ach-row, .loadout-chip, .car-card, .venue-card {
+  transition: transform var(--t-fast), box-shadow var(--t-fast), border-color var(--t-fast);
+}
+.mode-card:hover, .car-card:hover, .venue-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 18px 38px -20px rgba(0, 0, 0, 0.95), 0 0 26px -14px rgba(255, 70, 48, 0.7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .menu-panel > *, .menu-nav .nav-item { animation: none; }
+  .mode-card:hover, .car-card:hover, .venue-card:hover { transform: none; }
+}

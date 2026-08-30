@@ -65,9 +65,25 @@
   --r-lg: 7px;
   --hud-scale: 1;
 
-  /* ---- type ---- */
-  --font-display: "Chakra Petch", "Segoe UI Semibold", system-ui, -apple-system, sans-serif;
-  --font-ui: "Rajdhani", "Segoe UI", system-ui, -apple-system, sans-serif;
+  /* ---- type -------------------------------------------------------------
+   * Three voices, and each has one job.
+   *
+   * DISPLAY is Orbitron: wide, geometric, mechanical. It is the marque on the
+   * nose of the car and the name over the door — used for the title, section
+   * headings and the launch button, and nowhere else, because it is the least
+   * readable of the three and the most memorable.
+   *
+   * TITLE is Barlow Condensed: narrow enough to set a long mode name in caps
+   * without wrapping, and warm enough to read at 12px. It carries every label,
+   * button and nav item — the bulk of the interface.
+   *
+   * BODY is Barlow: an ordinary, excellent humanist sans for the paragraphs
+   * nobody should have to squint at. Prose is read, not scanned, and the
+   * condensed face is the wrong tool for it.
+   * -------------------------------------------------------------------- */
+  --font-display: "Orbitron", "Chakra Petch", "Segoe UI Semibold", system-ui, sans-serif;
+  --font-title: "Barlow Condensed", "Oswald", "Segoe UI", system-ui, sans-serif;
+  --font-ui: "Barlow", "Segoe UI", system-ui, -apple-system, sans-serif;
   --font-num: "Share Tech Mono", ui-monospace, "SF Mono", "Roboto Mono", Menlo, Consolas, monospace;
 
   /* motion */
@@ -106,7 +122,10 @@ html, body {
 }
 body { position: fixed; inset: 0; }
 button, input, select { font: inherit; color: inherit; }
-h1, h2, h3, h4 { margin: 0; font-family: var(--font-display); font-weight: 700; letter-spacing: 0.06em; }
+/* Headings take the condensed face by default — display is reserved for the
+   handful of places that are meant to shout. Opt in with `.display`. */
+h1, h2, h3, h4 { margin: 0; font-family: var(--font-title); font-weight: 700; letter-spacing: 0.045em; }
+.display, h1.display, h2.display { font-family: var(--font-display); font-weight: 800; letter-spacing: 0.10em; }
 p { margin: 0; }
 ul { margin: 0; padding: 0; list-style: none; }
 canvas { display: block; }

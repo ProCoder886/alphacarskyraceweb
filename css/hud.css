@@ -351,7 +351,11 @@ body.touch-mode .hud-brief { display: none !important; }
 
 /* ══════════════════════ BOTTOM LEFT — radar ══════════════════════════ */
 .hud-bl { position: absolute; bottom: max(14px, env(safe-area-inset-bottom)); left: max(18px, env(safe-area-inset-left)); display: flex; align-items: flex-end; gap: 10px; }
-.radar-wrap { position: relative; width: 152px; height: 152px; }
+/* The radar is a MAP, and a map you have to lean in to read is not doing its
+   job. At 152px the compass letters sat on top of the rim and a rival two
+   hundred metres back was three pixels. This is the size at which you can see
+   the road ahead bend before you reach it. */
+.radar-wrap { position: relative; width: 216px; height: 216px; }
 #radar { width: 100%; height: 100%; display: block; }
 
 .alt-tape { position: relative; width: 7px; height: 128px; border: 1px solid rgba(255, 214, 210, 0.22); border-radius: 4px; background: rgba(7, 3, 4, 0.5); overflow: hidden; }
@@ -646,7 +650,7 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
 }
 @media (max-width: 720px), (max-height: 460px) {
   .hud { font-size: calc(13px * var(--hud-scale)); --hud-edge: 12px; --hud-gap: 12px; }
-  .radar-wrap { width: 96px; height: 96px; }
+  .radar-wrap { width: 140px; height: 140px; }
   .alt-tape { height: 82px; }
   .gauge { height: 220px; }
   .gauge-left { left: 12%; } .gauge-right { right: 12%; }
@@ -700,8 +704,8 @@ body.touch-mode .zoom-btn { width: 2.1em; height: 2.1em; font-size: 0.95em; }
      can be a fixed number too — a percentage zone against a fixed offset is
      what left a five-pixel bite out of the radar at one width and not at
      another. */
-  .hud-bl { left: calc(max(var(--hud-edge), env(safe-area-inset-left)) + 176px); }
-  .radar-wrap { width: 76px; height: 76px; }
+  .hud-bl { left: calc(max(var(--hud-edge), env(safe-area-inset-left)) + 168px); }
+  .radar-wrap { width: 112px; height: 112px; }
   .alt-tape { height: 66px; }
 
   /* The compass gives up width so the two top corners have somewhere to be at

@@ -30,7 +30,22 @@ const _m = new THREE.Matrix4();
  * ARCHETYPES
  * ======================================================================== */
 
-export const ARCHETYPES = [
+export /* Rival body colours, in grid order. Racing greens, yellows and reds against
+ * white, black and silver — the colours a real grid is painted in, chosen so
+ * no two adjacent cars in the mirror can be confused and none of them is the
+ * player's own blue. */
+const RIVAL_PAINT = [
+  0x1f9e4b,   // racing green
+  0xf2c31a,   // signal yellow
+  0xc42127,   // guards red
+  0xeef1f4,   // carrara white
+  0x14171a,   // jet black
+  0xe07a1c,   // lava orange
+  0x9aa3ad,   // GT silver
+  0x7a3fb5,   // ultraviolet
+];
+
+const ARCHETYPES = [
   {
     id: 'balanced', name: 'Balanced Racer', tag: 'BAL',
     skill: 0.62, aggression: 0.45, risk: 0.45, speedBias: 1.00, agilityBias: 1.00,
@@ -93,7 +108,7 @@ const DRIVER_NAMES = [
  * ======================================================================== */
 
 export class AIRacer {
-  constructor(render, world, spec, archetype, difficulty, index, seed) {
+  constructor(render, world, spec, archetype, difficulty, index, seed, paint = null) {
     this.render = render;
     this.world = world;
     this.spec = spec;
@@ -164,7 +179,8 @@ export class AIRacer {
     this.shieldTime = 0;
     this.turboTime = 0;
 
-    this.visual = new CarVisual(render, spec, 1, { trails: true });
+    this.paint = paint;
+    this.visual = new CarVisual(render, spec, 1, { trails: true, paint });
     this._sample = {};
     this.distanceToPlayer = 0;
     this.visible = true;
@@ -931,13 +947,24 @@ export class RaceDirector {
       chosen.push(pick);
     }
     /* Every rival drives the same car as the player — there is one in the
-     * roster. What separates them on the grid is the archetype: skill, line,
-     * aggression and how greedily they spend nitrous, which was always where
-     * the difference actually came from. */
+     * roster, and it is the right one. What separates them on the grid is the
+     * archetype: skill, line, aggression and how greedily they spend nitrous,
+     * which was always where the difference actually came from.
+     *
+     * What separates them on SCREEN is paint. A grid of eight identical cars
+     * is a grid you cannot read — you lose track of which one you just passed
+     * and whether the car ahead is the one that has been holding you up for a
+     * lap. A colour each fixes that for the cost of one material per car, and
+     * it costs nothing else: same model, same geometry, same everything.
+     *
+     * The palette is deliberately high-contrast against each other AND
+     * against the player's own blue, and it walks in order so a full grid is
+     * always eight different colours rather than eight rolls of a die. */
     const rivalSpec = CARS_BY_ID[playerSpec.id] || CARS[0];
     for (let i = 0; i < count; i++) {
       const arch = chosen[i];
-      const r = new AIRacer(this.render, this.world, rivalSpec, arch, D, i, this.world.seed);
+      const paint = RIVAL_PAINT[i % RIVAL_PAINT.length];
+      const r = new AIRacer(this.render, this.world, rivalSpec, arch, D, i, this.world.seed, paint);
       /* A staggered grid, two abreast down the deck. Rows are eight metres
        * apart and the lanes are three, which is a real starting grid rather
        * than a line of cars occupying the same metre of road. */

@@ -29,7 +29,43 @@ import {
  * ======================================================================== */
 
 export class TextureFactory {
-  constructor() { this.cache = new Map(); }
+  constructor() {
+    this.cache = new Map();
+    /* ---- ANISOTROPIC FILTERING -------------------------------------------
+     * The single highest-value-per-cost setting in the whole renderer, and
+     * the one this game needs most: a road seen from a chase camera is the
+     * most grazing surface there is, and without anisotropy the lane markings
+     * dissolve into grey mush about forty metres out. The GPU does it in the
+     * texture unit — it costs fetches, not shader work — so even a phone can
+     * usually afford it.
+     *
+     * Textures ask for a TIER (2 low, 4 normal, 8 for surfaces the camera
+     * looks along) and the device decides what that tier is actually worth.
+     * `ceiling` is filled in from the real GL limit as soon as there is a
+     * context; until then 8 is a safe assumption and nothing renders anyway. */
+    this.anisoCeiling = 8;
+    this.anisoScale = 1;
+  }
+
+  /**
+   * Adopt the GPU's real anisotropy limit and re-tune every texture already
+   * built. Called once, from RenderSystem, the moment there is a context.
+   */
+  setAnisotropyCeiling(max) {
+    const m = Math.max(1, Math.min(16, Math.floor(max || 1)));
+    if (m === this.anisoCeiling) return;
+    this.anisoCeiling = m;
+    this.anisoScale = m / 8;
+    for (const t of this.cache.values()) {
+      if (!t) continue;
+      const one = (x) => {
+        if (!x || typeof x.anisotropy !== 'number') return;
+        x.anisotropy = Math.max(1, Math.min(m, Math.round((x.userData?.anisoTier ?? 4) * this.anisoScale)));
+        x.needsUpdate = true;
+      };
+      if (t.isTexture) one(t); else for (const v of Object.values(t)) one(v);
+    }
+  }
 
   _canvas(w, h) {
     const c = document.createElement('canvas');
@@ -41,7 +77,9 @@ export class TextureFactory {
     const tex = new THREE.CanvasTexture(canvas);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeat, repeat);
-    tex.anisotropy = aniso;
+    // The requested tier is remembered so a later ceiling change can re-tune it.
+    tex.userData.anisoTier = aniso;
+    tex.anisotropy = Math.max(1, Math.min(this.anisoCeiling, Math.round(aniso * this.anisoScale)));
     tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     tex.generateMipmaps = mips;
     tex.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
@@ -333,7 +371,8 @@ export class TextureFactory {
         ctx.fillStyle = g; ctx.fillRect(x - 140, y - 140, 280, 280);
       }
 
-      const map = this._finish(c, { srgb: true, repeat: 1, aniso: 8 });
+      // Top tier: no surface in this game is seen at a more grazing angle.
+      const map = this._finish(c, { srgb: true, repeat: 1, aniso: 16 });
       map.wrapS = map.wrapT = THREE.ClampToEdgeWrapping;
 
       // Roughness map derived from luminance so paint and panel lines differ.
@@ -680,13 +719,28 @@ export class TextureFactory {
  * Deck palettes, one per venue road style. `rough` is the base roughness the
  * roughness map is built around — ice is glass, timber is not.
  */
+/* ===========================================================================
+ * ROAD SURFACE PALETTE — GREYSCALE ONLY
+ * ------------------------------------------------------------------------
+ * Every venue's road is built from greys and blacks. Not as a restriction to
+ * work around: a road is asphalt, concrete and paint, and the moment you put
+ * a saturated hue on it the eye stops reading it as a surface and starts
+ * reading it as a decal. The old palette ran a red hazard block down both
+ * shoulders and a red centre line, and against a blue-grey deck that red was
+ * the single most dominant colour on screen — it was the road, visually.
+ *
+ * The venues still differ, and they differ the way real roads do: in VALUE
+ * and in how warm or cool the grey is. Desert asphalt is bleached and warm,
+ * forest timber-deck is dark and cool, the glacier is near-white, the city is
+ * almost black. Hue does none of that work; light does all of it.
+ * ======================================================================== */
 const ROAD_PALETTE = {
-  tarmac:    { base: '#22262c', grain: 0.13, polish: '#6d7480', shoulder: '#2a2d33', shoulderAlt: '#c8202c', line: '#e8ecf0', centre: '#ff3a3a', rough: 0.78 },
-  sandstone: { base: '#6a563c', grain: 0.16, polish: '#c2a887', shoulder: '#4b3c28', shoulderAlt: '#e0631c', line: '#f0e4cf', centre: '#ff7a2a', rough: 0.84, streak: 0.012 },
-  timber:    { base: '#4a3526', grain: 0.15, polish: '#8f6f4e', shoulder: '#33241a', shoulderAlt: '#b8321f', line: '#e6d8c4', centre: '#ff3a3a', rough: 0.88, plank: 1, streak: 0.02 },
-  ice:       { base: '#9fb8c8', grain: 0.09, polish: '#e6f4ff', shoulder: '#6d8798', shoulderAlt: '#d02b3a', line: '#ffffff', centre: '#ff4d4d', rough: 0.30, streak: 0.018 },
-  neonSteel: { base: '#191d26', grain: 0.10, polish: '#4a5a72', shoulder: '#101319', shoulderAlt: '#ff1f4a', line: '#cfe4ff', centre: '#ff2f6a', rough: 0.52 },
-  stone:     { base: '#4d4a44', grain: 0.18, polish: '#8b877d', shoulder: '#35322d', shoulderAlt: '#c0392b', line: '#ded8cb', centre: '#ffb648', rough: 0.86 },
+  tarmac:    { base: '#22262c', grain: 0.13, polish: '#6d7480', shoulder: '#2a2d33', shoulderAlt: '#d5dae0', line: '#e8ecf0', centre: '#c3c9d1', rough: 0.78 },
+  sandstone: { base: '#3d3b37', grain: 0.16, polish: '#8e8a82', shoulder: '#2c2a27', shoulderAlt: '#cfcac2', line: '#efeae1', centre: '#b5b0a8', rough: 0.84, streak: 0.012 },
+  timber:    { base: '#2f2d2a', grain: 0.15, polish: '#7d7973', shoulder: '#201f1d', shoulderAlt: '#c9c5bf', line: '#e2ded6', centre: '#aaa7a1', rough: 0.88, plank: 1, streak: 0.02 },
+  ice:       { base: '#a9b0b6', grain: 0.09, polish: '#e8eef2', shoulder: '#767c82', shoulderAlt: '#3d4247', line: '#ffffff', centre: '#5b6167', rough: 0.30, streak: 0.018 },
+  neonSteel: { base: '#14171d', grain: 0.10, polish: '#4d5462', shoulder: '#0c0e12', shoulderAlt: '#b9c2cc', line: '#dfe4ea', centre: '#98a1ab', rough: 0.52 },
+  stone:     { base: '#47453f', grain: 0.18, polish: '#8b877d', shoulder: '#302e2b', shoulderAlt: '#c6c2b9', line: '#ddd9d1', centre: '#a7a39b', rough: 0.86 },
 };
 
 /* ===========================================================================
@@ -1060,11 +1114,23 @@ export class MaterialLibrary {
     })));
   }
 
-  /** The guard rail. Unlit and untone-mapped so it survives into the bloom. */
+  /**
+   * The guard rail.
+   *
+   * It used to be an unlit, untone-mapped MeshBasicMaterial so it would punch
+   * through the bloom — which turned a barrier into a glowing slab running the
+   * length of the road, and at the widths this rail is drawn at, the single
+   * most dominant colour on screen. It is a concrete-and-steel barrier now:
+   * lit like everything else, so it takes the venue's own light and reads as
+   * part of the road rather than as a stripe painted over it. A trace of
+   * emissive keeps it legible at night without lighting up the sky.
+   */
   roadRail(color) {
-    return this.cached(`rail_${color}`, () => new THREE.MeshBasicMaterial({
-      color, toneMapped: false, side: THREE.DoubleSide,
-    }));
+    return this.cached(`rail_${color}`, () => this._track(new THREE.MeshStandardMaterial({
+      color, roughness: 0.58, metalness: 0.34, envMapIntensity: 0.9,
+      emissive: 0x0b0d10, emissiveIntensity: 0.55,
+      side: THREE.DoubleSide,
+    })));
   }
 
   pylon(color) {
@@ -1689,15 +1755,20 @@ export class PostFX {
      * over and is at maximum by Mach 25. It roughly TRIPLES the smear, which
      * is what the last five Mach should look like. */
     const hot = clamp01(state.speedExtreme ?? 0);
+    /* Deeper across the board. Blur is now carrying work that used to belong
+     * to the camera shake — above 400 km/h nothing moves the camera at all,
+     * so the smear, the streaks and the lens are the only things left saying
+     * how fast this is, and they have to say it loudly enough to be believed.
+     * Roughly half again on the cruise channel and the extreme band both. */
     const target = this.motionBlurEnabled
-      ? (Math.pow(speed01n, 1.45) * 0.125 + Math.pow(hot, 1.3) * 0.235 + boost * 0.032)
+      ? (Math.pow(speed01n, 1.35) * 0.190 + Math.pow(hot, 1.25) * 0.350 + boost * 0.052)
         * intensity * motion
       : 0;
     u.uBlur.value = damp(u.uBlur.value, target, 8, dt);
     // The nitrous blur is deliberately its own channel rather than more of the
     // cruise blur: it ramps sharply, holds, and drops away fast.
     u.uBoost.value = damp(u.uBoost.value,
-      this.motionBlurEnabled ? Math.pow(boost, 0.75) * intensity * motion : 0,
+      this.motionBlurEnabled ? Math.pow(boost, 0.72) * 1.35 * intensity * motion : 0,
       boost > u.uBoost.value ? 5.5 : 3.2, dt);
 
     /* --- how far the world slid across the screen since the last frame ----
@@ -1717,19 +1788,23 @@ export class PostFX {
     // route in mud exactly when the player most needs to see it.
     const shutter = Math.min(1, (1 / 60) / Math.max(1e-4, dt));
     const scale = this.motionBlurEnabled
-      ? intensity * motion * shutter * (0.9 + boost * 1.0 + hot * 1.4) : 0;
+      ? intensity * motion * shutter * (1.25 + boost * 1.4 + hot * 2.0) : 0;
     // Clamp: a camera cut or a respawn would otherwise smear the whole frame.
     // The extreme band gets a wider clamp — the whole point up there is that
     // the picture is being torn apart by how fast the world is moving.
-    const lim = 0.055 + hot * 0.055;
+    const lim = 0.078 + hot * 0.085;
     this._camVel.set(clamp(vx * scale, -lim, lim), clamp(vy * scale, -lim, lim));
     u.uCamVel.value.lerp(this._camVel, clamp01(dt * 26));
     this._prevCamQuat.copy(cam.quaternion);
 
     // Speed lines follow Mach too — they start showing around Mach 6 and are
     // fully drawn by the time the blur saturates.
+    /* Speed lines start earlier and draw harder — they begin around a third
+     * of the blur speed rather than at 35% of it, and the extreme band pushes
+     * them to full. This is the channel that reads as SPEED rather than as
+     * softness, and it is the cheapest one in the stack. */
     const sl = this.motionBlurEnabled
-      ? clamp01(clamp01((speed01n - 0.35) / 0.55) * (0.5 + boost * 0.7) + hot * 0.85)
+      ? clamp01(clamp01((speed01n - 0.24) / 0.48) * (0.68 + boost * 0.85) + hot * 1.0)
         * intensity * (state.reducedMotion ? 0.3 : 1)
       : 0;
     u.uSpeedLines.value = damp(u.uSpeedLines.value, sl, 6, dt);
@@ -1813,7 +1888,11 @@ const WHEEL_NODE_RE = /(^|_)Wheel(_|$)/i;
 const STEER_NODE_RE = /(^|_)Steer(_|$)/i;
 
 const CAM_MODES = [
-  { id: 'chase', name: 'Chase', dist: 5.15, height: 1.85, look: 24, fov: 68 },
+  /* THE DEFAULT VIEW, and index 0 is what makes it the default. Sits a little
+   * higher than it used to: from 1.85 m the deck ran almost edge-on and the
+   * far side of a corner was hidden behind the car's own roof. 2.45 puts the
+   * road surface back in frame without turning the shot into a map. */
+  { id: 'chase', name: 'Chase', dist: 5.4, height: 2.45, look: 26, fov: 68 },
   { id: 'bonnet', name: 'Bonnet', dist: -1.1, height: 1.05, look: 60, fov: 74 },
   { id: 'cockpit', name: 'Cockpit', dist: -0.35, height: 0.72, look: 90, fov: 80, rigid: true, hideSelf: true },
   /* Straight down the deck from above. The look-ahead is short because from
@@ -2024,9 +2103,17 @@ export class CameraRig {
     this.camera.up.copy(this.up);
     this.camera.lookAt(this.lookAt);
 
-    // --- shake ------------------------------------------------------------
-    const buffet = (params.turbulence ?? 0) * 0.16 + Math.pow(speed01, 3) * 0.06;
-    const totalShake = this.shake + this.shakeHold + buffet;
+    /* --- shake -------------------------------------------------------------
+     * `shakeAllowed` is a HARD GATE, not a scale factor. Above 400 km/h the
+     * caller passes 0 and the camera does not move for ANY reason — not
+     * weather turbulence, not a landing, not an impact. That is deliberate:
+     * at the top of this envelope the driver needs to see the road more than
+     * they need to be told they are going fast, and blur, chroma and the lens
+     * are already saying it. Defaults to 1 so every other caller (menus, the
+     * countdown, the results camera) is unaffected. */
+    const allow = params.shakeAllowed ?? 1;
+    const buffet = ((params.turbulence ?? 0) * 0.16 + Math.pow(speed01, 3) * 0.06) * allow;
+    const totalShake = (this.shake + this.shakeHold) * allow + buffet;
     if (totalShake > 0.0008) {
       this.shakeTime += dt * this.shakeFreq;
       const t = this.shakeTime, s = this._noiseSeed;
@@ -2597,9 +2684,46 @@ export class CarFactory {
   }
 
   /** Clone a cached template (shares geometry + materials, new transforms). */
-  instance(spec, detail = 1) {
+  /**
+   * Repaint one instance's bodywork.
+   *
+   * `Object3D.clone()` shares MATERIALS between the clone and the template —
+   * which is exactly what you want for geometry and exactly what you do not
+   * want for colour, because setting `.color` on a shared material repaints
+   * the entire grid at once. So the paint material is cloned once PER COLOUR
+   * and cached: eight rivals in eight colours cost eight materials, not
+   * eight-hundred, and two cars sharing a colour share a material.
+   *
+   * A car model has twenty materials and only one of them is paint. Matching
+   * on the name is what a coachbuilder would do — the exporter names it —
+   * and it leaves the glass, grilles, carbon, lights and badges alone, which
+   * is the whole point: a green 911 has green paint and the same headlights.
+   */
+  _repaint(group, spec, hex) {
+    const key = `paint_${spec.id}_${hex.toString(16)}`;
+    let mat = this.mats.cached(key, () => null);
+    group.traverse((n) => {
+      const m = n.material;
+      if (!m || Array.isArray(m) || !/paint|body|carrosserie/i.test(m.name || '')) return;
+      if (!mat) {
+        mat = m.clone();
+        mat.name = `${m.name}__${hex.toString(16)}`;
+        mat.color = new THREE.Color(hex);
+        this.mats.cache.set(key, mat);
+      }
+      n.material = mat;
+    });
+    return mat;
+  }
+
+  /**
+   * @param paint optional body colour; see `_repaint`. Everything else about
+   *              the car — geometry, glass, wheels, lights — is untouched.
+   */
+  instance(spec, detail = 1, paint = null) {
     const tpl = this.template(spec, detail);
     const group = tpl.group.clone(true);
+    if (paint != null) this._repaint(group, spec, paint);
     return {
       group,
       surfaces: { ailerons: [], elevons: [], rudders: [] },
@@ -3876,6 +4000,9 @@ export class RenderSystem {
     this.scene.add(this.camera);
 
     this.textures = new TextureFactory();
+    /* Adopt the GPU's real anisotropy limit before anything is built, so every
+     * texture is filtered as well as this machine can filter it. */
+    this.textures.setAnisotropyCeiling(this.renderer.capabilities.getMaxAnisotropy?.() ?? 8);
     this.materials = new MaterialLibrary(this.textures);
     this.sky = new SkySystem(this.scene);
     this.lighting = new LightingSystem(this.scene);

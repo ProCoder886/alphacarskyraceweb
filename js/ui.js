@@ -429,9 +429,9 @@ export class UI {
       },
       {
         step: 'STEP 2 OF 4', title: 'DRIVE & SURVIVE',
-        body: 'A and D move you ACROSS the deck — the road decides where you are going, you decide which part of it you are on. Brake before the banking, not in it. Follow the chevrons, clear every checkpoint, and keep the chassis intact: contact costs speed and structure. The drop off either rail is the run.',
+        body: 'The car carries its own throttle — it drives itself forward, and your hands are free for the two decisions that matter. A and D move you ACROSS the deck: the road decides where you are going, you decide which part of it you are on. Brake before the banking, not in it. Follow the chevrons, clear every checkpoint, and keep the chassis intact: contact costs speed and structure. The drop off either rail is the run.',
         keys: [
-          ['W / ↑', 'Throttle'], ['S / ↓', 'Brake'],
+          ['AUTO', 'Throttle · holds itself'], ['S / ↓', 'Brake'],
           ['A / D', 'Steer left / right'], ['Q / E', 'Lean left / right'],
           ['F', 'Handbrake · drift'], ['SPACE', 'Nitrous'],
         ],
@@ -931,7 +931,7 @@ export class UI {
            <button class="btn ${canBuy ? 'btn-primary' : 'disabled'}" data-buy-craft="${sel.id}">Unlock</button>`
         : `<div class="daily-best">${sel.unlock.label}</div>`);
 
-    return `${this._head('GARAGE', `${CARS.length} cars with genuinely different geometry, mass and grip — four of them modelled in full. Two are yours from the first launch and three are earned. Tap one to make it active; the plan view tells you how each one turns.`)}
+    return `${this._head('GARAGE', `${CARS.length} cars, both modelled in full and both yours from the first launch. The 911 GT3 is the default and carries the real car's numbers — mass, wheelbase, gear ratios and a rear-biased centre of mass. Tap one to make it active; the plan view tells you how each one turns.`)}
       <div class="garage">
         <div class="garage-list stagger">${list}</div>
         <aside class="garage-detail">

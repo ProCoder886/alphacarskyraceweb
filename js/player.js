@@ -61,6 +61,9 @@ export class InputManager {
     this.gamepadDeadzone = 0.14;
     this.sensitivity = 1;
     this.invertPitch = false;
+    /* The throttle holds itself down. See the tail of the control read for
+     * why, and for what still overrides it. */
+    this.autoThrottle = true;
     this.lastSource = 'keyboard';
 
     this._onKeyDown = (e) => {
@@ -292,6 +295,25 @@ export class InputManager {
     s.lean = clamp(s.lean, -1, 1) * this.sensitivity;
     s.throttle = clamp01(s.throttle);
     s.brake = clamp01(s.brake);
+
+    /* --- AUTO THROTTLE -----------------------------------------------------
+     * The car drives itself forward. On a road in the sky there is no reason
+     * to ask the driver to hold a pedal down for the entire run — the only
+     * interesting decisions are WHERE on the road to be and WHEN to lift, and
+     * a held throttle key costs a hand that could be doing either.
+     *
+     * Lifting is still a decision, and it still belongs to the driver: brake
+     * or handbrake and the throttle gives way completely, which is the whole
+     * of corner entry. An explicitly held throttle key or pedal is untouched —
+     * it just no longer has anything left to add.
+     *
+     * The floor is the resting state, so `s.throttle` is a MAXIMUM against it
+     * rather than a replacement: a gamepad trigger at 40% still reads 40% on
+     * the brakes, and full everywhere else. */
+    if (this.autoThrottle) {
+      const lift = clamp01(s.brake + (s.handbrake || 0));
+      s.throttle = Math.max(s.throttle, 1 - lift);
+    }
     return s;
   }
   endFrame() {
@@ -330,7 +352,11 @@ export class CarVisual {
     this.render = render;
     this.spec = spec;
     this.detail = detail;
-    const inst = render.carFactory.instance(spec, detail);
+    /* `opts.paint` repaints just the bodywork on this one car — see
+     * CarFactory._repaint. The rivals use it to run the same model in
+     * different colours without a second model or a second livery. */
+    const inst = render.carFactory.instance(spec, detail, opts.paint ?? null);
+    this.paint = opts.paint ?? null;
     this.group = inst.group;
     this.surfaces = inst.surfaces;
     /** Tailpipe anchors, in the corrected car frame. */
@@ -943,10 +969,6 @@ export class Player {
 
   /** Build `position`, `quaternion` and the body axes from the track state. */
   _composeTransform(s, dt) {
-    this.position.copy(s.pos)
-      .addScaledVector(s.right, this.lateral)
-      .addScaledVector(s.up, this.height);
-
     /* Where the nose points. `heading` is the real thing — the state the
      * bicycle model integrates — and a slide hangs the tail out further still
      * on top of it. Reading the angle back off the lateral velocity, which is
@@ -962,6 +984,32 @@ export class Player {
     if (this.airborne) {
       _v.addScaledVector(s.up, clamp(this.vertVel / Math.max(20, this.speed), -0.5, 0.5)).normalize();
     }
+
+    this.position.copy(s.pos)
+      .addScaledVector(s.right, this.lateral)
+      .addScaledVector(s.up, this.height);
+
+    /* --- PIVOT ABOUT THE REAR AXLE ----------------------------------------
+     * A car turns by pointing its front wheels somewhere and letting the rear
+     * follow. The rear axle traces the driving line; the nose swings off it.
+     *
+     * Rotating the body about its own CENTRE — which is what placing the car
+     * at the path point and then yawing it does — swings the nose one way and
+     * the tail the other by equal and opposite amounts. That is a boat
+     * pivoting on the spot. It is why the car read as a stationary object
+     * being slewed sideways rather than as something driving round a corner,
+     * and no amount of roll or steering-wheel animation on top of it helps,
+     * because the thing the eye is reading is the tail going the wrong way.
+     *
+     * So the REAR AXLE is what sits on the line, and the body hangs off it.
+     * `lateral` and `distanceAlong` still describe the rear axle's path, so
+     * the physics is untouched; this only decides which part of the car that
+     * path belongs to. The nose now leads into every corner and the tail
+     * follows it through, which is the entire difference.
+     * ------------------------------------------------------------------- */
+    const rearArm = Math.max(0.6, (this.vehicle?.wheelbase || 2.4) * 0.5);
+    this.position.addScaledVector(_v, rearArm).addScaledVector(s.tangent, -rearArm);
+
     _m4.lookAt(_v3.set(0, 0, 0), _v, s.up);
     this.quaternion.setFromRotationMatrix(_m4);
     this.quaternion.normalize();
@@ -1937,17 +1985,28 @@ export class Player {
       / Math.max(0.001, SPEED.extremeKmh - SPEED.shakeKmh));
   }
   /**
-   * The shake channel, which saturates EARLIER than `speedExtreme` — at
-   * `shakeCapKmh` rather than `extremeKmh`. Past 420 km/h the picture is
-   * meant to keep degrading, but the camera is not meant to keep moving: an
-   * amplitude that grows without limit is how you lose sight of the road at
-   * exactly the speed where you can least afford to. Separate getter rather
-   * than a clamp at the call site, because the two ramps genuinely differ.
+   * The shake channel — a BAND, not a ramp, and it closes at 400 km/h.
+   *
+   * It rises from `shakeKmh`, peaks at `shakePeakKmh` where the car is
+   * fighting air it was not shaped for, and falls back to exactly ZERO by
+   * `shakeCutKmh` as the aero loads up and the chassis plants. Above that
+   * this returns 0 and the camera does not move at all — the picture is
+   * still degrading up there, but blur, chroma and the lens do that job
+   * without costing you sight of the road.
+   *
+   * Separate from `speedExtreme`, which keeps climbing to `extremeKmh` and
+   * drives everything else.
    */
   get shakeIntensity() {
-    return clamp01((this.kmh - SPEED.shakeKmh)
-      / Math.max(0.001, SPEED.shakeCapKmh - SPEED.shakeKmh));
+    const kmh = this.kmh;
+    if (kmh >= SPEED.shakeCutKmh) return 0;
+    if (kmh <= SPEED.shakeKmh) return 0;
+    return kmh < SPEED.shakePeakKmh
+      ? clamp01((kmh - SPEED.shakeKmh) / Math.max(0.001, SPEED.shakePeakKmh - SPEED.shakeKmh))
+      : clamp01((SPEED.shakeCutKmh - kmh) / Math.max(0.001, SPEED.shakeCutKmh - SPEED.shakePeakKmh));
   }
+  /** 1 while the camera may shake at all, 0 at and above `shakeCutKmh`. */
+  get shakeAllowed() { return this.kmh < SPEED.shakeCutKmh ? 1 : 0; }
   get boost01() { return this.boostMeter / this.boostCapacity; }
 
   drainEvents() {

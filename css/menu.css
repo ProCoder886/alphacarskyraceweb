@@ -61,68 +61,213 @@
    done with margin:auto on the flex item rather than by adding a wrapper — the
    topbar/body/footer stay direct children and every `#main-menu .x` rule below
    (including the garage-open set) keeps matching. */
+/* ═══════════════════════════════════════════════════════════════════════════
+ * THE MAIN MENU — one centred column
+ * ---------------------------------------------------------------------------
+ * Everything sits on the vertical centre line: the marque, the tabs, the panel
+ * and the launch button. A menu with a left rail asks the eye to start in the
+ * corner and work inward, which is right for a tool and wrong for the front
+ * door of a game — the front door has one focal point and it is the title.
+ *
+ * The nav is a horizontal tab bar rather than a rail for the same reason: six
+ * tabs read as six choices when they are side by side under the title, and as
+ * a filing cabinet when they are stacked down the left.
+ * ════════════════════════════════════════════════════════════════════════ */
 #main-menu {
   z-index: 60;
-  background: radial-gradient(ellipse at 50% 46%, rgba(5, 2, 3, 0.58), rgba(4, 2, 3, 0.92));
-  align-items: stretch; justify-content: center;
-  padding: clamp(8px, 2vh, 26px) clamp(8px, 2vw, 26px);
+  background:
+    radial-gradient(ellipse at 50% 24%, rgba(72, 16, 20, 0.34), transparent 62%),
+    radial-gradient(ellipse at 50% 52%, rgba(5, 2, 3, 0.46), rgba(3, 1, 2, 0.95));
+  flex-direction: column;
+  align-items: center; justify-content: flex-start;
+  padding: clamp(8px, 2vh, 22px) clamp(8px, 2vw, 26px);
+  overflow: hidden;
 }
 #main-menu > .menu-topbar,
+#main-menu > .menu-hero,
 #main-menu > .menu-body,
-#main-menu > .menu-footer { width: min(1100px, 100%); margin-inline: auto; flex: none; }
+#main-menu > .menu-footer { width: min(1120px, 100%); margin-inline: auto; flex: none; position: relative; z-index: 1; }
 #main-menu > .menu-body { flex: 1 1 auto; }
-/* The three bands together form one card: only the outer edges are rounded. */
+
+/* ---- the decorative backdrop ---------------------------------------------
+   Four layers, none of which the player can interact with, all of which are
+   moving slowly enough not to compete with the thing they sit behind. */
+.menu-fx { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 0; }
+.fx-horizon {
+  position: absolute; left: -10%; right: -10%; top: 46%; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 92, 74, 0.55) 22%, rgba(255, 168, 120, 0.85) 50%, rgba(255, 92, 74, 0.55) 78%, transparent);
+  box-shadow: 0 0 40px 8px rgba(255, 66, 40, 0.28);
+  animation: heroHorizon 9s ease-in-out infinite;
+}
+/* A ground plane running to that horizon. Pure CSS: a repeating gradient in
+   perspective, drifting toward the viewer at the speed of a slow approach. */
+.fx-grid {
+  position: absolute; left: -40%; right: -40%; top: 46%; bottom: -22%;
+  background-image:
+    repeating-linear-gradient(90deg, rgba(255, 120, 96, 0.16) 0 1px, transparent 1px 84px),
+    repeating-linear-gradient(0deg, rgba(255, 120, 96, 0.13) 0 1px, transparent 1px 62px);
+  transform: perspective(340px) rotateX(66deg);
+  transform-origin: 50% 0%;
+  mask-image: linear-gradient(180deg, rgba(0,0,0,0.85), transparent 72%);
+  -webkit-mask-image: linear-gradient(180deg, rgba(0,0,0,0.85), transparent 72%);
+  animation: fxGridDrift 6s linear infinite;
+  opacity: 0.7;
+}
+.fx-vignette {
+  position: absolute; inset: 0;
+  background: radial-gradient(ellipse at 50% 42%, transparent 38%, rgba(2, 1, 1, 0.72) 100%);
+}
+/* One slow highlight sweeping across the whole screen. It is what stops a
+   static menu reading as a screenshot. */
+.fx-scan {
+  position: absolute; top: -20%; bottom: -20%; width: 42%;
+  background: linear-gradient(100deg, transparent, rgba(255, 190, 170, 0.05) 45%, rgba(255, 220, 200, 0.09) 50%, rgba(255, 190, 170, 0.05) 55%, transparent);
+  animation: fxSweep 11s cubic-bezier(0.5, 0, 0.5, 1) infinite;
+}
+@keyframes fxGridDrift { from { background-position: 0 0, 0 0; } to { background-position: 0 0, 0 62px; } }
+@keyframes heroHorizon { 0%, 100% { opacity: 0.75; } 50% { opacity: 1; } }
+@keyframes fxSweep { 0% { left: -50%; } 55%, 100% { left: 130%; } }
+@media (prefers-reduced-motion: reduce) {
+  .fx-grid, .fx-scan, .fx-horizon { animation: none; }
+}
+
+/* ---- topbar: three cells, credits dead centre --------------------------- */
 #main-menu > .menu-topbar {
-  border: 1px solid var(--line-strong); border-bottom-color: var(--line);
-  border-radius: var(--r-lg) var(--r-lg) 0 0;
-  background: linear-gradient(180deg, rgba(30, 14, 16, 0.78), rgba(7, 3, 4, 0.86));
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+  padding: 10px clamp(12px, 2vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: linear-gradient(180deg, rgba(30, 14, 16, 0.62), rgba(7, 3, 4, 0.72));
+  box-shadow: 0 18px 44px -28px #000;
+  animation: menuRise 420ms var(--ease) backwards;
 }
-#main-menu > .menu-body {
-  border-inline: 1px solid var(--line-strong);
-  background: linear-gradient(155deg, rgba(47, 18, 19, 0.68), rgba(6, 3, 4, 0.92));
-}
-#main-menu > .menu-footer {
-  border: 1px solid var(--line-strong); border-top-color: var(--line);
-  border-radius: 0 0 var(--r-lg) var(--r-lg);
-  background: linear-gradient(0deg, rgba(7, 3, 4, 0.92), rgba(34, 12, 13, 0.7));
-  box-shadow: 0 40px 90px -34px #000;
-}
-
-.menu-topbar { display: flex; align-items: center; justify-content: space-between; padding: 14px clamp(16px, 2.6vw, 34px); border-bottom: 1px solid var(--line); background: linear-gradient(180deg, rgba(5, 2, 3, 0.9), transparent); }
-.brand { display: flex; align-items: center; gap: 12px; }
-.brand-mark { width: 30px; height: 30px; border: 1px solid var(--accent-line); border-radius: var(--r-sm); background: linear-gradient(135deg, rgba(255, 34, 51, 0.28), transparent 65%); position: relative; }
-.brand-mark::after { content: "▲"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--accent); font-size: 0.7rem; text-shadow: 0 0 10px var(--accent); }
-.brand-text { font-size: 0.86rem; letter-spacing: 0.26em; color: var(--text-dim); }
-.brand-text b { color: #fff; font-weight: 800; }
-.brand-text em { font-style: normal; color: var(--accent); }
-
-.topbar-right { display: flex; align-items: center; gap: 10px; }
-.credit-chip { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: rgba(28, 10, 11, 0.7); font-family: var(--font-num); font-size: 0.82rem; color: var(--amber); }
+.menu-topbar > .icon-btn:first-child { justify-self: start; }
+.menu-topbar > .icon-btn:last-child { justify-self: end; }
+.credit-chip { display: flex; align-items: center; gap: 8px; padding: 7px 16px; border: 1px solid var(--line); border-radius: 100px; background: rgba(28, 10, 11, 0.7); font-family: var(--font-num); font-size: 0.82rem; color: var(--amber); box-shadow: inset 0 1px 0 rgba(255, 200, 150, 0.12); }
 .chip-icon { color: var(--amber); }
 
-.menu-body { flex: 1 1 auto; display: grid; grid-template-columns: minmax(158px, 196px) minmax(0, 1fr); gap: 0; min-height: 0; }
+/* ---- the marque --------------------------------------------------------- */
+.menu-hero {
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  gap: 4px; padding: clamp(6px, 1.6vh, 16px) 12px clamp(6px, 1.2vh, 12px);
+  animation: menuRise 520ms 60ms var(--ease) backwards;
+}
+.hero-mark { width: clamp(72px, 9vw, 104px); filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.8)); }
+.hero-mark svg { display: block; width: 100%; height: auto; overflow: visible; }
+.hm-road {
+  fill: none; stroke: rgba(255, 120, 96, 0.55); stroke-width: 2.4; stroke-linecap: round;
+  stroke-dasharray: 6 7;
+  filter: drop-shadow(0 0 6px rgba(255, 80, 50, 0.6));
+  animation: heroRoad 2.6s linear infinite;
+}
+.hm-car { fill: #ffe4de; filter: drop-shadow(0 0 10px rgba(255, 120, 90, 0.9)); animation: heroCar 3.8s ease-in-out infinite; transform-origin: 60px 20px; }
+.hm-wheel { fill: #2a1113; stroke: #ffb0a2; stroke-width: 1.4; }
+@keyframes heroRoad { to { stroke-dashoffset: -26; } }
+@keyframes heroCar { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
 
-.menu-nav { display: flex; flex-direction: column; gap: 2px; padding: 14px 8px 14px 12px; border-right: 1px solid var(--line); overflow-y: auto; scrollbar-width: none; }
+.hero-title {
+  display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap;
+  gap: 0 0.42em; line-height: 1;
+  font-size: clamp(1.35rem, 3.9vw, 2.6rem);
+  text-shadow: 0 0 34px rgba(255, 62, 44, 0.42), 0 6px 30px rgba(0, 0, 0, 0.85);
+}
+.hero-title .ht-a { color: var(--text-dim); font-weight: 600; font-size: 0.42em; letter-spacing: 0.42em; }
+.hero-title .ht-b {
+  color: #fff;
+  background: linear-gradient(180deg, #fff 20%, #ffb0a2 78%, #d8564a 100%);
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+.hero-title .ht-c { color: var(--accent); font-size: 0.5em; letter-spacing: 0.2em; text-shadow: 0 0 22px var(--accent); }
+.hero-sub { font-family: var(--font-title); font-size: clamp(0.72rem, 1.3vw, 0.88rem); letter-spacing: 0.2em; text-transform: uppercase; color: var(--text-faint); }
+
+/* ---- nav: a centred tab bar --------------------------------------------- */
+/* A column: the tab bar keeps its height, the panel takes what is left and
+   scrolls inside it. `min-height: 0` is the whole trick — without it a flex
+   child refuses to shrink below its content and the panel spills out of the
+   card instead of scrolling. */
+.menu-body { flex: 1 1 auto; display: flex; flex-direction: column; gap: 0; min-height: 0; }
+.menu-body > .menu-nav { flex: 0 0 auto; }
+.menu-body > .menu-panel { flex: 1 1 auto; min-height: 0; }
+/* Fourteen sections, every one of them kept. At full size they wrapped to
+   three rows and left the panel with nothing; compact enough for two rows is
+   the difference between a tab bar and a wall of buttons. The pill radius
+   softens to a rounded rectangle once it is more than one row deep, because a
+   100px radius on a three-line box is a lozenge. */
+.menu-nav {
+  display: flex; flex-direction: row; justify-content: center; flex-wrap: wrap;
+  gap: 4px; padding: 5px 8px; margin-bottom: 10px;
+  border: 1px solid var(--line); border-radius: 22px;
+  background: linear-gradient(180deg, rgba(28, 11, 13, 0.74), rgba(8, 4, 5, 0.6));
+  box-shadow: 0 16px 40px -26px #000, inset 0 1px 0 rgba(255, 190, 180, 0.08);
+  overflow-x: auto; scrollbar-width: none;
+  animation: menuRise 560ms 110ms var(--ease) backwards;
+}
 .menu-nav::-webkit-scrollbar { display: none; }
 .nav-item {
-  position: relative; display: flex; align-items: center; gap: 10px;
-  padding: 9px 12px; min-height: 38px;
-  border: 1px solid transparent; border-radius: var(--r-md);
+  position: relative; display: flex; align-items: center; gap: 6px;
+  padding: 6px 12px; min-height: 32px; width: auto; flex: 0 0 auto;
+  border: 1px solid transparent; border-radius: 100px;
   background: transparent; color: var(--text-dim);
-  font-size: 0.72rem; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 600;
-  cursor: pointer; text-align: left; width: 100%;
-  transition: color var(--t-fast), background var(--t-fast), border-color var(--t-fast), padding-left var(--t-fast);
+  font-family: var(--font-title);
+  font-size: 0.8rem; letter-spacing: 0.1em; text-transform: uppercase; font-weight: 600;
+  cursor: pointer; text-align: center; white-space: nowrap;
+  transition: color var(--t-fast), background var(--t-fast), border-color var(--t-fast),
+              transform var(--t-fast), box-shadow var(--t-fast);
 }
-.nav-item .nav-ico { font-size: 0.85rem; opacity: 0.7; width: 16px; text-align: center; }
-.nav-item:hover { color: var(--text); background: rgba(255, 34, 51, 0.06); padding-left: 16px; }
-.nav-item.active { color: #fff0ee; border-color: var(--accent-line); background: linear-gradient(90deg, rgba(116, 29, 20, 0.5), transparent 78%); }
-.nav-item.active::before { content: ""; position: absolute; left: -1px; top: 7px; bottom: 7px; width: 2px; background: var(--accent); box-shadow: 0 0 12px var(--accent); border-radius: 2px; }
-.nav-item.active .nav-ico { opacity: 1; color: var(--accent); }
+.nav-item .nav-ico { font-size: 0.82rem; opacity: 0.6; }
+.nav-item:hover { color: var(--text); background: rgba(255, 34, 51, 0.10); transform: translateY(-1px); }
+.nav-item.active {
+  color: #fff0ee; border-color: var(--accent-line);
+  background: linear-gradient(180deg, rgba(150, 34, 26, 0.85), rgba(96, 18, 16, 0.9));
+  box-shadow: 0 8px 22px -10px rgba(255, 60, 40, 0.9), inset 0 1px 0 rgba(255, 210, 200, 0.28);
+}
+.nav-item.active .nav-ico { opacity: 1; color: #ffd0c6; }
 
-.menu-panel { padding: clamp(14px, 2vw, 24px); min-height: 0; }
-.panel-head { margin-bottom: 14px; }
-.panel-head h2 { font-size: clamp(1rem, 1.9vw, 1.3rem); font-weight: 800; letter-spacing: 0.10em; }
-.panel-head p { margin-top: 5px; color: var(--text-faint); font-size: 0.74rem; line-height: 1.55; max-width: 74ch; }
+#main-menu > .menu-body {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: linear-gradient(160deg, rgba(38, 15, 16, 0.62), rgba(6, 3, 4, 0.88));
+  box-shadow: 0 46px 110px -44px #000, inset 0 1px 0 rgba(255, 180, 170, 0.06);
+  padding: 12px 12px 0;
+  animation: menuRise 620ms 160ms var(--ease) backwards;
+}
+#main-menu > .menu-footer {
+  margin-top: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-lg);
+  background: linear-gradient(0deg, rgba(7, 3, 4, 0.92), rgba(34, 12, 13, 0.62));
+  box-shadow: 0 40px 90px -34px #000;
+  animation: menuRise 680ms 210ms var(--ease) backwards;
+}
+/* Transform only — no opacity. See css/animations.css for why: an entrance
+   animation that can hide the interface is not polish, it is a blank screen
+   waiting for the wrong browser, and this menu spent an afternoon being one. */
+@keyframes menuRise {
+  from { transform: translateY(14px); }
+  to { transform: none; }
+}
+
+/* The panel is centred as a COLUMN — a capped measure sitting on the middle
+   line — rather than having every child centre its own text. Prose still reads
+   left-aligned inside it, because centred body copy is a poster, not a
+   paragraph; it is the headings and the column itself that are centred. */
+.menu-panel { padding: clamp(12px, 1.8vw, 22px) clamp(10px, 2vw, 26px) clamp(16px, 2.4vw, 28px); min-height: 0; }
+.menu-panel > * { max-width: 940px; margin-inline: auto; }
+.panel-head { margin-bottom: 16px; text-align: center; }
+.panel-head h2 {
+  font-family: var(--font-display);
+  font-size: clamp(1.02rem, 1.9vw, 1.34rem); font-weight: 800; letter-spacing: 0.16em;
+  text-shadow: 0 0 26px rgba(255, 62, 44, 0.3);
+}
+/* A short rule under every panel title — the cheapest way to make a heading
+   read as a heading rather than as the first line of the thing below it. */
+.panel-head h2::after {
+  content: ""; display: block; width: 54px; height: 2px; margin: 8px auto 0;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  box-shadow: 0 0 12px var(--accent);
+}
+.panel-head p { margin: 7px auto 0; color: var(--text-faint); font-size: 0.82rem; line-height: 1.6; max-width: 74ch; }
+.panel-head.sub h2::after { display: none; }
 /* Group heading inside a panel — smaller than the panel's own title so the
    hierarchy survives being repeated four or five times down the page. */
 .panel-head.sub { margin: 16px 0 9px; }
@@ -355,7 +500,7 @@
 }
 
 /* ---- footer / launch ------------------------------------------------------- */
-.menu-footer { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 14px clamp(16px, 2.6vw, 34px); border-top: 1px solid var(--line); background: linear-gradient(0deg, rgba(5, 2, 3, 0.95), transparent); flex-wrap: wrap; }
+.menu-footer { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 14px clamp(16px, 2.6vw, 34px); flex-wrap: wrap; }
 
 /* Launch belongs under the Play tab only; every other tab hides it. The
    `.show-launch` class is set in setSection() so this rule is the one place
@@ -363,28 +508,73 @@
 #main-menu:not(.show-launch) #btn-launch { display: none; }
 /* With the button gone, the footer falls back to chips-only; keep it from
    looking abandoned. */
-#main-menu:not(.show-launch) .menu-footer { justify-content: flex-end; }
-.loadout { display: flex; gap: 10px; flex-wrap: wrap; }
+#main-menu:not(.show-launch) .menu-footer { justify-content: center; }
+.loadout { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .loadout-chip { display: flex; flex-direction: column; gap: 2px; padding: 7px 14px; border: 1px solid var(--line); border-radius: var(--r-md); background: rgba(28, 10, 11, 0.6); min-width: 104px; }
 .loadout-chip i { font-style: normal; font-size: 0.58rem; letter-spacing: 0.2em; color: var(--text-faint); text-transform: uppercase; }
 .loadout-chip b { font-size: 0.78rem; letter-spacing: 0.06em; color: #ffe1df; }
 
+/* The one button on the screen that is meant to be pressed. It is the widest,
+   the brightest and the only thing that breathes. */
 .btn-launch {
-  min-width: 250px; padding: 12px 30px;
-  flex-direction: column; gap: 3px; align-items: flex-start;
-  border-color: var(--accent-line);
-  background: linear-gradient(110deg, rgba(186, 22, 36, 0.92), rgba(62, 8, 14, 0.94));
-  box-shadow: 0 0 34px -10px rgba(255, 34, 51, 0.7), inset 0 1px 0 rgba(255, 200, 190, 0.24);
-  animation: borderPulse 3.4s ease-in-out infinite;
+  position: relative; overflow: hidden;
+  min-width: min(420px, 82vw); padding: 15px 36px;
+  flex-direction: column; gap: 4px; align-items: center;
+  border-radius: 100px;
+  border-color: rgba(255, 120, 96, 0.7);
+  background: linear-gradient(110deg, rgba(206, 28, 40, 0.95), rgba(120, 14, 20, 0.95) 55%, rgba(62, 8, 14, 0.96));
+  box-shadow:
+    0 0 52px -12px rgba(255, 60, 40, 0.85),
+    0 22px 46px -22px rgba(0, 0, 0, 0.95),
+    inset 0 1px 0 rgba(255, 210, 200, 0.32);
+  animation: launchBreathe 3.4s ease-in-out infinite;
+  transition: transform var(--t-fast), box-shadow var(--t-fast);
 }
-.launch-label { font-size: 1.05rem; font-weight: 800; letter-spacing: 0.30em; color: #fff0ee; }
-.launch-sub { font-size: 0.62rem; letter-spacing: 0.14em; color: rgba(255, 208, 200, 0.7); text-transform: uppercase; }
+.btn-launch:hover { transform: translateY(-2px) scale(1.012); }
+.btn-launch:active { transform: translateY(1px) scale(0.995); }
+/* A highlight that runs across the button every few seconds. */
+.btn-launch::after {
+  content: ""; position: absolute; top: -60%; bottom: -60%; width: 38%;
+  background: linear-gradient(100deg, transparent, rgba(255, 235, 225, 0.20), transparent);
+  animation: launchSheen 4.2s ease-in-out infinite;
+  pointer-events: none;
+}
+@keyframes launchBreathe {
+  0%, 100% { box-shadow: 0 0 52px -12px rgba(255, 60, 40, 0.85), 0 22px 46px -22px rgba(0,0,0,0.95), inset 0 1px 0 rgba(255,210,200,0.32); }
+  50%      { box-shadow: 0 0 74px -8px rgba(255, 96, 64, 1), 0 26px 54px -22px rgba(0,0,0,0.95), inset 0 1px 0 rgba(255,225,215,0.45); }
+}
+@keyframes launchSheen { 0% { left: -45%; } 60%, 100% { left: 120%; } }
+@media (prefers-reduced-motion: reduce) {
+  .btn-launch, .btn-launch::after { animation: none; }
+}
+.launch-label { font-family: var(--font-display); font-size: 1.02rem; font-weight: 800; letter-spacing: 0.28em; color: #fff0ee; }
+.launch-sub { font-family: var(--font-title); font-size: 0.74rem; letter-spacing: 0.18em; color: rgba(255, 208, 200, 0.75); text-transform: uppercase; }
 
 /* ═════════════════════════════ PAUSE ════════════════════════════════════ */
 #pause-menu { z-index: 70; }
-.pause-card { width: min(440px, 92vw); padding: 20px; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: linear-gradient(160deg, rgba(28, 13, 15, 0.82), rgba(6, 3, 4, 0.95)); box-shadow: 0 40px 90px -30px #000; animation: cardPop 240ms var(--ease) both; }
-.pause-head h2 { font-size: 1.24rem; letter-spacing: 0.28em; font-weight: 300; }
-.pause-context { margin-top: 5px; font-size: 0.66rem; letter-spacing: 0.14em; color: var(--accent); text-transform: uppercase; }
+/* The pause card is the main menu in miniature: same centre line, same
+   marque treatment, same depth — so pausing reads as stepping back into the
+   game's own interface rather than as a dialog box appearing over it. */
+.pause-card {
+  width: min(480px, 92vw); padding: 24px 24px 22px; text-align: center;
+  border: 1px solid var(--line-strong); border-radius: var(--r-lg);
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(96, 24, 24, 0.42), transparent 62%),
+    linear-gradient(160deg, rgba(28, 13, 15, 0.9), rgba(6, 3, 4, 0.97));
+  box-shadow: 0 46px 110px -34px #000, 0 0 60px -30px rgba(255, 60, 40, 0.6), inset 0 1px 0 rgba(255, 190, 180, 0.10);
+  animation: cardPop 260ms var(--ease) both;
+}
+.pause-head h2 {
+  font-family: var(--font-display);
+  font-size: 1.32rem; letter-spacing: 0.34em; font-weight: 800; color: #fff0ee;
+  text-shadow: 0 0 30px rgba(255, 62, 44, 0.55);
+}
+.pause-head h2::after {
+  content: ""; display: block; width: 60px; height: 2px; margin: 10px auto 0;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  box-shadow: 0 0 12px var(--accent);
+}
+.pause-context { margin-top: 8px; font-family: var(--font-title); font-size: 0.8rem; letter-spacing: 0.18em; color: var(--accent); text-transform: uppercase; }
 /* Wider minimum than the tiles want, because these carry two-word labels and
    values with a unit on them: at 92px "CHECKPOINTS" ran past its own tile and
    "0.34 km" wrapped onto a second line. */
@@ -392,8 +582,17 @@
 .pause-stats .stat-tile { padding: 11px 12px; }
 .pause-stats .stat-tile i { letter-spacing: 0.13em; white-space: nowrap; }
 .pause-stats .stat-tile b { font-size: 1.02rem; white-space: nowrap; }
-.pause-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.pause-actions .btn:first-child { grid-column: 1 / -1; }
+.pause-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.pause-actions .btn { justify-content: center; font-family: var(--font-title); font-size: 0.9rem; letter-spacing: 0.14em; min-height: 44px; }
+/* Resume spans the row and carries the same treatment as the launch button —
+   it is the same decision, made again. */
+.pause-actions .btn:first-child {
+  grid-column: 1 / -1; min-height: 50px;
+  font-family: var(--font-display); font-size: 0.94rem; letter-spacing: 0.24em;
+  border-color: rgba(255, 120, 96, 0.65);
+  background: linear-gradient(110deg, rgba(196, 26, 38, 0.92), rgba(70, 10, 16, 0.94));
+  box-shadow: 0 0 40px -14px rgba(255, 60, 40, 0.85), inset 0 1px 0 rgba(255, 205, 195, 0.28);
+}
 
 /* ═════════════════════════════ OVERLAY PANEL ════════════════════════════ */
 #overlay-panel { z-index: 75; }
@@ -434,7 +633,8 @@
 
 /* ---- responsive ----------------------------------------------------------- */
 @media (max-width: 900px) {
-  .menu-body { grid-template-columns: minmax(140px, 164px) minmax(0, 1fr); }
+  .nav-item { padding: 8px 13px; font-size: 0.8rem; letter-spacing: 0.1em; }
+  .hero-sub { display: none; }
   .garage { grid-template-columns: 1fr; }
   .garage-detail { position: static; }
   .ob-slide { grid-template-columns: 1fr; }
@@ -451,9 +651,15 @@
   #main-menu > .menu-topbar { border-inline: none; border-top: none; }
   #main-menu > .menu-body { border-inline: none; }
   #main-menu > .menu-footer { border-inline: none; border-bottom: none; }
-  .menu-topbar { padding-top: 8px; padding-bottom: 8px; }
+  .menu-topbar { padding-top: 6px; padding-bottom: 6px; }
   .menu-footer { padding-top: 8px; padding-bottom: 8px; }
-  .btn-launch { min-width: 190px; padding: 9px 20px; }
+  .btn-launch { min-width: min(320px, 80vw); padding: 10px 22px; }
+  /* A landscape phone has no room for a marque. The tabs keep the centre. */
+  .menu-hero { padding: 4px 8px 6px; gap: 0; }
+  .hero-mark, .hero-sub { display: none; }
+  .hero-title { font-size: clamp(0.95rem, 3vw, 1.4rem); }
+  .menu-nav { margin-bottom: 8px; }
+  #main-menu > .menu-body { padding: 8px 8px 0; }
   .launch-label { font-size: 0.9rem; }
   .ob-frame { height: 94vh; }
   .launch-summary { grid-template-columns: 1fr 1fr; gap: 5px; padding: 7px; margin-bottom: 11px; }

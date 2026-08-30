@@ -220,7 +220,7 @@ export const SPEED = {
   /* Chassis shake. Past this the whole picture starts trembling — a purely
    * presentational cue that the car is past what its aero was signed off for,
    * and it lands just under the 425 redline. */
-  shakeKmh: 395,
+  shakeKmh: 330,
   /* ---- the extreme band -------------------------------------------------
    * Everything presentational — shake, motion blur, speed lines, chromatic
    * aberration, the vignette, the lens — ramps in from `shakeKmh` and is at
@@ -229,20 +229,28 @@ export const SPEED = {
    * past its thermal redline, and it should not look like cruising with a
    * bigger number on the tape. */
   extremeKmh: 475,
-  /* ---- where the SHAKE stops growing ------------------------------------
-   * Shake is the one presentational channel that has a ceiling, and it is
-   * lower than the rest of the band. Past a certain amplitude a trembling
-   * camera stops reading as "this car is at the edge of its aero" and starts
-   * reading as a fault in the game: you cannot see the road, you cannot place
-   * the car, and the picture just looks broken. So the amplitude saturates
-   * HERE, at 420 — while blur, chroma, speed lines and the lens keep ramping
-   * all the way to `extremeKmh`. Above 420 the tremble gets FASTER but no
-   * bigger, which is what a car actually does as it runs out of downforce. */
-  shakeCapKmh: 420,
-  /* Sustained amplitude at `shakeCapKmh`, in world units of camera offset.
-   * Held rather than accumulated (see CameraRig.holdShake), so this is the
-   * real number on screen and not a rate that climbs to a clamp. */
-  shakeAmount: 0.5,
+  /* ---- the shake band, and where it ENDS ---------------------------------
+   * Shake is a BAND the car passes through, not a state it sits in. It comes
+   * in around 330, peaks at 375 where the chassis is working hardest against
+   * air it was not shaped for, and is GONE by 400 — as the aero finally loads
+   * up, the car plants and the picture goes still.
+   *
+   * Above 400 there is NO camera shake of any kind. Not a smaller one: none.
+   * Past a certain amplitude a trembling camera stops reading as speed and
+   * starts reading as a fault in the game — you cannot see the road, you
+   * cannot place the car — and the top of this envelope is exactly where you
+   * can least afford either. Blur, chroma, speed lines and the lens carry the
+   * whole job from there, all the way to `extremeKmh`, and they carry it
+   * without moving the camera a millimetre.
+   *
+   * `shakeCutKmh` is a HARD gate, applied to every shake source the rig has,
+   * weather turbulence included. Nothing shakes the camera above it. */
+  shakePeakKmh: 375,
+  shakeCutKmh: 400,
+  /* Peak amplitude at `shakePeakKmh`, in world units of camera offset. Held
+   * rather than accumulated (see CameraRig.holdShake), so this is the real
+   * number on screen and not a rate that climbs to a clamp. */
+  shakeAmount: 0.34,
   redline: 425,                // km/h — sustained above this and the engine cooks
   overheatTime: 15,            // s above the redline before the engine lets go
   coolRate: 0.85,              // heat bled per second below the redline, relative
@@ -339,7 +347,11 @@ export const PHYSICS = {
   /** Visual gain on the road-wheel angle. The honest angle at 300 km/h is
    *  under a degree — correct, and invisible — so the drawn wheels exaggerate
    *  it. Physics uses the real number; only the model is amplified. */
-  steerVisualGain: 3.2,
+  /* The front wheels are the only part of the car that can SHOW intent, and
+   * the physical steering angle at speed is a couple of degrees — true, and
+   * invisible. This is the exaggeration that puts it on screen, clamped at
+   * the mechanical lock so it can never look broken. */
+  steerVisualGain: 4.0,
   /* --- the bicycle model ------------------------------------------------
    * Steering turns the car and the car goes where it points, so these govern
    * how quickly it rotates rather than how quickly it slides. */
@@ -349,8 +361,15 @@ export const PHYSICS = {
   steerAssist: 0.74,
   /** Rear-tyre yaw damping, rad/s per rad of heading. Stops a nudge spinning it. */
   yawDamp: 1.7,
-  /** Furthest the nose may hang off the direction of the deck, radians. */
-  headingMax: 0.62,
+  /* Furthest the nose may hang off the direction of the deck, radians.
+   *
+   * 0.62 was 35 degrees, and a car sitting at 35 degrees to the road while
+   * travelling down it is not cornering — it is crabbing. A hard corner in a
+   * real car is under twenty; anything past that is a slide, and a slide is
+   * supposed to look like one. 0.34 is 19.5 degrees, and `driftYaw` still
+   * hangs the tail out on top of it when the car is genuinely sideways, so a
+   * drift reaches about fifty and reads as a completely different event. */
+  headingMax: 0.34,
   /** How fast the tyres scrub a camber slide back off, 1/s. */
   slideScrub: 3.2,
   /** Lean is a weight shift across the car, m/s². It moves the line without
@@ -395,9 +414,12 @@ export const PHYSICS = {
    * power and dive under brakes. Take them out and the car reads as a decal
    * sliding along a spline. */
   yawVisual: 0.40,             // rad of body yaw at a full slide
-  rollVisual: 0.26,            // rad of body roll at full lateral load
-  pitchVisual: 0.09,           // rad of squat/dive
-  bodyTau: 0.16,               // s for the body to reach its attitude
+  /* Body roll under lateral load. Raised, because roll is the cue that says
+   * the mass is being asked to change direction — a car that corners flat
+   * reads as a sprite being moved rather than as a car being driven. */
+  rollVisual: 0.36,            // rad of body roll at full lateral load
+  pitchVisual: 0.11,           // rad of squat/dive
+  bodyTau: 0.15,               // s for the body to reach its attitude
   /* ---- engine response --------------------------------------------------- */
   spoolUp: 0.85,               // s — turbo lag on the way up
   spoolDown: 0.65,
@@ -1555,7 +1577,7 @@ export const STORY = [
     orders: 'Drive the eastern span, hold the road when it turns, and come home.',
     phases: [
       P(1, 'Drive the eastern span and make contact', 'distance', 14000,
-        'Hold the throttle down. The span runs east — follow the deck.'),
+        'The car drives itself. The span runs east — follow the deck.'),
       P(2, 'Engage the hostiles that find you', 'kills', 18,
         'Left mouse is the guns. Right mouse launches, and needs a lock first.'),
       P(3, 'Hold the span for four minutes', 'time', 600,
@@ -2032,7 +2054,10 @@ export const CONTROL_GROUPS = [
   {
     id: 'drive', name: 'DRIVE', tone: 'red',
     items: [
-      { action: 'accelerate', short: 'Throttle', icon: 'throttle' },
+      /* The throttle holds itself down — see PlayerInput.autoThrottle. The
+       * key stays bound because a driver who reaches for it should find
+       * something there, but it has nothing left to add. */
+      { action: 'accelerate', short: 'Throttle (auto)', icon: 'throttle' },
       { action: 'brake', short: 'Brake', icon: 'brake' },
       { action: 'steerLeft', short: 'Left', icon: 'steerL' },
       { action: 'steerRight', short: 'Right', icon: 'steerR' },

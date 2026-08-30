@@ -48,6 +48,7 @@ Mobile play is landscape-only; portrait shows a rotate prompt.
 | `S` / `↓` | Brake — and reverse thrust into a corner |
 | `A` / `D` | Steer left / right |
 | `Q` / `E` | Lean left / right — shift weight across the deck without steering |
+| — | **The throttle holds itself down.** The car drives itself forward; braking still overrides it, and lifting is still the whole of corner entry |
 | `F` | Handbrake — breaks the rear away and starts a drift |
 | `Space` | Nitrous |
 | `NUM 1–5` | Mag-Lock · **Turbo Speed (doubles nitrous)** · Drift Trim · Impact Shield · Phase Shift |

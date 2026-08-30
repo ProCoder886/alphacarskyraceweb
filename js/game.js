@@ -1057,6 +1057,8 @@ export class Game {
       speed01: player.speed01,
       boost: player.boostBlend,
       turbulence: world.turbulence,
+      /* Hard gate: nothing shakes the camera at or above 400 km/h. */
+      shakeAllowed: player.shakeAllowed,
       lateral: clamp(player.smoothControls.steer, -1, 1),
       pitchRate: clamp(player.vertVel / 16, -1, 1),
       speedZoom: player.speed01n,

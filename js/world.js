@@ -335,6 +335,9 @@ export class RacePath {
     this.spacing = WORLD.pathNodeSpacing;
     this.complexity = difficulty.routeComplexity;
     this.lastTypeId = null;
+    /* Curvature, carried ACROSS segment joins. This is what makes the deck a
+     * single road rather than a row of arcs — see the integration loop. */
+    this.turnState = 0;
     this.repeatGuard = [];
     this.loop = opts.loop || false;
 
@@ -344,6 +347,10 @@ export class RacePath {
       heading: this.rng.float(0, TAU),
       pitch: 0,
       roll: 0,
+      /* Metres climbed at the last node. The vertical curve is bounded
+       * against this, which is what keeps a hill from arriving as a crease
+       * however hard the clearance floor pushes. */
+      rise: 0,
       radius: WORLD.corridorRadius * (this.coaster.width || 1),
       agl: this._defaultAGL(),
     };
@@ -377,6 +384,9 @@ export class RacePath {
     const cur = this.cursor;
     cur.pitch = 0;
     cur.roll = 0;
+    // Curvature starts at nothing, so the first corner eases in from straight
+    // rather than the road opening mid-bend.
+    this.turnState = 0;
     for (let i = 0; i < START_LINE_NODES; i++) {
       cur.radius = damp(cur.radius, WORLD.corridorRadius * (this.coaster.width || 1), 2.4, 0.2);
       cur.pos.x += Math.sin(cur.heading) * this.spacing;
@@ -630,43 +640,71 @@ export class RacePath {
       return;
     }
 
+    /* ---- ONE ROAD, NOT A ROW OF BLOCKS ------------------------------------
+     * Curvature is a STATE that lives on the path and survives the join
+     * between segments. It used to be a function of the position WITHIN a
+     * segment — `sin(f·π)`, forced to zero at both ends — which meant every
+     * segment began straight, bent, and straightened again before the next
+     * one started. Thirty of those in a row is not a road: it is thirty arcs
+     * laid end to end, and the joins are exactly the "blocks" you can see.
+     *
+     * Now each segment sets a TARGET curvature and the road eases toward it.
+     * A corner that follows a corner flows into it; a straight after a
+     * sweeper unwinds over a hundred metres instead of snapping level at a
+     * node boundary. The same applies to grade below. Nothing is discontinuous
+     * anywhere, because nothing is ever assigned — only approached.
+     * -------------------------------------------------------------------- */
+    const targetTurn = (turnMag / nodes) * 1.12;
+    const pitchCap = (seg.lift || seg.drop) ? 0.40 : 0.175;
+    /* How fast the road may CHANGE what it is doing, per node. Low numbers
+     * are long transitions, and long transitions are what a surveyed road is
+     * made of. Loops and lift hills get to commit faster because they are
+     * meant to read as deliberate structures. */
+    const turnEase = (seg.lift || seg.drop) ? 3.4 : 2.2;
+
     for (let i = 0; i < nodes; i++) {
       const f = i / (nodes - 1);
-      const ease = Math.sin(f * Math.PI);          // ramp the turn in and out
+      const pitchEntry = cur.pitch;
       /* Esses and chicanes: the same turn magnitude, reversed `snake` times
        * across the segment. One extra term, and it is the difference between
-       * a road that only ever goes one way and one that changes its mind. */
-      const dir = snake ? Math.sin(f * Math.PI * (snake + 1)) : ease;
-      /* 1.45, not 2.2. The whole turn is still delivered — `dir` averages
-       * 2/π across the segment — but spread over enough distance that the
-       * curvature a car actually feels stays inside what its tyres can hold at
-       * racing speed. A road that turns faster than that is not a corner, it
-       * is a corner you cannot take. */
-      const turnRate = (turnMag / nodes) * dir * 1.12;
-      cur.heading += turnRate;
+       * a road that only ever goes one way and one that changes its mind.
+       * A plain corner just holds its target — the easing below does the
+       * entry and exit, over a distance rather than at a boundary. */
+      const dir = snake ? Math.sin(f * Math.PI * (snake + 1)) : 1;
+      this.turnState = damp(this.turnState, targetTurn * dir, turnEase, 4 / nodes);
+      cur.heading += this.turnState;
 
-      /* Grade. Camelback humps are a third of what they were, the approach
-       * to a new grade is damped in more slowly, and the whole thing is held
-       * inside a believable maximum. Fifty-four degrees — the old clamp — is
-       * not a road, it is a wall; even a coaster lift hill tops out around
-       * thirty, and everything that is not a lift or a drop stays gentler
-       * still so the deck reads as an elevated highway. */
+      /* Grade, and it carries across the join too. Camelback humps ride on
+       * top of it as a local oscillation. The cap is a believable maximum:
+       * fifty-four degrees — the clamp this once had — is not a road, it is a
+       * wall; even a coaster lift hill tops out around thirty, and anything
+       * that is not a lift or a drop stays gentler still so the deck reads as
+       * an elevated highway that happens to have a rollercoaster in it. */
       const humpPitch = humps ? Math.sin(f * Math.PI * humps * 2) * 0.085 : 0;
-      cur.pitch = damp(cur.pitch, pitchTarget * ease + humpPitch, 1.35, 4 / nodes);
-      const pitchCap = (seg.lift || seg.drop) ? 0.40 : 0.175;
+      cur.pitch = damp(cur.pitch, pitchTarget + humpPitch, 1.15, 4 / nodes);
       cur.pitch = clamp(cur.pitch, -pitchCap, pitchCap);
 
       /* Bank follows the TURN RATE, not the segment: enter and exit flat,
        * fully committed in the middle. Corkscrew and barrel-roll segments add
        * their full rotations on top of it. */
-      const bankFromTurn = clamp(turnRate * 26 * bankWeight, -1.30, 1.30);
+      const bankFromTurn = clamp(this.turnState * 26 * bankWeight, -1.30, 1.30);
       const rollFromSpin = rollTurns * TAU * smoothstep(f);
       cur.roll = damp(cur.roll, bankFromTurn + rollFromSpin, 5.0, 4 / nodes);
       cur.radius = damp(cur.radius, radiusTarget, 2.6, 4 / nodes);
       cur.radius = clamp(cur.radius, WORLD.corridorRadiusMin, WORLD.corridorRadiusMax);
 
+      /* THE VERTICAL-CURVE LIMIT. Grade may not change faster than this per
+       * node, whatever asked for the change — a damped target, a hump, or the
+       * clearance logic reacting to a hill. Height caps alone are not enough:
+       * two nodes can both be inside their height limit and still describe a
+       * ten-degree crest between them, and a crest is exactly the "block" the
+       * eye picks out. A road is built to a vertical curve; this is it. */
+      const maxPitchStep = (seg.lift || seg.drop) ? 0.075 : 0.042;
+      cur.pitch = clamp(cur.pitch, pitchEntry - maxPitchStep, pitchEntry + maxPitchStep);
+
       // Step forward along the current heading/pitch.
       const step = this.spacing;
+      const prevY = cur.pos.y;
       cur.pos.x += Math.cos(cur.pitch) * Math.sin(cur.heading) * step;
       cur.pos.z += Math.cos(cur.pitch) * Math.cos(cur.heading) * step;
       cur.pos.y += Math.sin(cur.pitch) * step;
@@ -678,18 +716,60 @@ export class RacePath {
        * that is the point of it — but never below the hard floor. */
       const ground = this.terrain.surface(cur.pos.x, cur.pos.z);
       const desiredY = ground + aglTarget;
-      cur.pos.y = lerp(cur.pos.y, desiredY, seg.drop || humps ? 0.10 : 0.26);
+      /* Follow the land by STEERING toward it, not by being dragged to it.
+       * A 26%-per-node pull on the height fought the integrated grade and
+       * left a visible kink at every node where the two disagreed — which,
+       * over rolling ground, is all of them. Most of the correction now goes
+       * into the pitch, so the road climbs and descends the way something
+       * built to a survey does; the small direct term that remains is only
+       * there to stop long-range drift accumulating. */
+      const err = desiredY - cur.pos.y;
+      const followRate = seg.drop || humps ? 0.030 : 0.075;
+      cur.pitch = clamp(cur.pitch + clamp(err / (this.spacing * 26), -0.02, 0.02),
+        -pitchCap, pitchCap);
+      cur.pos.y += err * followRate;
+      /* Anticipate rising ground by CLIMBING EARLIER, not by being yanked up
+       * when you reach it. Sampling one point four nodes out and then setting
+       * the height to clear it produced a single-node jump of whatever the
+       * hill happened to be — a 27-degree kink in an otherwise 0.7-degree
+       * road, and the most visible "block" left anywhere on the deck.
+       *
+       * Three samples out to fourteen nodes, the worst of them turned into a
+       * demand on the GRADE, and the road starts climbing four hundred metres
+       * before the hill the way a surveyed one does. */
+      let need = 0;
+      for (const look of [4, 9, 14]) {
+        const ax = cur.pos.x + Math.sin(cur.heading) * step * look;
+        const az = cur.pos.z + Math.cos(cur.heading) * step * look;
+        const clearance = this.terrain.surface(ax, az) + WORLD.minAltitude - cur.pos.y;
+        // Grade needed to clear it by the time we arrive.
+        if (clearance > 0) need = Math.max(need, clearance / (step * look));
+      }
+      if (need > 0) cur.pitch = clamp(Math.max(cur.pitch, need * 0.9), -pitchCap, pitchCap);
+
       const minY = ground + Math.max(WORLD.minAltitude, cur.radius * 1.6);
       if (cur.pos.y < minY) { cur.pos.y = minY; cur.pitch = Math.max(cur.pitch, 0.02); }
       if (cur.pos.y > WORLD.softCeiling) { cur.pos.y = WORLD.softCeiling; cur.pitch = Math.min(cur.pitch, -0.01); }
-      // Also check ahead so climbing terrain is anticipated rather than hit.
-      const aheadX = cur.pos.x + Math.sin(cur.heading) * step * 4;
-      const aheadZ = cur.pos.z + Math.cos(cur.heading) * step * 4;
-      const aheadGround = this.terrain.surface(aheadX, aheadZ);
-      if (cur.pos.y < aheadGround + WORLD.minAltitude) {
-        cur.pos.y = aheadGround + WORLD.minAltitude;
-        cur.pitch = Math.max(cur.pitch, 0.08);
-      }
+
+      /* THE GRADE GUARANTEE, and it is the last word on this node.
+       *
+       * Every clamp above can move the height, and a height moved is a grade
+       * whether anyone meant it or not — the tangent is nothing but the
+       * difference between consecutive nodes. Limiting the pitch STATE is not
+       * enough, because the clearance floor and the ceiling both write the
+       * height directly and neither of them consults it.
+       *
+       * So this bounds the actual rise twice: against the absolute cap, and
+       * against WHAT THE PREVIOUS NODE DID. The second is the one that
+       * matters — it is the vertical curve, and it is what stops a hill
+       * arriving as a crease. A road cannot change its mind about which way
+       * it is going faster than this, no matter what is underneath it. */
+      const maxRise = step * Math.tan(pitchCap);
+      const maxBend = step * Math.tan(maxPitchStep);
+      let rise = clamp(cur.pos.y - prevY, -maxRise, maxRise);
+      rise = clamp(rise, cur.rise - maxBend, cur.rise + maxBend);
+      cur.pos.y = prevY + rise;
+      cur.rise = rise;
 
       this._pushNode(cur, seg, seg.risk);
     }
@@ -841,13 +921,17 @@ const RAIL_H = 1.05;
 const RAIL_T = 0.20;
 
 /** Structural colours per deck style: [shell, pylon, footing]. */
+/* Shell, pylon and footing colour per deck style — the structure UNDER the
+ * road. Greyscale, like the surface above it: this is poured concrete and
+ * painted steel, and it should read as the thing holding a road in the air
+ * rather than as trim. Venue character is carried by value, not by hue. */
 const ROAD_STRUCTURE = {
-  tarmac:    [0x3a4048, 0x596273, 0x4a4f57],
-  sandstone: [0x6a5540, 0x8a6f52, 0x5c4a38],
-  timber:    [0x4a3526, 0x6b4c34, 0x3a2a1e],
-  ice:       [0x7f97a8, 0xa8c4d6, 0x6a808f],
-  neonSteel: [0x1e2430, 0x2c3648, 0x161b24],
-  stone:     [0x54504a, 0x6d675e, 0x413d38],
+  tarmac:    [0x3b3f45, 0x5c626a, 0x4a4e54],
+  sandstone: [0x4a4741, 0x6e6a62, 0x3c3934],
+  timber:    [0x33312e, 0x54514c, 0x27251f],
+  ice:       [0x8e969c, 0xb8c0c6, 0x757c82],
+  neonSteel: [0x1c1f26, 0x2b3038, 0x14171c],
+  stone:     [0x4e4c47, 0x6a6660, 0x3d3b37],
 };
 
 /**

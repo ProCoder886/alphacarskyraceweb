@@ -137,7 +137,7 @@ export const LOCATIONS = [
      * carried above the terrain it crosses, `curve` scales how hard the route
      * generator is allowed to turn, and `width` scales the deck. */
     coaster: {
-      deck: 'tarmac', pylon: 'lattice', rail: 0xff3a3a, glow: 0xff6b4a,
+      deck: 'tarmac', pylon: 'lattice', rail: 0x9aa1a8, glow: 0xff6b4a,
       height: [291, 598], curve: 0.90, width: 1.12, banking: 1.0, loops: 0.55,
     },
     weather: ['clear', 'brightSun', 'partlyCloudy', 'floatingClouds',
@@ -177,7 +177,7 @@ export const LOCATIONS = [
       'mesaArch', 'solarTowerField'],
     hazards: ['thermal', 'dust', 'sandDrift'],
     coaster: {
-      deck: 'sandstone', pylon: 'monolith', rail: 0xff5a1e, glow: 0xffa23c,
+      deck: 'sandstone', pylon: 'monolith', rail: 0x8b8378, glow: 0xffa23c,
       height: [358, 728], curve: 0.80, width: 1.18, banking: 0.9, loops: 0.45,
     },
     weather: ['clear', 'brightSun', 'floatingClouds', 'goldenHour', 'sunrise', 'sunset',
@@ -218,7 +218,7 @@ export const LOCATIONS = [
     landmark: ['karstSpire', 'canopyArch', 'ruinTemple', 'stiltDocks', 'archBridge', 'jungleZiggurat'],
     hazards: ['lowCloud', 'mist', 'canopyShear'],
     coaster: {
-      deck: 'timber', pylon: 'timberBent', rail: 0xff2f2f, glow: 0xff8a4a,
+      deck: 'timber', pylon: 'timberBent', rail: 0x7d7a74, glow: 0xff8a4a,
       height: [190, 406], curve: 1.20, width: 0.94, banking: 1.15, loops: 0.85,
     },
     weather: ['clear', 'fog', 'fogBank', 'cloudy', 'overcast', 'dawn', 'suspendedClouds',
@@ -258,7 +258,7 @@ export const LOCATIONS = [
     landmark: ['glacierObservatory', 'iceArch', 'iceTunnel', 'seracGate', 'shelfWall'],
     hazards: ['iceSheet', 'whiteout', 'crosswind'],
     coaster: {
-      deck: 'ice', pylon: 'seracColumn', rail: 0xff4d4d, glow: 0x9fe8ff,
+      deck: 'ice', pylon: 'seracColumn', rail: 0xb6bfc6, glow: 0x9fe8ff,
       height: [392, 988], curve: 1.05, width: 0.98, banking: 1.25, loops: 0.70,
       grip: 0.72,
     },
@@ -303,7 +303,7 @@ export const LOCATIONS = [
       'metroStation', 'majorBridge', 'megaSpire', 'civicArch'],
     hazards: ['towerWake', 'lowCloud', 'holoGlare'],
     coaster: {
-      deck: 'neonSteel', pylon: 'steelBox', rail: 0xff1f4a, glow: 0xff2f6a,
+      deck: 'neonSteel', pylon: 'steelBox', rail: 0x5a616b, glow: 0xff2f6a,
       height: [235, 510], curve: 1.15, width: 1.02, banking: 1.1, loops: 0.95,
     },
     weather: ['clear', 'brightSun', 'cloudy', 'floatingClouds', 'suspendedClouds',
@@ -348,7 +348,7 @@ export const LOCATIONS = [
       'ruralStadium', 'golfClubhouse', 'stoneCircle'],
     hazards: ['lightning', 'windShear', 'flyingDebris'],
     coaster: {
-      deck: 'stone', pylon: 'stoneArch', rail: 0xff3a3a, glow: 0xffb648,
+      deck: 'stone', pylon: 'stoneArch', rail: 0x9aa1a8, glow: 0xffb648,
       height: [235, 468], curve: 0.95, width: 1.08, banking: 1.0, loops: 0.60,
       grip: 0.88,
     },

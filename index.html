@@ -19,7 +19,7 @@
      degrades to a system face rather than to nothing. -->
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Rajdhani:wght@500;600;700&family=Share+Tech+Mono&display=swap" />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800;900&family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Share+Tech+Mono&display=swap" />
 
 <link rel="stylesheet" href="css/main.css" />
 <link rel="stylesheet" href="css/animations.css" />
@@ -96,20 +96,47 @@
 
 <!-- ═══════════════════════════════ MAIN MENU ════════════════════════════ -->
 <section id="main-menu" class="screen" aria-label="Main menu">
-  <div class="menu-topbar">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true"></div>
-      <div class="brand-text">ALPHA <b>SKY CAR RACE</b> <em>3D</em></div>
-    </div>
-    <div class="topbar-right">
-      <div class="credit-chip" title="Credits earned">
-        <span class="chip-icon" aria-hidden="true">◈</span>
-        <span id="credit-value">0</span>
-      </div>
-      <button class="icon-btn" id="btn-fullscreen" type="button" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen">⛶</button>
-      <button class="icon-btn" id="btn-mute" type="button" title="Mute audio" aria-label="Mute audio">♪</button>
-    </div>
+  <!-- Decorative backdrop. Purely presentational, so it is aria-hidden and
+       carries no content: a horizon glow, a slow parallax grid and a sweep of
+       light across the card. The live 3D scene shows through beneath it. -->
+  <div class="menu-fx" aria-hidden="true">
+    <div class="fx-horizon"></div>
+    <div class="fx-grid"></div>
+    <div class="fx-vignette"></div>
+    <div class="fx-scan"></div>
   </div>
+
+  <div class="menu-topbar">
+    <button class="icon-btn" id="btn-fullscreen" type="button" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen">⛶</button>
+    <div class="credit-chip" title="Credits earned">
+      <span class="chip-icon" aria-hidden="true">◈</span>
+      <span id="credit-value">0</span>
+    </div>
+    <button class="icon-btn" id="btn-mute" type="button" title="Mute audio" aria-label="Mute audio">♪</button>
+  </div>
+
+  <!-- The marque. Centred, because it is the one thing on this screen that is
+       not a control and the eye should land on it first. -->
+  <header class="menu-hero">
+    <div class="hero-mark" aria-hidden="true">
+      <svg viewBox="0 0 120 46" role="presentation">
+        <!-- the road, running away over a crest -->
+        <path class="hm-road" d="M2 42 C 26 42, 30 14, 60 14 S 94 42, 118 42" />
+        <!-- a car in side profile, sitting on top of it at the crest -->
+        <g class="hm-car">
+          <path d="M42 14 h6 l7 -6 h11 l6 6 h9 a5 5 0 0 1 5 5 v4 h-44 v-4 a5 5 0 0 1 5 -5 z" />
+          <circle class="hm-wheel" cx="49" cy="23.5" r="3.4" />
+          <circle class="hm-wheel" cx="79" cy="23.5" r="3.4" />
+        </g>
+      </svg>
+    </div>
+    <h1 class="hero-title display">
+      <span class="ht-a">ALPHA</span>
+      <span class="ht-b">SKY CAR RACE</span>
+      <span class="ht-c">3D</span>
+    </h1>
+    <p class="hero-sub">A rollercoaster road, one kilometre up. Grown fresh every run.</p>
+  </header>
 
   <div class="menu-body">
     <nav class="menu-nav" id="menu-nav" aria-label="Menu sections"></nav>
@@ -441,14 +468,14 @@
         </button>
       </div>
     </div>
-    <!-- Two pedals and a handbrake, in the order a right thumb reaches them.
-         The throttle is the biggest target on the screen because it is the one
-         control that is held for the entire run. -->
+    <!-- A handbrake, a brake and the nitrous, in the order a right thumb
+         reaches them. There is no throttle: the car drives itself forward, so
+         the biggest target on the screen is the one control worth holding —
+         the nitrous. -->
     <div class="touch-primary">
       <button class="tbtn tbtn-hand" data-touch="handbrake" type="button">HAND</button>
       <button class="tbtn tbtn-brake" data-touch="brake" type="button">BRAKE</button>
-      <button class="tbtn tbtn-boost" data-touch="boost" type="button">NITRO</button>
-      <button class="tbtn tbtn-throttle" data-touch="throttle" type="button">GO</button>
+      <button class="tbtn tbtn-nitrous" data-touch="boost" type="button">NITROUS</button>
     </div>
   </div>
   <div class="touch-topright">

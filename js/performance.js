@@ -334,7 +334,12 @@ export class AdaptiveQuality {
 
     if (this.presetCooldown > 0) return false;
 
-    if (this.presetDebt > PRESET_DROP_DEBT && at > floor) {
+    /* The second line reacts proportionally too: a preset the machine is
+     * missing by a mile is stepped down in under a second once the ladder has
+     * nothing left, rather than after another two and a half. */
+    const presetOver = clamp01((avg / Math.max(1e-4, budget) - 1) / 0.5);
+    const presetNeed = lerp(PRESET_DROP_DEBT, 0.7, presetOver);
+    if (this.presetDebt > presetNeed && at > floor) {
       this.presetDebt = 0; this.presetCredit = 0; this.presetCooldown = 8;
       this.setPreset(order[at - 1], true);
       this.onPresetChange?.(this.presetName, 'down');
@@ -401,10 +406,27 @@ export class AdaptiveQuality {
       this.riseCredit = Math.max(0, this.riseCredit - wall * 0.3);
     }
 
+    /* --- HOW FAST TO REACT -------------------------------------------------
+     * Proportional, not fixed. The old thresholds were the same whether the
+     * frame was 5% over budget or 80% over, which meant a machine that opened
+     * Extreme and could not cope spent half a minute stuttering its way down
+     * eight rungs at three seconds each — exactly the situation where the
+     * player most needs the ladder to move.
+     *
+     * A marginal overrun still waits a full second and sheds slowly, because
+     * reacting hard to noise is how a quality ladder starts oscillating. A
+     * severe one sheds almost at once and comes back for the next rung within
+     * a second. Recovery is deliberately unhurried in both cases: climbing
+     * back too eagerly is what turns a stable 60 into a sawtooth.
+     * ------------------------------------------------------------------- */
+    const over = clamp01((avg / Math.max(1e-4, budget) - 1) / 0.5);
+    const needDebt = lerp(1.10, 0.20, over);
+    const dropCool = lerp(3.0, 0.85, over);
+
     let changed = false;
     if (this.cooldown <= 0) {
-      if (this.dropDebt > 1.1 && this.level < this.maxLevel) {
-        this.level++; this.dropDebt = 0; this.cooldown = 3.0; changed = true;
+      if (this.dropDebt > needDebt && this.level < this.maxLevel) {
+        this.level++; this.dropDebt = 0; this.cooldown = dropCool; changed = true;
       } else if (this.riseCredit > 7.0 && this.level > 0) {
         this.level--; this.riseCredit = 0; this.cooldown = 6.0; changed = true;
       }
