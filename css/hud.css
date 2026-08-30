@@ -1094,3 +1094,88 @@ body.hud-hidden .hostile-count { display: none !important; }
   color: var(--amber);
   text-shadow: 0 0 18px rgba(255, 182, 72, 0.6);
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+ * THE GOAL CHECKLIST
+ * ---------------------------------------------------------------------------
+ * Dead centre of the screen, because what you are trying to achieve is the one
+ * thing the whole run is about — and every previous home for it was a corner
+ * the player never looked at while driving.
+ *
+ * Centre is also the most expensive real estate on the screen, so it is paid
+ * for carefully: the board sits ON THE HORIZON, above the road and below the
+ * top instruments, where there is nothing but sky. It is translucent, it never
+ * takes pointer events, and it is small — a line per goal, no wider than it
+ * needs to be. A cleared goal dims rather than disappearing, so the list never
+ * reflows under the player's eye mid-corner.
+ * ════════════════════════════════════════════════════════════════════════ */
+.goal-board {
+  position: absolute; left: 50%; top: 40%;
+  transform: translate(-50%, -50%);
+  min-width: 236px; max-width: min(400px, 44vw);
+  padding: 9px 14px 10px;
+  border: 1px solid rgba(255, 150, 130, 0.18);
+  border-radius: var(--r-md);
+  background: linear-gradient(180deg, rgba(12, 5, 6, 0.52), rgba(6, 3, 4, 0.38));
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  box-shadow: 0 18px 44px -28px #000;
+  pointer-events: none;
+  opacity: 0.92;
+}
+.goal-board[hidden] { display: none !important; }
+.goal-board-head {
+  font-family: var(--font-title);
+  font-size: 0.66rem; letter-spacing: 0.30em; text-transform: uppercase;
+  color: rgba(255, 190, 178, 0.62);
+  text-align: center; margin-bottom: 7px;
+}
+.goal-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.goal-row {
+  display: grid; grid-template-columns: 14px 1fr auto;
+  align-items: center; gap: 8px;
+  font-family: var(--font-title);
+  font-size: 0.8rem; letter-spacing: 0.04em;
+  color: rgba(255, 226, 220, 0.86);
+  line-height: 1.25;
+}
+/* The box. A real one — a square that fills in — because a tick that appears
+   from nowhere does not tell you there was ever something to do. */
+.goal-box {
+  width: 12px; height: 12px; border-radius: 2px;
+  border: 1.5px solid rgba(255, 150, 130, 0.55);
+  position: relative;
+  transition: background var(--t-fast), border-color var(--t-fast);
+}
+.goal-box::after {
+  content: ""; position: absolute; left: 2.5px; top: -1px;
+  width: 4px; height: 8px;
+  border-right: 2px solid #0a0405; border-bottom: 2px solid #0a0405;
+  transform: rotate(45deg) scale(0);
+  transition: transform 180ms var(--ease);
+}
+.goal-row.done .goal-box { background: var(--good, #6fe08a); border-color: var(--good, #6fe08a); }
+.goal-row.done .goal-box::after { transform: rotate(45deg) scale(1); }
+.goal-row.done .goal-label { color: rgba(255, 226, 220, 0.42); text-decoration: line-through; text-decoration-color: rgba(255, 150, 130, 0.4); }
+.goal-row.done .goal-count { color: rgba(140, 224, 160, 0.75); }
+/* The one that ends the run reads as the one that ends the run. */
+.goal-row.win .goal-label { color: #ffd9a0; font-weight: 700; letter-spacing: 0.07em; }
+.goal-row.win.done .goal-label { color: rgba(255, 217, 160, 0.5); }
+
+.goal-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-count {
+  font-family: var(--font-num); font-size: 0.72rem;
+  color: rgba(255, 190, 178, 0.7); white-space: nowrap;
+}
+/* A hairline of progress under each row — the difference between "not yet"
+   and "nearly". */
+.goal-bar { grid-column: 1 / -1; height: 2px; border-radius: 2px; background: rgba(255, 150, 130, 0.14); overflow: hidden; }
+.goal-bar > i { display: block; height: 100%; background: linear-gradient(90deg, rgba(255, 120, 96, 0.7), rgba(255, 196, 120, 0.9)); transition: width 200ms linear; }
+.goal-row.done .goal-bar > i { background: rgba(111, 224, 138, 0.6); }
+
+@media (max-width: 720px), (max-height: 460px) {
+  .goal-board { top: 36%; min-width: 190px; max-width: 52vw; padding: 7px 11px 8px; }
+  .goal-board-head { font-size: 0.6rem; margin-bottom: 5px; }
+  .goal-row { font-size: 0.72rem; gap: 6px; }
+  .goal-count { font-size: 0.66rem; }
+}

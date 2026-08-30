@@ -259,6 +259,16 @@
   </div>
 
   <!-- centre: gauges + checkpoint marker -->
+  <!-- ══════════════════ THE GOAL CHECKLIST ═══════════════════════════════
+       Dead centre, because what you are trying to achieve is the one piece of
+       information the whole run is about and it should not be something you
+       have to go and find in a corner. Built by ui.js from the mode's own
+       `goals`; hidden entirely in a mode that declares none. -->
+  <div class="goal-board" id="goal-board" aria-hidden="true">
+    <div class="goal-board-head" id="goal-board-head">OBJECTIVES</div>
+    <ul class="goal-list" id="goal-list"></ul>
+  </div>
+
   <div class="hud-centre">
     <svg class="gauge gauge-left" viewBox="0 0 120 300" aria-hidden="true">
       <path class="gauge-track" d="M96 22 A 150 150 0 0 0 96 278" />

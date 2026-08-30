@@ -347,11 +347,18 @@ export const PHYSICS = {
   /** Visual gain on the road-wheel angle. The honest angle at 300 km/h is
    *  under a degree — correct, and invisible — so the drawn wheels exaggerate
    *  it. Physics uses the real number; only the model is amplified. */
-  /* The front wheels are the only part of the car that can SHOW intent, and
-   * the physical steering angle at speed is a couple of degrees — true, and
-   * invisible. This is the exaggeration that puts it on screen, clamped at
-   * the mechanical lock so it can never look broken. */
-  steerVisualGain: 4.0,
+  /* 1.0 — the wheels show EXACTLY the angle they are steering at, because the
+   * body is now driven by that same angle. Any exaggeration here would put the
+   * wheels at four times the angle the car is actually turning through, which
+   * is the precise thing this was asked to stop looking like.
+   *
+   * The consequence is honest and worth stating: at 400 km/h the front wheels
+   * are visibly almost straight. That is what a car at 400 km/h does — the
+   * angle needed for a given cornering force falls as the SQUARE of speed, so
+   * a committed high-speed corner is under a degree of lock. The wheels turn
+   * properly where a car's wheels turn properly: on the grid, out of a
+   * hairpin, and anywhere the speed is low enough for the lock to open up. */
+  steerVisualGain: 1.0,
   /* --- the bicycle model ------------------------------------------------
    * Steering turns the car and the car goes where it points, so these govern
    * how quickly it rotates rather than how quickly it slides. */
@@ -386,7 +393,14 @@ export const PHYSICS = {
    *  on the ground it holds the car in. */
   railHeight: 1.5,
   steerMax: 40,                // m/s — the fastest the car crosses the deck
-  steerTau: 0.11,              // s for the steering to reach its commanded rate
+  /* Input smoothing on the way to the rack. Shorter than it was, because the
+   * RACK now does the smoothing that matters (see VehicleModel, which rate-
+   * limits it and tightens that limit with speed). Two lags in series on the
+   * same signal is just latency: the driver presses a key and the car does
+   * something a quarter of a second later, which reads as a heavy car and
+   * feels like a broken one. This is now only enough to take the step edge
+   * off a digital key. */
+  steerTau: 0.055,             // s for the input to reach the steering rack
   /** Steering authority falls off with speed the way a real car's does. */
   steerSpeedFalloff: 0.46,
   /** How much of the lateral velocity survives when you let go of the wheel. */
@@ -1012,33 +1026,33 @@ export const TIME_OF_DAY = {
  * ======================================================================== */
 
 export const SEGMENTS = [
-  { id: 'straight',    name: 'Sky Straight',        w: 8,  turn: [0.0, 0.092],   pitch: [-0.02, 0.02], radius: [1.05, 1.30], nodes: 9,  speed: 1.15, obst: 0.7, rings: 1.2, risk: 0.35, bank: 0.1 },
-  { id: 'highway',     name: 'Elevated Highway',    w: 7,  turn: [0.0, 0.144],   pitch: [-0.016, 0.016], radius: [1.45, 1.80], nodes: 11, speed: 1.22, obst: 0.5, rings: 1.5, risk: 0.22, bank: 0.2 },
-  { id: 'sweeper',     name: 'Banked Sweeper',      w: 11, turn: [0.36, 0.688],pitch: [-0.028, 0.028], radius: [1.0, 1.25],  nodes: 12, speed: 1.02, obst: 0.8, rings: 1.1, risk: 0.5,  bank: 1.0 },
-  { id: 'hairpin',     name: 'Sky Hairpin',         w: 8,  turn: [1.245, 1.802], pitch: [-0.032, 0.024], radius: [0.72, 0.92], nodes: 13, speed: 0.68, obst: 0.9, rings: 0.9, risk: 0.95, bank: 1.3 },
-  { id: 'chicane',     name: 'Chicane',             w: 9,  turn: [0.524, 0.885], pitch: [-0.028, 0.028], radius: [0.78, 0.98], nodes: 10, speed: 0.84, obst: 1.0, rings: 0.9, risk: 0.75, bank: 0.8, snake: 1 },
-  { id: 'esses',       name: 'Sky Esses',           w: 8,  turn: [0.721, 1.245],  pitch: [-0.036, 0.036], radius: [0.80, 1.02], nodes: 14, speed: 0.86, obst: 0.9, rings: 1.0, risk: 0.85, bank: 1.1, snake: 2 },
-  { id: 'canyonRun',   name: 'Canyon Run',          w: 7,  turn: [0.393, 0.852],  pitch: [-0.04, 0.012], radius: [0.55, 0.72], nodes: 11, speed: 0.90, obst: 1.3, rings: 0.8, risk: 1.0,  bank: 0.9, lowAlt: true },
-  { id: 'climb',       name: 'Lift Hill',           w: 7,  turn: [0.0, 0.223],   pitch: [0.172, 0.298],  radius: [0.92, 1.15], nodes: 9,  speed: 0.86, obst: 0.6, rings: 1.3, risk: 0.5,  bank: 0.2, lift: true },
-  { id: 'drop',        name: 'Vertical Drop',       w: 8,  turn: [0.0, 0.197],   pitch: [-0.413, -0.241],radius: [0.92, 1.15], nodes: 8,  speed: 1.40, obst: 0.9, rings: 1.3, risk: 0.8,  bank: 0.2, drop: true },
-  { id: 'camelback',   name: 'Camelback',           w: 7,  turn: [0.066, 0.262], pitch: [-0.119, 0.119], radius: [1.0, 1.25],  nodes: 12, speed: 1.10, obst: 0.7, rings: 1.4, risk: 0.6,  bank: 0.3, humps: 3 },
-  { id: 'spiral',      name: 'Helix',               w: 7,  turn: [1.704, 2.555],  pitch: [-0.063, 0.087],  radius: [0.72, 0.92], nodes: 16, speed: 0.80, obst: 0.9, rings: 1.4, risk: 0.9,  bank: 1.5, roll: 0.25 },
-  { id: 'corkscrew',   name: 'Corkscrew',           w: 6,  turn: [0.786, 1.376],  pitch: [-0.071, 0.103], radius: [0.68, 0.88], nodes: 15, speed: 0.86, obst: 0.8, rings: 1.6, risk: 1.0,  bank: 1.2, roll: 1.0 },
-  { id: 'barrelRoll',  name: 'Barrel Roll',         w: 5,  turn: [0.197, 0.59],  pitch: [-0.04, 0.055], radius: [0.72, 0.92], nodes: 13, speed: 1.0,  obst: 0.5, rings: 1.5, risk: 0.95, bank: 0.6, roll: 1.0, invert: true },
-  { id: 'loop',        name: 'Vertical Loop',       w: 4,  turn: [0.033, 0.197],pitch: [-0.048, 0.055], radius: [0.78, 0.96], nodes: 14, speed: 1.05, obst: 0.35,rings: 1.8, risk: 1.05, bank: 0.4, roll: 2.0, invert: true },
-  { id: 'tunnel',      name: 'Sky Tunnel',          w: 6,  turn: [0.164, 0.459], pitch: [-0.028, 0.028], radius: [0.50, 0.66], nodes: 10, speed: 1.05, obst: 1.1, rings: 1.0, risk: 0.95, bank: 0.7, tunnel: true },
-  { id: 'cloudTunnel', name: 'Cloud Bank Run',      w: 6,  turn: [0.229, 0.59], pitch: [-0.04, 0.048], radius: [0.72, 0.98], nodes: 11, speed: 1.0,  obst: 0.7, rings: 1.2, risk: 0.7,  bank: 0.9, cloudDense: true },
-  { id: 'cityRun',     name: 'City Weave',          w: 7,  turn: [0.459, 0.983],  pitch: [-0.032, 0.032], radius: [0.58, 0.80], nodes: 12, speed: 0.92, obst: 1.4, rings: 0.9, risk: 1.0,  bank: 1.0, lowAlt: true, urban: true },
-  { id: 'towerWeave',  name: 'Tower Weave',         w: 6,  turn: [0.786, 1.376],  pitch: [-0.048, 0.063], radius: [0.60, 0.82], nodes: 13, speed: 0.86, obst: 1.5, rings: 1.0, risk: 1.10, bank: 1.2, urban: true, snake: 2 },
-  { id: 'bridgeSpan',  name: 'Long Span',           w: 6,  turn: [0.033, 0.197],pitch: [-0.024, 0.024], radius: [0.82, 1.02], nodes: 9,  speed: 1.10, obst: 1.2, rings: 1.1, risk: 0.7,  bank: 0.2, structure: 'bridge' },
-  { id: 'gateArray',   name: 'Boost Gate Array',    w: 7,  turn: [0.131, 0.393],  pitch: [-0.04, 0.048], radius: [0.88, 1.12], nodes: 10, speed: 1.0,  obst: 0.6, rings: 2.2, risk: 0.55, bank: 0.6, gates: true },
-  { id: 'islandField', name: 'Floating Islands',    w: 6,  turn: [0.393, 0.917],  pitch: [-0.055, 0.063], radius: [0.75, 1.0],  nodes: 12, speed: 0.95, obst: 1.35,rings: 1.1, risk: 0.9,  bank: 1.0, islands: true },
-  { id: 'stormCell',   name: 'Storm Cell',          w: 4,  turn: [0.459, 0.983],  pitch: [-0.063, 0.071], radius: [0.70, 0.95], nodes: 12, speed: 0.9,  obst: 1.0, rings: 1.0, risk: 1.15, bank: 1.1, storm: true },
-  { id: 'lowPass',     name: 'Low Deck Run',        w: 5,  turn: [0.295, 0.721], pitch: [-0.055, 0.032], radius: [0.62, 0.85], nodes: 11, speed: 1.05, obst: 1.25,rings: 1.0, risk: 1.1,  bank: 1.0, lowAlt: true, forceLow: true },
-  { id: 'highSpeed',   name: 'High Deck Sprint',    w: 6,  turn: [0.0, 0.118],   pitch: [0.008, 0.063],  radius: [1.25, 1.65], nodes: 10, speed: 1.38, obst: 0.4, rings: 1.4, risk: 0.32, bank: 0.15, forceHigh: true },
-  { id: 'splitRoute',  name: 'Deck Split',          w: 6,  turn: [0.197, 0.59],  pitch: [-0.04, 0.048], radius: [1.10, 1.45], nodes: 10, speed: 1.0,  obst: 0.9, rings: 1.2, risk: 0.7,  bank: 0.7, split: true },
-  { id: 'shortcut',    name: 'High-Risk Shortcut',  w: 3,  turn: [0.59, 1.179],  pitch: [-0.079, 0.055], radius: [0.44, 0.60], nodes: 9,  speed: 1.1,  obst: 1.6, rings: 1.3, risk: 1.4,  bank: 1.3, shortcut: true },
-  { id: 'debrisField', name: 'Debris Field',        w: 4,  turn: [0.262, 0.655],  pitch: [-0.048, 0.048], radius: [0.80, 1.05], nodes: 11, speed: 0.95, obst: 1.8, rings: 0.8, risk: 1.25, bank: 0.8 },
+  { id: 'straight',    name: 'Sky Straight',        w: 8,  turn: [0.0, 0.092],   pitch: [-0.02, 0.02], radius: [1.05, 1.30], nodes: 9,  speed: 1.15, rings: 1.2, risk: 0.35, bank: 0.1 },
+  { id: 'highway',     name: 'Elevated Highway',    w: 7,  turn: [0.0, 0.144],   pitch: [-0.016, 0.016], radius: [1.45, 1.80], nodes: 11, speed: 1.22, rings: 1.5, risk: 0.22, bank: 0.2 },
+  { id: 'sweeper',     name: 'Banked Sweeper',      w: 11, turn: [0.36, 0.688],pitch: [-0.028, 0.028], radius: [1.0, 1.25],  nodes: 12, speed: 1.02, rings: 1.1, risk: 0.5,  bank: 1.0 },
+  { id: 'hairpin',     name: 'Sky Hairpin',         w: 8,  turn: [1.245, 1.802], pitch: [-0.032, 0.024], radius: [0.72, 0.92], nodes: 13, speed: 0.68, rings: 0.9, risk: 0.95, bank: 1.3 },
+  { id: 'chicane',     name: 'Chicane',             w: 9,  turn: [0.524, 0.885], pitch: [-0.028, 0.028], radius: [0.78, 0.98], nodes: 10, speed: 0.84, rings: 0.9, risk: 0.75, bank: 0.8, snake: 1 },
+  { id: 'esses',       name: 'Sky Esses',           w: 8,  turn: [0.721, 1.245],  pitch: [-0.036, 0.036], radius: [0.80, 1.02], nodes: 14, speed: 0.86, rings: 1.0, risk: 0.85, bank: 1.1, snake: 2 },
+  { id: 'canyonRun',   name: 'Canyon Run',          w: 7,  turn: [0.393, 0.852],  pitch: [-0.04, 0.012], radius: [0.55, 0.72], nodes: 11, speed: 0.90, rings: 0.8, risk: 1.0,  bank: 0.9, lowAlt: true },
+  { id: 'climb',       name: 'Lift Hill',           w: 7,  turn: [0.0, 0.223],   pitch: [0.172, 0.298],  radius: [0.92, 1.15], nodes: 9,  speed: 0.86, rings: 1.3, risk: 0.5,  bank: 0.2, lift: true },
+  { id: 'drop',        name: 'Vertical Drop',       w: 8,  turn: [0.0, 0.197],   pitch: [-0.413, -0.241],radius: [0.92, 1.15], nodes: 8,  speed: 1.40, rings: 1.3, risk: 0.8,  bank: 0.2, drop: true },
+  { id: 'camelback',   name: 'Camelback',           w: 7,  turn: [0.066, 0.262], pitch: [-0.119, 0.119], radius: [1.0, 1.25],  nodes: 12, speed: 1.10, rings: 1.4, risk: 0.6,  bank: 0.3, humps: 3 },
+  { id: 'spiral',      name: 'Helix',               w: 7,  turn: [1.704, 2.555],  pitch: [-0.063, 0.087],  radius: [0.72, 0.92], nodes: 16, speed: 0.80, rings: 1.4, risk: 0.9,  bank: 1.5, roll: 0.25 },
+  { id: 'corkscrew',   name: 'Corkscrew',           w: 6,  turn: [0.786, 1.376],  pitch: [-0.071, 0.103], radius: [0.68, 0.88], nodes: 15, speed: 0.86, rings: 1.6, risk: 1.0,  bank: 1.2, roll: 1.0 },
+  { id: 'barrelRoll',  name: 'Barrel Roll',         w: 5,  turn: [0.197, 0.59],  pitch: [-0.04, 0.055], radius: [0.72, 0.92], nodes: 13, speed: 1.0,  rings: 1.5, risk: 0.95, bank: 0.6, roll: 1.0, invert: true },
+  { id: 'loop',        name: 'Vertical Loop',       w: 4,  turn: [0.033, 0.197],pitch: [-0.048, 0.055], radius: [0.78, 0.96], nodes: 14, speed: 1.05,rings: 1.8, risk: 1.05, bank: 0.4, roll: 2.0, invert: true },
+  { id: 'tunnel',      name: 'Sky Tunnel',          w: 6,  turn: [0.164, 0.459], pitch: [-0.028, 0.028], radius: [0.50, 0.66], nodes: 10, speed: 1.05, rings: 1.0, risk: 0.95, bank: 0.7, tunnel: true },
+  { id: 'cloudTunnel', name: 'Cloud Bank Run',      w: 6,  turn: [0.229, 0.59], pitch: [-0.04, 0.048], radius: [0.72, 0.98], nodes: 11, speed: 1.0,  rings: 1.2, risk: 0.7,  bank: 0.9, cloudDense: true },
+  { id: 'cityRun',     name: 'City Weave',          w: 7,  turn: [0.459, 0.983],  pitch: [-0.032, 0.032], radius: [0.58, 0.80], nodes: 12, speed: 0.92, rings: 0.9, risk: 1.0,  bank: 1.0, lowAlt: true, urban: true },
+  { id: 'towerWeave',  name: 'Tower Weave',         w: 6,  turn: [0.786, 1.376],  pitch: [-0.048, 0.063], radius: [0.60, 0.82], nodes: 13, speed: 0.86, rings: 1.0, risk: 1.10, bank: 1.2, urban: true, snake: 2 },
+  { id: 'bridgeSpan',  name: 'Long Span',           w: 6,  turn: [0.033, 0.197],pitch: [-0.024, 0.024], radius: [0.82, 1.02], nodes: 9,  speed: 1.10, rings: 1.1, risk: 0.7,  bank: 0.2, structure: 'bridge' },
+  { id: 'gateArray',   name: 'Boost Gate Array',    w: 7,  turn: [0.131, 0.393],  pitch: [-0.04, 0.048], radius: [0.88, 1.12], nodes: 10, speed: 1.0,  rings: 2.2, risk: 0.55, bank: 0.6, gates: true },
+  { id: 'islandField', name: 'Floating Islands',    w: 6,  turn: [0.393, 0.917],  pitch: [-0.055, 0.063], radius: [0.75, 1.0],  nodes: 12, speed: 0.95,rings: 1.1, risk: 0.9,  bank: 1.0, islands: true },
+  { id: 'stormCell',   name: 'Storm Cell',          w: 4,  turn: [0.459, 0.983],  pitch: [-0.063, 0.071], radius: [0.70, 0.95], nodes: 12, speed: 0.9,  rings: 1.0, risk: 1.15, bank: 1.1, storm: true },
+  { id: 'lowPass',     name: 'Low Deck Run',        w: 5,  turn: [0.295, 0.721], pitch: [-0.055, 0.032], radius: [0.62, 0.85], nodes: 11, speed: 1.05,rings: 1.0, risk: 1.1,  bank: 1.0, lowAlt: true, forceLow: true },
+  { id: 'highSpeed',   name: 'High Deck Sprint',    w: 6,  turn: [0.0, 0.118],   pitch: [0.008, 0.063],  radius: [1.25, 1.65], nodes: 10, speed: 1.38, rings: 1.4, risk: 0.32, bank: 0.15, forceHigh: true },
+  { id: 'splitRoute',  name: 'Deck Split',          w: 6,  turn: [0.197, 0.59],  pitch: [-0.04, 0.048], radius: [1.10, 1.45], nodes: 10, speed: 1.0,  rings: 1.2, risk: 0.7,  bank: 0.7, split: true },
+  { id: 'shortcut',    name: 'High-Risk Shortcut',  w: 3,  turn: [0.59, 1.179],  pitch: [-0.079, 0.055], radius: [0.44, 0.60], nodes: 9,  speed: 1.1,  rings: 1.3, risk: 1.4,  bank: 1.3, shortcut: true },
+  { id: 'debrisField', name: 'Debris Field',        w: 4,  turn: [0.262, 0.655],  pitch: [-0.048, 0.048], radius: [0.80, 1.05], nodes: 11, speed: 0.95, rings: 0.8, risk: 1.25, bank: 0.8 },
 ];
 export const SEGMENTS_BY_ID = Object.fromEntries(SEGMENTS.map((s) => [s.id, s]));
 
@@ -1073,7 +1087,7 @@ export const POWERS = [
   },
   {
     id: 'phase', slot: 5, name: 'PHASE SHIFT', short: 'PHS', icon: 'phase',
-    desc: 'Desynchronises the chassis so it passes cleanly through soft obstacles, debris and energy barriers.',
+    desc: 'Desynchronises the chassis so it passes cleanly through traffic and debris instead of hitting it.',
     cooldown: 45, duration: 5.0, color: 0xb478ff,
   },
 ];
@@ -1082,7 +1096,7 @@ export const POWERS_BY_ID = Object.fromEntries(POWERS.map((p) => [p.id, p]));
 /* ===========================================================================
  * DIFFICULTY
  * ------------------------------------------------------------------------
- * Difficulty changes *behaviour*, not just rival top speed: obstacle density,
+ * Difficulty changes *behaviour*, not just rival top speed: traffic density,
  * road complexity, recovery windows, weather severity and traffic all move.
  * HARD is the shipping default.
  *
@@ -1096,7 +1110,7 @@ export const DIFFICULTIES = {
   normal: {
     name: 'NORMAL', order: 0, desc: 'Forgiving lines, patient rivals, generous recovery.',
     aiSkill: 0.52, aiAggression: 0.30, aiSpeed: 0.86, aiMistake: 0.22, aiPowerUse: 0.3, aiRubberband: 0.5,
-    obstacleDensity: 0.55, trafficDensity: 0.5, routeComplexity: 0.4, weatherSeverity: 0.5,
+    trafficDensity: 0.5, routeComplexity: 0.4, weatherSeverity: 0.5,
     turbulence: 0.5, damageScale: 0.6, recoveryWindow: 2.2, rewardMult: 1.0, aiCount: 5, timeBonus: 1.35,
     pack: 16, gripBonus: 1.10,
     steerAssist: 1.00,
@@ -1104,7 +1118,7 @@ export const DIFFICULTIES = {
   hard: {
     name: 'HARD', order: 1, desc: 'Rivals defend position and the road stops being polite.',
     aiSkill: 0.66, aiAggression: 0.48, aiSpeed: 0.93, aiMistake: 0.14, aiPowerUse: 0.5, aiRubberband: 0.42,
-    obstacleDensity: 0.78, trafficDensity: 0.72, routeComplexity: 0.62, weatherSeverity: 0.72,
+    trafficDensity: 0.72, routeComplexity: 0.62, weatherSeverity: 0.72,
     turbulence: 0.72, damageScale: 0.8, recoveryWindow: 1.8, rewardMult: 1.35, aiCount: 6, timeBonus: 1.18,
     pack: 30, gripBonus: 1.0,
     steerAssist: 0.86,
@@ -1112,7 +1126,7 @@ export const DIFFICULTIES = {
   elite: {
     name: 'ELITE', order: 2, desc: 'The championship standard. Intelligent rivals, dense road, real consequences.',
     aiSkill: 0.79, aiAggression: 0.62, aiSpeed: 1.0, aiMistake: 0.08, aiPowerUse: 0.7, aiRubberband: 0.34,
-    obstacleDensity: 1.0, trafficDensity: 0.95, routeComplexity: 0.82, weatherSeverity: 0.9,
+    trafficDensity: 0.95, routeComplexity: 0.82, weatherSeverity: 0.9,
     turbulence: 0.9, damageScale: 1.0, recoveryWindow: 1.5, rewardMult: 1.75, aiCount: 7, timeBonus: 1.0,
     pack: 46, gripBonus: 0.96,
     steerAssist: 0.70,
@@ -1120,7 +1134,7 @@ export const DIFFICULTIES = {
   master: {
     name: 'MASTER', order: 3, desc: 'Rivals read your line and close the door before you commit to it.',
     aiSkill: 0.89, aiAggression: 0.76, aiSpeed: 1.06, aiMistake: 0.04, aiPowerUse: 0.85, aiRubberband: 0.24,
-    obstacleDensity: 1.25, trafficDensity: 1.15, routeComplexity: 0.94, weatherSeverity: 1.05,
+    trafficDensity: 1.15, routeComplexity: 0.94, weatherSeverity: 1.05,
     turbulence: 1.05, damageScale: 1.25, recoveryWindow: 1.2, rewardMult: 2.3, aiCount: 7, timeBonus: 0.9,
     pack: 64, gripBonus: 0.92,
     steerAssist: 0.60,
@@ -1128,7 +1142,7 @@ export const DIFFICULTIES = {
   legendary: {
     name: 'LEGENDARY', order: 4, desc: 'No mistakes, no mercy, no clean deck. Very few drivers finish.',
     aiSkill: 0.97, aiAggression: 0.92, aiSpeed: 1.12, aiMistake: 0.015, aiPowerUse: 1.0, aiRubberband: 0.16,
-    obstacleDensity: 1.55, trafficDensity: 1.35, routeComplexity: 1.0, weatherSeverity: 1.2,
+    trafficDensity: 1.35, routeComplexity: 1.0, weatherSeverity: 1.2,
     turbulence: 1.2, damageScale: 1.5, recoveryWindow: 0.95, rewardMult: 3.2, aiCount: 7, timeBonus: 0.82,
     pack: 84, gripBonus: 0.88,
     steerAssist: 0.52,
@@ -1167,9 +1181,39 @@ export function packSize(diff, pressure = 1) {
  * pursuit, a top-speed run and a free roam.
  * ======================================================================== */
 
+/* ===========================================================================
+ * WIN GOALS
+ * ------------------------------------------------------------------------
+ * Every mode states what winning IS, as a list of measurable targets, and the
+ * HUD ticks them off live. A mode without one of these is a mode you play
+ * until you die and then find out how you did — which is fine for a score
+ * attack and useless for everything else.
+ *
+ * Each goal is:
+ *   metric   a key the game can read a live number from (see Game._goalValue)
+ *   target   the number that satisfies it
+ *   cmp      'gte' (reach it) or 'lte' (stay under it) — default 'gte'
+ *   label    what the player is being asked to do, in the imperative
+ *   unit     how to format the pair: 'km' | 'n' | 'kmh' | 's' | 'pos' | 'x'
+ *   win      true if clearing this one clears the RUN; goals without it are
+ *            targets worth hitting on the way
+ *
+ * The numbers are the mode's own difficulty curve and are deliberately
+ * reachable: a goal nobody clears is a decoration, not a target.
+ * ======================================================================== */
+const G = (metric, target, label, unit = 'n', opts = {}) =>
+  ({ metric, target, label, unit, cmp: opts.cmp || 'gte', win: !!opts.win });
+
 export const MODES = {
   endless: {
     id: 'endless', name: 'ENDLESS SKY RUN', tag: 'DEFAULT',
+    goals: [
+      G('distance', 8000, 'Cover 8 km without falling', 'km'),
+      G('checkpoints', 12, 'Clear 12 checkpoints', 'n'),
+      G('rings', 20, 'Drive through 20 boost gates', 'n'),
+      G('maxCombo', 5, 'Hold a x5 multiplier', 'x'),
+      G('distance', 25000, 'REACH 25 KM — the run is cleared', 'km', { win: true }),
+    ],
     desc: 'An infinite procedurally generated rollercoaster road that escalates for as long as you stay on it. New corners, new drops, new inversions and a new landscape underneath, every single launch. Distance and score are everything.',
     hasLaps: false, hasRivals: true, hasTimer: false, escalates: true, failOnDamage: true, primary: 'distance',
     objectives: [
@@ -1188,6 +1232,11 @@ export const MODES = {
   },
   story: {
     id: 'story', name: 'STORY MODE', tag: 'NEW',
+    goals: [
+      G('phase', 5, 'Clear all five chapter phases', 'n', { win: true }),
+      G('kills', 18, 'Wreck 18 hostiles', 'n'),
+      G('damageTaken', 60, 'Take under 60 damage', 'n', { cmp: 'lte' }),
+    ],
     desc: 'Fifteen chapters in three acts, driven in order. Each one is a full sortie — a transit, a first contact, a skill phase and a hold — of about half an hour, over a venue and a weather system chosen for the chapter rather than drawn at random. Objectives are briefed before you launch and advance one phase at a time on the HUD.',
     hasLaps: false, hasRivals: false, hasTimer: false, escalates: true, failOnDamage: true,
     combat: true, noRings: false, story: true, primary: 'kills',
@@ -1207,16 +1256,57 @@ export const MODES = {
   },
   quick: {
     id: 'quick', name: 'QUICK RACE', tag: null,
+    goals: [
+      G('laps', 2, 'Complete both laps', 'n'),
+      G('position', 3, 'Finish on the podium', 'pos', { cmp: 'lte' }),
+      G('position', 1, 'WIN THE RACE', 'pos', { cmp: 'lte', win: true }),
+      G('collisions', 3, 'Finish with under 3 contacts', 'n', { cmp: 'lte' }),
+    ],
+    objectives: [
+      'Two laps of a road nobody — including the rivals — has driven before',
+      'The grid learns the corners at the same rate you do',
+      'Slipstream down the straights; the pack runs close',
+      'A clean race beats a fast one you have to recover from',
+    ],
+    gameOver: [
+      'Chassis destroyed',
+      'Going over a rail — the chassis breaks up on the way down',
+      'Engine overheat — 15 seconds above 425 km/h',
+      'Running into traffic — what matters is the closing speed, not yours',
+    ],
     desc: 'One standalone race against a full grid over a freshly generated road. Two laps of a circuit nobody has ever driven before, including the rivals. Finish as high up the order as you can.',
     hasLaps: true, laps: 2, hasRivals: true, hasTimer: false, escalates: false, failOnDamage: true, primary: 'position',
   },
   championship: {
     id: 'championship', name: 'CHAMPIONSHIP', tag: null,
+    goals: [
+      G('laps', 2, 'Complete both laps', 'n'),
+      G('position', 3, 'Meet the round target — top 3', 'pos', { cmp: 'lte', win: true }),
+      G('position', 1, 'Take the round win', 'pos', { cmp: 'lte' }),
+      G('overtakes', 4, 'Make 4 overtakes', 'n'),
+    ],
+    objectives: [
+      'Nine rounds, each with its own venue, weather and grid',
+      'Meet the round target to unlock the next one',
+      'Points carry; a bad round is recoverable, a retirement is not',
+      'The venue changes every round — so does what the road does to you',
+    ],
+    gameOver: [
+      'Chassis destroyed — the round is lost, not the championship',
+      'Going over a rail — the chassis breaks up on the way down',
+      'Engine overheat — 15 seconds above 425 km/h',
+      'Finishing outside the round target',
+    ],
     desc: 'Nine rounds across the whole circuit, each with its own venue, weather, grid and target finish. Beat the round to unlock the next.',
     hasLaps: true, laps: 2, hasRivals: true, hasTimer: false, escalates: false, failOnDamage: true, primary: 'position',
   },
   elimination: {
     id: 'elimination', name: 'ELIMINATION', tag: 'NEW',
+    goals: [
+      G('survivedKnockouts', 3, 'Survive 3 knockouts', 'n'),
+      G('position', 3, 'Hold a top-3 place', 'pos', { cmp: 'lte' }),
+      G('rivalsLeft', 0, 'OUTLAST THE WHOLE GRID', 'n', { cmp: 'lte', win: true }),
+    ],
     desc: 'Every thirty seconds the car at the back of the field is out. Then the clock resets and it happens again. There is no finish line — there is only not being last when the horn goes.',
     hasLaps: false, hasRivals: true, hasTimer: true, startTime: 30, escalates: true, failOnDamage: true,
     elimination: true, eliminationInterval: 30, primary: 'position',
@@ -1234,6 +1324,13 @@ export const MODES = {
   },
   stunt: {
     id: 'stunt', name: 'STUNT RUN', tag: 'NEW',
+    goals: [
+      G('stunts', 15, 'Land 15 stunts', 'n'),
+      G('airTime', 20, 'Bank 20 seconds of air', 's'),
+      G('drifts', 8, 'Hold 8 drifts', 'n'),
+      G('maxCombo', 8, 'Reach a x8 multiplier', 'x'),
+      G('score', 150000, 'SCORE 150 000', 'n', { win: true }),
+    ],
     desc: 'No rivals and no finish line — just the road and a scoreboard. Inversions, corkscrews, air time, held drifts and passes close enough to take paint all feed one multiplier, and touching anything at all resets it.',
     hasLaps: false, hasRivals: false, hasTimer: false, escalates: true, failOnDamage: true,
     stunt: true, primary: 'stunts',
@@ -1252,16 +1349,56 @@ export const MODES = {
   },
   survival: {
     id: 'survival', name: 'SURVIVAL', tag: null,
-    desc: 'The road closes in around you. Deck width, obstacle density, traffic, weather and rival pressure climb until the car gives out.',
+    goals: [
+      G('time', 120, 'Survive two minutes', 's'),
+      G('time', 300, 'Survive five minutes', 's'),
+      G('distance', 15000, 'Cover 15 km while it closes in', 'km'),
+      G('time', 600, 'SURVIVE TEN MINUTES', 's', { win: true }),
+    ],
+    objectives: [
+      'Stay alive — that is the entire scoreboard',
+      'The deck narrows, the weather worsens and the rivals get braver',
+      'Nothing you clear makes the next minute easier',
+      'Every minute survived is worth more than the one before it',
+    ],
+    gameOver: [
+      'Chassis destroyed',
+      'Going over a rail — the chassis breaks up on the way down',
+      'Engine overheat — 15 seconds above 425 km/h',
+      'Running into traffic — what matters is the closing speed, not yours',
+    ],
+    desc: 'The road closes in around you. Deck width, traffic, weather and rival pressure climb until the car gives out.',
     hasLaps: false, hasRivals: true, hasTimer: false, escalates: true, aggressive: true, failOnDamage: true, primary: 'time',
   },
   timeattack: {
     id: 'timeattack', name: 'TIME ATTACK', tag: null,
+    goals: [
+      G('checkpoints', 15, 'Bank 15 checkpoints', 'n'),
+      G('perfectCheckpoints', 8, 'Take 8 gates dead centre', 'n'),
+      G('checkpoints', 40, 'REACH 40 CHECKPOINTS', 'n', { win: true }),
+    ],
+    objectives: [
+      'Every checkpoint buys seconds; the clock never stops',
+      'Dead centre through a gate is worth more time than clipping it',
+      'A missed gate costs the time it would have paid',
+      'The road escalates while the clock keeps counting',
+    ],
+    gameOver: [
+      'The clock reaching zero',
+      'Chassis destroyed, or a fall from the road',
+      'Engine overheat — 15 seconds above 425 km/h',
+    ],
     desc: 'A countdown you extend by hitting checkpoints. Every gate buys seconds, every mistake costs them.',
     hasLaps: false, hasRivals: false, hasTimer: true, startTime: 45, escalates: true, failOnDamage: true, primary: 'checkpoints',
   },
   pursuit: {
     id: 'pursuit', name: 'ENDLESS PURSUIT', tag: null,
+    goals: [
+      G('kills', 10, 'Wreck 10 hostiles', 'n'),
+      G('cleanKills', 5, 'Take 5 without being hit back', 'n'),
+      G('time', 240, 'Hold the road for four minutes', 's'),
+      G('kills', 40, 'WRECK 40 HOSTILES', 'n', { win: true }),
+    ],
     desc: 'Open road and a hostile pack. Bolt cannons, rail slugs, seeker rockets, cluster charges and heavy rockets, with unlimited ammunition. Enemy waves get faster, sharper and better organised the longer you last.',
     hasLaps: false, hasRivals: false, hasTimer: false, escalates: true, failOnDamage: true,
     combat: true, noRings: true, primary: 'kills',
@@ -1282,6 +1419,13 @@ export const MODES = {
   },
   topspeed: {
     id: 'topspeed', name: 'TOP SPEED RUN', tag: null,
+    goals: [
+      G('topSpeedKmh', 425, 'Touch 425 km/h', 'kmh'),
+      G('speedTime', 60, 'Hold 300+ km/h for a minute', 's'),
+      G('rolls', 2, 'Complete 2 inversions', 'n'),
+      G('loops', 1, 'Complete a loop', 'n'),
+      G('position', 1, 'RUN DOWN THE PACK', 'pos', { cmp: 'lte', win: true }),
+    ],
     desc: 'A hostile top-speed run. The same full weapon set as Pursuit, but the pack is the enemy — it starts ahead of you and holds 445 km/h. Dry you lose ground, on nitrous you hold station, and only nitrous and Turbo together will take you past them.',
     hasLaps: false, hasRivals: true, hasTimer: false, escalates: true, failOnDamage: true,
     combat: true, speedFocus: true, primary: 'distance',
@@ -1303,6 +1447,22 @@ export const MODES = {
   },
   free: {
     id: 'free', name: 'FREE ROAM', tag: null,
+    goals: [
+      G('distance', 5000, 'Explore 5 km of road', 'km'),
+      G('topSpeedKmh', 400, 'See 400 km/h', 'kmh'),
+      G('rolls', 1, 'Survive an inversion', 'n'),
+      G('jumps', 5, 'Land 5 jumps', 'n'),
+    ],
+    objectives: [
+      'No timer, no rivals, no failure state — the road and the car',
+      'Learn what an inversion feels like at four hundred',
+      'Find the ramps; they are the best part of any venue',
+      'Nothing here is scored, and nothing here can end the run',
+    ],
+    gameOver: [
+      'Nothing. Free Roam has no failure state — the chassis repairs, the',
+      'engine will not cook, and going over a rail puts you back on the deck.',
+    ],
     desc: 'No timer, no rivals, no failure state. Explore the generated venue, learn a car, learn what an inversion feels like at four hundred.',
     hasLaps: false, hasRivals: false, hasTimer: false, escalates: false, failOnDamage: false, primary: 'distance',
   },

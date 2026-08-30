@@ -232,7 +232,7 @@ export class Game {
      *
      * A stored string is an explicit choice by the player and always wins. Only
      * when nothing has ever been chosen (null) does the device policy apply:
-     * Extreme on a landscape phone, Medium on a desktop, Low in portrait. That
+     * Extreme on a phone in either orientation, High on a desktop. That
      * policy deliberately overrides `device.suggestedPreset`, which scores
      * conservatively from core count and memory and can never return Extreme —
      * a modern phone in landscape is the case it under-reads most. The scored
@@ -307,6 +307,70 @@ export class Game {
 
     this._wireUI();
     this._wireWindow();
+  }
+
+  /* =====================================================================
+   * WIN GOALS
+   * ------------------------------------------------------------------
+   * A mode's `goals` say what winning is, in numbers. These two methods are
+   * the only place that maps a goal's `metric` onto a live value, so adding
+   * a goal to a mode is a data change and nothing else.
+   * ================================================================== */
+
+  /** Live value for a goal metric, or null if this run cannot produce one. */
+  _goalValue(metric) {
+    const m = this.metrics;
+    switch (metric) {
+      case 'score':        return this.score * this.scoreMultiplier;
+      case 'laps':         return this.lapCount;
+      case 'phase':        return this.objectiveIndex;
+      case 'rivalsLeft':   return this.director ? this.director.racers.filter((r) => r.alive).length : 0;
+      case 'survivedKnockouts': return this._knockouts || 0;
+      /* Position is a rank: 1 is best, so a `lte` goal on it reads "finish no
+       * worse than". Falls back to 1 in modes with no grid, where any
+       * position goal is trivially met and simply does not appear. */
+      case 'position':     return this.director?.playerPosition ?? 1;
+      default:             return m[metric] ?? 0;
+    }
+  }
+
+  /**
+   * The mode's goals, resolved against this frame's numbers.
+   *
+   * Returned every frame for the HUD checklist. `done` latches: a goal you
+   * met and then fell back below — a podium place you lost, a combo that
+   * broke — stays ticked, because the checklist is a record of what you have
+   * achieved this run, not a live readout of what is true right now. The one
+   * exception is the goal that ends the run, which is checked against the
+   * live value at the moment it matters and needs no latch.
+   */
+  goalState() {
+    const goals = this.runConfig?.mode?.goals;
+    if (!goals || !goals.length) return null;
+    const seen = this._goalsDone || (this._goalsDone = new Set());
+    const out = [];
+    for (let i = 0; i < goals.length; i++) {
+      const g = goals[i];
+      const value = this._goalValue(g.metric);
+      const met = g.cmp === 'lte' ? value <= g.target : value >= g.target;
+      /* An `lte` goal — "stay under three contacts", "finish on the podium" —
+       * is not achieved until the run ends, so it cannot latch on the way
+       * through. It shows as met while it is true and unticks if it stops
+       * being true, which is exactly the pressure it is there to create. */
+      if (met && g.cmp !== 'lte') seen.add(i);
+      out.push({
+        label: g.label,
+        unit: g.unit,
+        target: g.target,
+        value,
+        win: !!g.win,
+        done: g.cmp === 'lte' ? met : seen.has(i),
+        progress: g.cmp === 'lte'
+          ? (met ? 1 : 0)
+          : clamp01(g.target > 0 ? value / g.target : 0),
+      });
+    }
+    return out;
   }
 
   _blankMetrics() {
@@ -547,6 +611,8 @@ export class Game {
     this.render.guide.setEnabled(false);
     this.ui.showScreen('menu');
     this.ui.refreshLoadout();
+    // The MENU frames the car from behind whatever the driving default is —
+    // a bonnet cam of a stationary car in a garage shows a bonnet.
     this.render.rig.setMode('chase');
     if (this.combat) { this.combat.dispose(); this.combat = null; }
     this.ui.clearCombatHud();
@@ -790,6 +856,11 @@ export class Game {
     this.storyPhase = 0;
     this.storyDone = false;
     this.score = 0;
+    /* Goals start unticked and knockouts uncounted on every fresh run — the
+     * checklist is a record of THIS run, and a tick carried over from the last
+     * one is worse than no checklist at all. */
+    this._goalsDone = new Set();
+    this._knockouts = 0;
     this.combo = 1;
     this.comboSteps = 0;
     this.comboTimer = 0;
@@ -833,7 +904,10 @@ export class Game {
 
     this.player.settings = this.save.data.settings;
     this.player.powers.cooldownScale = this.player.ability === 'tuning' ? 0.85 : 1;
-    this.render.rig.setMode('chase');
+    /* The game's default view, whatever CAM_MODES says that is — hard-coding
+     * 'chase' here is what quietly overrode the default and left the camera
+     * setting looking like it did nothing. */
+    this.render.rig.setDefaultMode();
     this.render.rig.reducedMotion = !!this.save.data.settings.reducedMotion;
     this.render.rig.setUserZoom(this.save.data.settings.cameraZoom ?? 1);
     this.ui.setZoom(this.render.rig.zoomPercent, CAM_ZOOM_MIN * 100, CAM_ZOOM_MAX * 100);
@@ -1456,9 +1530,19 @@ export class Game {
      * second and left the picture shaking as hard as it possibly could from
      * 400 km/h upwards. holdShake asserts a level instead, so what you see is
      * this number and no more. */
+    /* NITROUS ALL BUT SWITCHES THE SHAKE OFF — down to 5% of it.
+     *
+     * Nitrous is the one moment in a run where the picture most needs to stay
+     * readable: the car is gaining speed fastest, the corner is arriving
+     * soonest, and the driver is committed. Shaking the camera then does not
+     * add to the sensation, it takes the road away at the exact moment the
+     * road is the only thing that matters. The shove is carried by the lens
+     * and the blur instead — the FOV opens, the dolly rushes in, the smear
+     * deepens — and none of those cost you sight of where you are going. */
     const buffet = player.shakeIntensity;
     if (buffet > 0) {
-      this.render.rig.holdShake(SPEED.shakeAmount * buffet * buffet,
+      const nitrousCalm = lerp(1, 0.05, clamp01(player.boostBlend));
+      this.render.rig.holdShake(SPEED.shakeAmount * buffet * buffet * nitrousCalm,
         26 + player.speedExtreme * 22);
     }
   }
@@ -1936,6 +2020,7 @@ export class Game {
     worst.knockedOut = true;
     worst.destroy();
     this._eliminated++;
+    this._knockouts = (this._knockouts || 0) + 1;
     this.audio.play('alert', { volume: 0.9 });
     this.ui.banner('ELIMINATED', `${worst.name} · ${racers.length - 1} LEFT`);
     this.ui.notify('KNOCKOUT', 'gold', worst.name);
@@ -2427,6 +2512,9 @@ export class Game {
       heat: this._heat01 || 0,
       redline: p.kmh > SPEED.redline,
       modeName: cfg.mode.name,
+      /* The mode's win goals, resolved this frame. Null in a mode that has
+       * none, and the HUD hides the panel entirely when it is null. */
+      goals: this.goalState(),
       objective: objView,
       powers: p.powers.slots.map((s) => ({
         cooldown: s.cooldown, active: s.active,

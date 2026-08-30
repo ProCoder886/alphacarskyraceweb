@@ -243,6 +243,10 @@ export class VehicleModel {
     this.roll = 0;
     this.wheelSpin = 0;
     this.lockUp = 0;
+    /* Steering-rack position, −1..1. A physical rack has mass and cannot snap
+     * to lock; this is where the driver's input is smoothed, which is where a
+     * real car smooths it. See the steering block in update(). */
+    this.rack = 0;
     this.understeer = 0;
     this.oversteer = 0;
     this._axLag = 0;
@@ -354,10 +358,42 @@ export class VehicleModel {
     this.rideHeight = this.spec.powertrain.suspensionRest
       - (cf + cr) * 0.5 + this.wheels[0].radius;
 
-    /* ---- steering ------------------------------------------------------- */
-    const steerAngle = c.steer * c.steerMax;
-    for (const w of this.wheels) {
-      w.steer = w.steered ? damp(w.steer, steerAngle, 14, dt) : 0;
+    /* ---- steering, with ACKERMANN ----------------------------------------
+     * The two front wheels do NOT point the same way. They are tracing circles
+     * about a common centre, and the inner wheel's circle is smaller by half
+     * the track — so it has to turn further. Steer them in parallel and the
+     * inner tyre spends the whole corner scrubbing sideways, which is both
+     * slower and, on a model this close to the camera, visibly wrong: the two
+     * wheels sit at the same angle like a shopping trolley.
+     *
+     * The geometry is exact. For a turn radius R measured at the centre line,
+     * the inner wheel runs at R − t/2 and the outer at R + t/2, and each wheel
+     * angle is atan(L / R∓). R comes straight back out of the steer angle the
+     * driver asked for: R = L / tan(δ).
+     *
+     * The rack also has a RATE LIMIT. A steering wheel is a physical object
+     * with mass on the end of it; it cannot go from centre to full lock in one
+     * frame, and at speed a driver would not ask it to. This is most of what
+     * makes the car feel planted rather than twitchy — the input is smoothed
+     * where a real car smooths it, at the rack, rather than by damping the
+     * result afterwards. */
+    const rackRate = lerp(5.2, 1.9, clamp01(c.speed / 90));
+    this.rack = damp(this.rack, clamp(c.steer, -1, 1), rackRate, dt);
+    const steerAngle = this.rack * c.steerMax;
+    const halfTrack = Math.max(0.1, this.track * 0.5);
+    if (Math.abs(steerAngle) > 1e-4) {
+      const R = this.wheelbase / Math.tan(Math.abs(steerAngle));
+      const sign = Math.sign(steerAngle);
+      // Turning right (+): the RIGHT wheel is the inner one.
+      const inner = Math.atan(this.wheelbase / Math.max(0.35, R - halfTrack)) * sign;
+      const outer = Math.atan(this.wheelbase / (R + halfTrack)) * sign;
+      for (const w of this.wheels) {
+        if (!w.steered) { w.steer = 0; continue; }
+        const isInner = (w.x > 0) === (sign > 0);
+        w.steer = isInner ? inner : outer;
+      }
+    } else {
+      for (const w of this.wheels) w.steer = 0;
     }
 
     /* ---- grip available, per axle --------------------------------------
@@ -417,8 +453,29 @@ export class VehicleModel {
      * What the renderer spins, and what the gearbox reads its revs from. A
      * free wheel matches road speed; a driven one past the limit runs fast; a
      * locked one stops. All three are visible on the model. */
-    const rollOmega = c.speed / Math.max(0.05, meanRadius);
+    /* Each wheel rolls at ITS OWN speed, on ITS OWN radius.
+     *
+     * Through a corner the four wheels trace four different circles, so the
+     * OUTSIDE pair travels further in the same time and must turn faster —
+     * that difference is what a differential exists to allow, and on a model
+     * this close it is plainly visible when it is missing.
+     *
+     * Geometrically, with turn radius R at the centre line and track t, the
+     * inner wheel runs the arc of R − t/2 and the outer R + t/2 at the same
+     * angular rate about the turn centre, so their speeds are v(1 ∓ t/2R).
+     * Since R = v/ψ̇, that is v − ψ̇·x for a wheel at offset x, positive to the
+     * right — MINUS, because a right turn (ψ̇ > 0 here) puts the turn centre
+     * on the right and makes the right-hand wheels the slow ones. The yaw
+     * rate itself comes free out of the bicycle model: v·tan(δ)/L.
+     *
+     * Radius is per wheel too. The 911 runs 315-section rears on 21s and
+     * 255s on 20s — a 3 cm difference — so a single mean radius had the rear
+     * pair visibly over-spinning relative to the fronts on every straight. */
+    const yawRate = this.wheelbase > 0.1
+      ? c.speed * Math.tan(steerAngle) / this.wheelbase : 0;
     for (const w of this.wheels) {
+      const patchSpeed = c.speed - yawRate * w.x;
+      const rollOmega = patchSpeed / Math.max(0.05, w.radius);
       let target = rollOmega;
       if (w.driven && this.wheelSpin > 0.01) target = rollOmega * (1 + this.wheelSpin * 1.6);
       if (this.lockUp > 0.02 && (c.brake > 0 || c.handbrake > 0)) {

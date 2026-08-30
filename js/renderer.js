@@ -1887,13 +1887,22 @@ const CAM_ZOOM_STEP = 0.15;
 const WHEEL_NODE_RE = /(^|_)Wheel(_|$)/i;
 const STEER_NODE_RE = /(^|_)Steer(_|$)/i;
 
+/* Index 0 is the default. Bonnet leads: sitting on the nose puts the road
+ * right under you and the horizon where a driver actually looks, and it is the
+ * view in which the deck's camber, crests and the line through a corner are
+ * legible rather than inferred. Chase is one press of C away for anyone who
+ * wants to see the car. */
 const CAM_MODES = [
-  /* THE DEFAULT VIEW, and index 0 is what makes it the default. Sits a little
-   * higher than it used to: from 1.85 m the deck ran almost edge-on and the
-   * far side of a corner was hidden behind the car's own roof. 2.45 puts the
-   * road surface back in frame without turning the shot into a map. */
+  /* `dist` is measured BEHIND the car, so a negative number is ahead of its
+   * origin. −2.35 puts the camera out past the windscreen and over the front
+   * wheels, which is where a bonnet cam belongs; −1.1 left it sitting on the
+   * roof looking down at its own cabin. Height is just above the bonnet line
+   * so the leading edge stays in frame as a reference and nothing else does. */
+  { id: 'bonnet', name: 'Bonnet', dist: -2.35, height: 1.02, look: 64, fov: 76 },
+  /* Sits a little higher than it used to: from 1.85 m the deck ran almost
+   * edge-on and the far side of a corner was hidden behind the car's roof.
+   * 2.45 puts the road surface back in frame without making it a map. */
   { id: 'chase', name: 'Chase', dist: 5.4, height: 2.45, look: 26, fov: 68 },
-  { id: 'bonnet', name: 'Bonnet', dist: -1.1, height: 1.05, look: 60, fov: 74 },
   { id: 'cockpit', name: 'Cockpit', dist: -0.35, height: 0.72, look: 90, fov: 80, rigid: true, hideSelf: true },
   /* Straight down the deck from above. The look-ahead is short because from
    * up here the road is already all in frame, and the FOV is tight so the car
@@ -1965,6 +1974,13 @@ export class CameraRig {
   setMode(id) {
     const i = CAM_MODES.findIndex((m) => m.id === id);
     if (i >= 0) { this.modeIndex = i; this.mode = CAM_MODES[i]; this.initialised = false; }
+  }
+  /** Back to the game's default view. CAM_MODES[0] is the single definition. */
+  setDefaultMode() {
+    this.modeIndex = 0;
+    this.mode = CAM_MODES[0];
+    this.initialised = false;
+    return this.mode;
   }
   get isCockpit() { return !!this.mode.rigid; }
   /** True while the view is from inside the car, which must not be drawn. */

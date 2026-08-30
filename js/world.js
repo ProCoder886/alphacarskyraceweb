@@ -39,8 +39,16 @@ const PATH_STRETCH = 2.15;
 const START_LINE_NODES = 6;
 
 /** Odds a segment carries a jump ramp, and the least road between two. */
-const RAMP_CHANCE = 0.30;
-const RAMP_MIN_GAP = 1900;
+/* Jump ramps. Far more of them than there were: with the hazard layer gone the
+ * deck needs its own events, and a ramp is the best kind — you see it coming
+ * from half a kilometre out, you decide whether to be square and fast over it
+ * or to back off, and you find out immediately.
+ *
+ * These are evaluated PER NODE (see RacePath._placeRamps), so the gap is what
+ * actually sets the density and the chance only decides how ragged the spacing
+ * is. 700 m is one every six seconds or so at racing speed. */
+const RAMP_CHANCE = 0.80;
+const RAMP_MIN_GAP = 620;
 
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
@@ -372,6 +380,46 @@ export class RacePath {
   }
 
   /**
+   * Scatter jump ramps down the stretch of road a segment just built.
+   *
+   * Placement is driven by DISTANCE, not by segment count. It used to be one
+   * roll per segment, which capped the density at one ramp per segment length
+   * however generous the odds were — and segments are the better part of two
+   * kilometres, so a 68% chance still only produced one ramp every 2.6 km.
+   * Walking the nodes and spacing on `RAMP_MIN_GAP` makes the constant mean
+   * what it says.
+   *
+   * Nothing is placed on a loop, in a tunnel or on a lift hill, where being
+   * launched is either impossible or fatal, and nothing is placed on a steep
+   * grade — a ramp on a 20-degree drop is a cliff, not a jump.
+   */
+  _placeRamps(seg, startIndex, rng) {
+    if (!this.ramps || seg.tunnel || seg.lift || seg.id === 'loop') return;
+    for (let n = startIndex; n < this.nodes.length; n++) {
+      const node = this.nodes[n];
+      if (!node || node.inLoop) continue;
+      /* Flat enough to launch from and to land on. A little bank or grade is
+       * fine — the ramp is built from the deck's own cross-sections, so it
+       * banks with the road — but a ramp on a steep drop is a cliff and one
+       * on a corkscrew is a launch into the scenery. */
+      if (Math.abs(node.tangent.y) > 0.32) continue;
+      if (Math.abs(node.roll || 0) > 0.50) continue;
+      const last = this.ramps[this.ramps.length - 1];
+      if (last && node.dist - last.dist < RAMP_MIN_GAP) continue;
+      if (rng.next() >= RAMP_CHANCE) continue;
+      this.ramps.push({
+        dist: node.dist,
+        /* The launch angle is atan(rise/len): 2.6 m over 46 is about three
+         * degrees, 4.4 over 28 is nearly nine. The short steep ones are worth
+         * hitting flat out; the long shallow ones you can take at any speed. */
+        len: rng.float(28, 46),
+        rise: rng.float(2.6, 4.4),
+        half: 0,                        // filled in when the deck width is known
+      });
+    }
+  }
+
+  /**
    * Lay a level straight at the start of the road.
    *
    * Pitch, roll and bank are all forced to zero and held there, and the
@@ -570,28 +618,6 @@ export class RacePath {
       * (co.width ?? 1) * lerp(1.12, 0.86, this.complexity);
     const aglTarget = this._targetAGL(seg, rng);
     const startIndex = this.nodes.length;
-    /* Jump ramps. Rare and far apart on purpose: the point of one is that you
-     * see it coming from a long way off, commit, and fly. Scattering them
-     * about would turn the road into a skate park. Nothing is placed on a
-     * loop, in a tunnel or on a lift hill, where being launched is either
-     * impossible or fatal. */
-    if (this.ramps && !seg.tunnel && !seg.lift && seg.id !== 'loop'
-      && this.nodes.length && this.rng.next() < RAMP_CHANCE) {
-      const last = this.ramps[this.ramps.length - 1];
-      const here = this.nodes[this.nodes.length - 1].dist + this.spacing * 2;
-      if (!last || here - last.dist > RAMP_MIN_GAP) {
-        this.ramps.push({
-          dist: here,
-          /* Sized for the speeds this game runs at. The launch angle is
-           * atan(rise/len), so a couple of metres over thirty gives about five
-           * degrees — enough to get real air at 300 km/h without being a wall
-           * to anything arriving slowly. */
-          len: rng.float(30, 46),
-          rise: rng.float(2.2, 3.4),
-          half: 0,                       // filled in when the deck width is known
-        });
-      }
-    }
     /* How hard the deck leans into its own turn. `bank` is the segment's own
      * weight, `banking` is the venue's, and the product is multiplied by the
      * instantaneous turn rate — so a straight never banks and a hairpin banks
@@ -773,6 +799,8 @@ export class RacePath {
 
       this._pushNode(cur, seg, seg.risk);
     }
+    this._placeRamps(seg, startIndex, rng);
+
     // Never leave the deck rolled at the end of a segment unless the next one
     // asked for it: a residual bank on a straight reads as a broken road.
     cur.roll = cur.roll % TAU;
@@ -2430,173 +2458,6 @@ export class World {
     };
   }
 
-  /**
-   * Track furniture. Everything here stands ON the deck at car scale — a
-   * barrier is a barrier, a cone is a cone, and the tallest thing in the table
-   * is a gantry you drive under.
-   *
-   * `soft` hazards (cones, debris, light barriers) scrub speed and paint;
-   * hard ones (concrete, pillars, wrecks) end a run that meets them square.
-   * Phase Shift passes through the soft set, which is what the power is for.
-   */
-  _buildObstacle(pos, rng, node, difficultyScale) {
-    const types = [
-      { id: 'barrier', w: 3.0 },
-      { id: 'cones', w: 2.6 },
-      { id: 'wreck', w: 2.2 },
-      { id: 'field', w: 2.0 },
-      { id: 'debris', w: 2.2 },
-      { id: 'spinner', w: 1.5 },
-      { id: 'pillar', w: 1.2 },
-      { id: 'gantry', w: 1.0 },
-      { id: 'drum', w: 1.8 },
-    ];
-    const t = rng.weighted(types).id;
-    const g = new THREE.Group();
-    let radius = 3;
-    let soft = false;
-    const structMat = this.materials.structure(0x8d939c, 0.35, 0.72);
-    const darkMat = this.materials.structure(0x24282e, 0.5, 0.7);
-    const hazard = this.materials.structure(0xd8dde2, 0.2, 0.82);
-    const accent = this.materials.emissiveBasic(this.biome.accent);
-    const warn = this.materials.emissiveBasic(0xff3a3a);
-
-    if (t === 'barrier') {
-      // A run of jersey blocks across part of the deck, with a lit top rail.
-      const n = rng.int(2, 5);
-      const bw = 3.2;
-      for (let i = 0; i < n; i++) {
-        const b = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.94, 1.15, 0.9), hazard);
-        b.position.set((i - (n - 1) / 2) * bw, 0.58, 0);
-        g.add(b);
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.5, 0.16, 1.0), warn);
-        stripe.position.set((i - (n - 1) / 2) * bw, 1.06, 0);
-        g.add(stripe);
-      }
-      radius = n * bw * 0.5;
-    } else if (t === 'cones') {
-      const n = rng.int(5, 12);
-      for (let i = 0; i < n; i++) {
-        const c = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.9, 7), warn);
-        c.position.set(rng.float(-5, 5), 0.45, rng.float(-4, 4));
-        g.add(c);
-      }
-      radius = 6; soft = true;
-    } else if (t === 'wreck') {
-      // A burnt-out shell on the racing line. Low, dark, and easy to miss.
-      const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.85, 4.4), darkMat);
-      body.position.y = 0.62;
-      body.rotation.y = rng.float(-0.5, 0.5);
-      g.add(body);
-      const cab = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.6, 1.9), darkMat);
-      cab.position.set(0, 1.28, rng.float(-0.4, 0.4));
-      cab.rotation.y = body.rotation.y;
-      g.add(cab);
-      for (const sx of [-1, 1]) {
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.28, 8), darkMat);
-        wheel.rotation.z = Math.PI / 2;
-        wheel.position.set(sx * 1.0, 0.35, rng.float(1.2, 1.6));
-        g.add(wheel);
-      }
-      radius = 2.8;
-    } else if (t === 'field') {
-      // An energy curtain strung between two posts. Soft, and phase-able.
-      const w = rng.float(7, 16), h = 3.4;
-      for (const sx of [-1, 1]) {
-        const post = new THREE.Mesh(new THREE.BoxGeometry(0.5, h, 0.5), structMat);
-        post.position.set(sx * w * 0.5, h * 0.5, 0);
-        g.add(post);
-      }
-      const field = new THREE.Mesh(new THREE.PlaneGeometry(w, h * 0.86),
-        this.materials.energy(0xff4a2a, { intensity: 1.0, hexScale: 3, scroll: 2.4 }));
-      field.position.y = h * 0.5;
-      field.renderOrder = 3;
-      g.add(field);
-      radius = w * 0.5; soft = true;
-    } else if (t === 'debris') {
-      const n = rng.int(6, 14);
-      for (let i = 0; i < n; i++) {
-        const s = rng.float(0.4, 1.5);
-        const m = new THREE.Mesh(this._propGeos.rock, this._propMats.rock);
-        m.userData.shared = true;
-        m.scale.setScalar(s);
-        m.position.set(rng.float(-7, 7), s * 0.4, rng.float(-5, 5));
-        m.rotation.set(rng.float(0, TAU), rng.float(0, TAU), rng.float(0, TAU));
-        g.add(m);
-      }
-      radius = 7.5; soft = true;
-    } else if (t === 'spinner') {
-      // A boom sweeping across the deck at axle height. Timing, not braking.
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 1.6, 10), structMat);
-      g.add(hub);
-      const arms = rng.int(2, 4);
-      const len = rng.float(6, 13);
-      for (let i = 0; i < arms; i++) {
-        const a = new THREE.Mesh(new THREE.BoxGeometry(len, 0.42, 0.42), hazard);
-        a.position.x = len / 2;
-        const pivot = new THREE.Object3D();
-        pivot.rotation.y = (i / arms) * TAU;
-        pivot.add(a);
-        const tip = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.6, 0.6), warn);
-        tip.position.x = len;
-        pivot.add(tip);
-        g.add(pivot);
-      }
-      g.position.y += 1.0;
-      g.userData.spin = rng.float(0.7, 2.0) * rng.sign();
-      radius = len + 0.8; soft = true;
-    } else if (t === 'pillar') {
-      // A structural column standing through the deck. Solid, and it does not
-      // move: the road was built around it and you have to as well.
-      const h = rng.float(9, 22), r = rng.float(0.8, 1.8);
-      const m = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.8, r, h, 9), structMat);
-      m.position.y = h * 0.5;
-      g.add(m);
-      for (let i = 0; i < 3; i++) {
-        const band = new THREE.Mesh(new THREE.CylinderGeometry(r * 1.12, r * 1.12, 0.34, 10), warn);
-        band.position.y = h * (0.18 + i * 0.26);
-        g.add(band);
-      }
-      radius = r * 1.5;
-    } else if (t === 'gantry') {
-      // Overhead sign truss. Not a hazard at ride height — a hazard the moment
-      // a camelback throws you at it.
-      const w = rng.float(16, 30), h = rng.float(5.5, 7.5);
-      for (const sx of [-1, 1]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.7, h, 0.7), structMat);
-        leg.position.set(sx * w * 0.5, h * 0.5, 0);
-        g.add(leg);
-      }
-      const span = new THREE.Mesh(new THREE.BoxGeometry(w, 1.1, 0.8), structMat);
-      span.position.y = h;
-      g.add(span);
-      const sign = new THREE.Mesh(new THREE.BoxGeometry(w * 0.55, 1.5, 0.2), accent);
-      sign.position.y = h - 1.1;
-      g.add(sign);
-      radius = w * 0.5;
-      g.userData.overhead = h - 2.2;
-    } else { // drum
-      const n = rng.int(2, 5);
-      for (let i = 0; i < n; i++) {
-        const d = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.6, 1.4, 10), warn);
-        d.position.set(rng.float(-5, 5), 0.7, rng.float(-3, 3));
-        g.add(d);
-      }
-      radius = 5.5; soft = true;
-    }
-
-    g.position.copy(pos);
-    g.rotation.y = rng.float(0, TAU);
-    g.traverse((n) => { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
-
-    return {
-      object: g, pos: pos.clone(), radius: Math.max(1.6, radius * 0.86), type: t, soft,
-      kind: 'obstacle',
-      spin: g.userData.spin || 0,
-      hub: g.userData.hub || null,
-      damage: soft ? 7 : 24,
-    };
-  }
   /** Volumetric-style cloud cluster (instanced billboard puffs). */
   _buildCloudCluster(center, rng, scale = 1) {
     const count = Math.max(6, Math.round(rng.float(16, 34) * this.quality.cloudQuality * scale));
@@ -4128,51 +3989,18 @@ export class World {
     }
     yield;
 
-    /* --- obstacles -------------------------------------------------- */
-    // Combat needs room to stunt, so the floating obstacle field thins out
-    // to a fraction of its racing density rather than disappearing entirely —
-    // the airspace still has features to fight around.
-    const obsScale = D.obstacleDensity * (this.mode?.escalates ? 1 + Math.min(1.2, index * 0.028) : 1)
-      * (this.mode?.noRings ? 0.28 : 1);
-    for (let n = chunk.startNode; n < chunk.endNode; n++) {
-      const node = this.path.nodes[n];
-      if (!node) break;
-      const seg = node.seg;
-      const count = Math.round((seg.obst || 1) * obsScale * rng.float(0.22, 0.85));
-      if (count <= 0) continue;
-      /* Reserve a driveable line THROUGH the node. Obstacles live on the deck
-       * — that is the whole point of them on a road — so the guarantee cannot
-       * be "leave a clear sector of the corridor", it has to be "leave a lane
-       * wide enough for a car, somewhere across the width". `freeLane` is that
-       * lane, in units of half-width, and nothing is allowed to close it. */
-      const deckW = node.radius * WORLD.deckFraction;
-      const freeLane = rng.float(-0.55, 0.55) * deckW;
-      const laneClear = 7.5;
-      for (let k = 0; k < count; k++) {
-        let lat = rng.float(-deckW, deckW);
-        if (Math.abs(lat - freeLane) < laneClear) {
-          lat = freeLane + Math.sign(lat - freeLane || 1) * (laneClear + rng.float(0, deckW * 0.5));
-        }
-        if (Math.abs(lat) > deckW) continue;
-        const along = rng.float(0, this.path.spacing);
-        const s = this.path.sample(node.dist + along, this._sample);
-        const pos = s.pos.clone().addScaledVector(s.right, lat).addScaledVector(s.up, 0.15);
-        const obs = this._buildObstacle(pos, rng, node, obsScale);
-        /* Orient it to the deck so a barrier stands square across the road and
-         * a wreck lies on it rather than hovering at an angle over it. */
-        _m1.lookAt(s.tangent, _v1.set(0, 0, 0), s.up);
-        obs.object.quaternion.setFromRotationMatrix(_m1);
-        obs.object.rotateY(rng.float(-0.35, 0.35));
-        // Final safety: reject anything that ended up in the reserved lane.
-        if (Math.abs(lat - freeLane) < obs.radius + 3) { disposeObject(obs.object); continue; }
-        chunk.group.add(obs.object);
-        chunk.addCollider(obs);
-        if (obs.spin || obs.hub) chunk.animated.push(obs);
-      }
-      if (n % 4 === 0) yield;
-    }
-    yield;
-
+    /* --- the deck is CLEAR ---------------------------------------------
+     * There used to be a hazard layer here: barriers, cones, burnt-out
+     * wrecks, spinners, pillars, gantries, drums and energy gates, scattered
+     * across the road in every mode. It is gone, in all of them.
+     *
+     * A road in the sky already has everything a driver needs to worry
+     * about — the corners, the camber, the drop off either rail, and the
+     * traffic actually using it. Static furniture parked on the racing line
+     * on top of that is not difficulty, it is a memory test: at 400 km/h you
+     * cannot react to a drum, you can only already know it was there. What
+     * is left on the deck moves, and can therefore be read.
+     * ------------------------------------------------------------------- */
     /* --- clouds ------------------------------------------------------ */
     const w = WEATHER[this.weatherId] || WEATHER.clear;
     const cloudCount = Math.round(lerp(3, 11, clamp01(w.cloud)) * this.quality.cloudQuality);

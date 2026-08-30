@@ -958,6 +958,23 @@ export class Player {
    * built on: following the road at speed v costs v²κ of lateral acceleration,
    * and the tyres only have so much.
    */
+  /**
+   * The angle the FRONT ROAD WHEELS are actually sitting at, in radians.
+   *
+   * Averaged across the steered pair, because Ackermann gives them different
+   * angles and the single-track model wants the one in the middle. Falls back
+   * to the rack position against the mechanical lock if a car has no steered
+   * wheels measured off its model — the procedural body, or a GLB whose front
+   * pair could not be identified.
+   */
+  _frontRoadAngle() {
+    const ws = this.vehicle?.wheels;
+    if (!ws) return 0;
+    let sum = 0, n = 0;
+    for (const w of ws) if (w.steered) { sum += w.steer; n++; }
+    return n ? sum / n : (this.vehicle.rack || 0) * PHYSICS.steerLock;
+  }
+
   _curvature(index, axis) {
     const nodes = this.world.path.nodes;
     const a = nodes[clamp(index, 0, nodes.length - 1)];
@@ -1253,7 +1270,20 @@ export class Player {
      * change is a pair of inputs rather than a slide.
      * ------------------------------------------------------------------ */
     const wb = Math.max(1.2, this.vehicle.wheelbase);
-    const delta = clamp(sc.steer, -1, 1) * steerLock * steerAuth;
+    /* THE ROAD WHEELS TURN THE CAR — not the key that was pressed.
+     *
+     * `delta` is now read back off the FRONT WHEELS the vehicle model actually
+     * steered: the rack-smoothed, Ackermann-split angle those two meshes are
+     * sitting at this frame. So what the car does and what you can see the
+     * wheels doing are the same number, which is the whole difference between
+     * a car turning and a model being rotated while its wheels happen to be
+     * animated nearby. It also means every property of the steering — the
+     * rack's rate limit, the geometry, the speed-scaled lock — reaches the
+     * body for free, because the body is downstream of the wheels now.
+     *
+     * The two front angles differ under Ackermann, so the mean is the effective
+     * single-track angle, which is exactly what the bicycle model wants. */
+    const delta = this._frontRoadAngle() * steerAuth;
 
     /* The kinematic yaw rate the steering geometry asks for, and the most the
      * tyres can actually support — cornering acceleration is v·ψ̇, so the grip

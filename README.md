@@ -49,6 +49,7 @@ Mobile play is landscape-only; portrait shows a rotate prompt.
 | `A` / `D` | Steer left / right |
 | `Q` / `E` | Lean left / right — shift weight across the deck without steering |
 | — | **The throttle holds itself down.** The car drives itself forward; braking still overrides it, and lifting is still the whole of corner entry |
+| `C` | Camera — **Bonnet** (default), Chase, Cockpit, Bird's Eye |
 | `F` | Handbrake — breaks the rear away and starts a drift |
 | `Space` | Nitrous |
 | `NUM 1–5` | Mag-Lock · **Turbo Speed (doubles nitrous)** · Drift Trim · Impact Shield · Phase Shift |
@@ -61,6 +62,12 @@ Mobile play is landscape-only; portrait shows a rotate prompt.
 | `F8` | Debug overlay (FPS, seed, draw calls, world stats) |
 
 Gamepads and touch are supported. Everything is rebindable in Settings.
+
+**Every mode states what winning is.** A list of measurable targets sits in the
+centre of the screen and ticks off as you meet them — distance, checkpoints,
+podium places, knockouts survived, multiplier held — with the one goal that
+clears the run marked in gold. A mode without that is a mode you play until you
+die and then find out how you did.
 
 Brake into the corner, not through it. The grip budget is finite and shared:
 every metre per second of speed and every degree of camber is spent before your
@@ -168,12 +175,20 @@ corkscrews, barrel rolls, vertical loops, lift hills, drops, camelbacks, tower
 weaves, storm cells, shortcuts. The generator samples the terrain heightfield
 while it builds, so the deck is guaranteed drivable: it can never be generated
 inside a mountain, it never falls below the minimum ride height, and obstacle
-placement always reserves a clear racing line. Checkpoints, boost gates,
-barriers, cones, wrecks, spinners and gantries are all placed **on** the deck,
-in road space, so they are on the road whatever the road is doing. Every gate
-is a **square frame standing on the road surface**, not a hoop hanging over it:
-a car has only one axis it can be wrong on, so a rectangle you drive between
-asks the right question where a circle asked one the car cannot answer.
+placement always reserves a clear racing line. Checkpoints and boost gates are
+placed **on** the deck, in road space, so they are on the road whatever the
+road is doing. Every gate is a **square frame standing on the road surface**,
+not a hoop hanging over it: a car has only one axis it can be wrong on, so a
+rectangle you drive between asks the right question where a circle asked one
+the car cannot answer.
+
+**Nothing static is parked on the road.** There is no hazard layer — no
+barriers, cones, wrecks, spinners or energy gates on the racing line, in any
+mode. At 400 km/h you cannot react to a drum; you can only already know it was
+there, which is a memory test rather than a difficulty. What is left on the
+deck moves, and can therefore be read: traffic, rivals, and **jump ramps**,
+which now arrive roughly every eight seconds of racing rather than every half
+minute.
 
 **Terrain.** A pure analytic heightfield: `height(x, z, lod)` is a function of
 position and seed with no stored state, so the road generator, the mesh builder

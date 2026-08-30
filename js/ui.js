@@ -22,6 +22,36 @@ import {
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
+/** Escape user-facing text before it goes into an innerHTML template. */
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, (ch) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
+}
+
+/**
+ * A goal's "where you are / what you need" pair.
+ *
+ * Formatted per unit, because 12400 / 25000 is not a number anyone reads at
+ * 400 km/h and 12.4 / 25 km is. `lte` goals — stay under, finish no worse
+ * than — read as a bare state rather than a fraction, because "2 / 3 contacts"
+ * looks like progress toward something you are trying to avoid.
+ */
+function formatGoal(g) {
+  const n = (v, dp = 0) => v.toFixed(dp);
+  switch (g.unit) {
+    case 'km':  return `${n(g.value / 1000, 1)} / ${n(g.target / 1000, 0)} km`;
+    case 'kmh': return `${n(g.value, 0)} / ${n(g.target, 0)} km/h`;
+    case 's': {
+      const f = (v) => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
+      return `${f(g.value)} / ${f(g.target)}`;
+    }
+    case 'x':   return `x${n(g.value, 1)} / x${n(g.target, 0)}`;
+    case 'pos': return g.done ? `P${n(g.value, 0)}` : `P${n(g.value, 0)} · need P${n(g.target, 0)}`;
+    default:    return `${n(Math.min(g.value, g.target), 0)} / ${n(g.target, 0)}`;
+  }
+}
+
 function el(tag, cls, html) {
   const n = document.createElement(tag);
   if (cls) n.className = cls;
@@ -439,7 +469,7 @@ export class UI {
       },
       {
         step: 'STEP 3 OF 4', title: 'USE SPECIAL POWERS',
-        body: 'Five powers, five cooldowns. Mag-Lock clamps the car to the deck and kills the cost of changing direction, Turbo Speed doubles the nitrous and opens the 500 km/h ceiling, Drift Trim doubles your steering authority, Impact Shield absorbs a hit and Phase Shift takes you through soft obstacles.',
+        body: 'Five powers, five cooldowns. Mag-Lock clamps the car to the deck and kills the cost of changing direction, Turbo Speed doubles the nitrous and opens the 500 km/h ceiling, Drift Trim doubles your steering authority, Impact Shield absorbs a hit and Phase Shift takes you through traffic instead of into it.',
         keys: POWERS.map((p) => [`NUM ${p.slot}`, `${p.name} · ${p.cooldown}s`]),
         art: 'powers',
       },
@@ -797,13 +827,13 @@ export class UI {
         <div class="card-desc">${d.desc}</div>
         <div class="card-meta">
           <span>AI ${Math.round(d.aiSkill * 100)}</span>
-          <span>OBST ${Math.round(d.obstacleDensity * 100)}%</span>
+          <span>TRAFFIC ${Math.round(d.trafficDensity * 100)}%</span>
           <span>ROUTE ${Math.round(d.routeComplexity * 100)}%</span>
           <span>GRID ${d.aiCount + 1}</span>
         </div>
       </button>`;
     }).join('');
-    return `${this._head('DIFFICULTY', 'Difficulty changes behaviour, not just rival top speed: route complexity, obstacle density, traffic, weather severity and your recovery window all move with it.')}
+    return `${this._head('DIFFICULTY', 'Difficulty changes behaviour, not just rival top speed: route complexity, how much traffic is using the road, weather severity and your recovery window all move with it.')}
       <div class="card-grid wide stagger">${cards}</div>`;
   }
 
@@ -1098,7 +1128,7 @@ export class UI {
           <h4>Scoring</h4>
           <div class="howto-row"><span class="kbd"><b>Gates</b></span><span>Clear checkpoints in order. Dead-centre earns a precision bonus.</span></div>
           <div class="howto-row"><span class="kbd"><b>Rings</b></span><span>Boost rings refill the meter; precision rings pay the most.</span></div>
-          <div class="howto-row"><span class="kbd"><b>Near miss</b></span><span>Pass close to an obstacle without touching it to build combo.</span></div>
+          <div class="howto-row"><span class="kbd"><b>Near miss</b></span><span>Pass close to another vehicle without touching it to build combo.</span></div>
           <div class="howto-row"><span class="kbd"><b>Combo</b></span><span>Keep scoring to hold the multiplier. It decays after ~4.5s of nothing.</span></div>
           <div class="howto-row"><span class="kbd"><b>Overtake</b></span><span>Every position gained is worth serious points.</span></div>
         </div>
@@ -1693,16 +1723,69 @@ export class UI {
     this.dom.body.classList.toggle('combat-mode', !!mode?.combat);
     const b = this.dom.brief;
     if (!b) return;
-    if (!mode || (!mode.objectives && !mode.gameOver)) {
+    if (!mode || !mode.gameOver) {
       b.classList.remove('active');
       b.innerHTML = '';
       return;
     }
-    b.innerHTML = `${mode.objectives ? `<h5 class="good">OBJECTIVES</h5>
-      <ul>${mode.objectives.map((o) => `<li>${o}</li>`).join('')}</ul>` : ''}
-      ${mode.gameOver ? `<h5 class="bad">GAME OVER IF</h5>
-      <ul>${mode.gameOver.map((o) => `<li>${o}</li>`).join('')}</ul>` : ''}`;
-    b.classList.add('active');
+    /* Only the FAIL conditions live here now.
+     *
+     * The objectives moved to the centre of the screen, where they tick off
+     * live — so repeating the same prose in the top corner was showing the
+     * player the same list twice and stealing a quarter of the frame to do it.
+     * What is left is the half the checklist cannot cover: the things that end
+     * the run, which have no progress bar and are worth reading once. */
+    b.innerHTML = mode.gameOver
+      ? `<h5 class="bad">GAME OVER IF</h5>
+         <ul>${mode.gameOver.map((o) => `<li>${o}</li>`).join('')}</ul>`
+      : '';
+    b.classList.toggle('active', !!mode.gameOver);
+  }
+
+  /**
+   * The centred goal checklist.
+   *
+   * @param goals array from Game.goalState(), or null in a mode with none.
+   */
+  _renderGoals(goals) {
+    const board = this._goalBoard || (this._goalBoard = document.getElementById('goal-board'));
+    if (!board) return;
+    if (!goals || !goals.length) {
+      if (!board.hidden) { board.hidden = true; this._goalKey = null; }
+      return;
+    }
+    board.hidden = false;
+
+    // Rebuild only when the SET of goals changes — not when one is ticked.
+    const key = goals.map((g) => g.label).join('|');
+    if (key !== this._goalKey) {
+      this._goalKey = key;
+      const list = document.getElementById('goal-list');
+      list.innerHTML = goals.map((g) => `
+        <li class="goal-row${g.win ? ' win' : ''}">
+          <span class="goal-box" aria-hidden="true"></span>
+          <span class="goal-label">${escapeHtml(g.label)}</span>
+          <span class="goal-count"></span>
+          <span class="goal-bar"><i></i></span>
+        </li>`).join('');
+      this._goalRows = Array.from(list.children).map((li) => ({
+        root: li,
+        count: li.querySelector('.goal-count'),
+        bar: li.querySelector('.goal-bar > i'),
+        done: null, text: null, pct: -1,
+      }));
+    }
+
+    for (let i = 0; i < goals.length; i++) {
+      const g = goals[i];
+      const row = this._goalRows[i];
+      if (!row) continue;
+      if (row.done !== g.done) { row.done = g.done; row.root.classList.toggle('done', g.done); }
+      const text = formatGoal(g);
+      if (row.text !== text) { row.text = text; row.count.textContent = text; }
+      const pct = Math.round(clamp01(g.progress) * 100);
+      if (row.pct !== pct) { row.pct = pct; row.bar.style.width = `${pct}%`; }
+    }
   }
 
   updateHUD(s) {
@@ -1838,6 +1921,13 @@ export class UI {
       warn.classList.toggle('show', !!warnText);
       if (warnText) this.audio.play('warn');
     }
+
+    /* --- the goal checklist ------------------------------------------------
+     * Built once per run and then only UPDATED, because rebuilding a list in
+     * the middle of the screen every frame is both wasteful and visibly
+     * flickery. The rebuild key is the label set: change the mode and the
+     * board rebuilds, tick a goal and it does not. */
+    this._renderGoals(s.goals);
 
     // objective
     if (s.objective) {
